@@ -1,0 +1,65 @@
+import { useCallback, useEffect, useMemo, useState } from 'react'
+import { toast } from 'sonner'
+import type { PairRow, TranslateEvent } from '@shared/types'
+
+/** 某文档原文文件的逐段译文状态。 */
+export function usePairs(id: string, file: string) {
+  const [rows, setRows] = useState<PairRow[] | null>(null)
+  const [language, setLanguage] = useState('')
+  const [running, setRunning] = useState(false)
+
+  const load = useCallback(async () => {
+    const state = await window.yi.translate.load(id, file)
+    setRows(state.rows)
+    setLanguage(state.language)
+    setRunning(state.running)
+  }, [id, file])
+
+  useEffect(() => {
+    setRows(null)
+    void load().catch(() => setRows([]))
+    return window.yi.translate.onEvent((e: TranslateEvent) => {
+      if (e.id !== id || e.file !== file) return
+      if (e.type === 'end') {
+        setRunning(false)
+        if (e.saveError) toast.error('译文没有保存到磁盘', { description: e.saveError })
+        else if (!e.cancelled) toast.success('翻译完成')
+        return
+      }
+      setRunning(true)
+      setRows((prev) => prev && prev.map((r) => (r.index === e.row.index ? { ...r, ...e.row } : r)))
+    })
+  }, [id, file, load])
+
+  const stats = useMemo(() => {
+    const list = (rows ?? []).filter((r) => !r.verbatim)
+    return {
+      total: list.length,
+      done: list.filter((r) => r.status === 'done').length,
+      failed: list.filter((r) => r.status === 'failed').length,
+      stale: list.filter((r) => r.status === 'stale').length
+    }
+  }, [rows])
+
+  const start = useCallback(
+    async (indices?: number[]) => {
+      try {
+        setRunning(true)
+        await window.yi.translate.start(id, file, indices)
+      } catch (e) {
+        setRunning(false)
+        toast.error('无法开始翻译', { description: e instanceof Error ? e.message.replace(/^Error invoking remote method.*?Error: /, '') : String(e) })
+      }
+    },
+    [id, file]
+  )
+
+  return {
+    rows, language, running, stats, start, reload: load,
+    cancel: () => window.yi.translate.cancel(id, file),
+    saveRow: async (index: number, text: string) => {
+      await window.yi.translate.saveRow(id, file, index, text)
+      setRows((prev) => prev && prev.map((r) => (r.index === index ? { ...r, translation: text, status: 'done', manual: true } : r)))
+    }
+  }
+}

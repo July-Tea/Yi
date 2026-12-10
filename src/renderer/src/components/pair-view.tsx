@@ -1,0 +1,163 @@
+import { useEffect, useRef, useState } from 'react'
+import { AnimatePresence, motion } from 'motion/react'
+import { AlertCircle, Pencil, RefreshCw } from 'lucide-react'
+import type { DocRecord, PairRow } from '@shared/types'
+import type { Pairs } from '@/components/pair-controls'
+import { Markdown } from '@/components/markdown'
+import { Badge } from '@/components/ui/badge'
+import { Button } from '@/components/ui/button'
+import { Progress } from '@/components/ui/progress'
+import { Skeleton } from '@/components/ui/skeleton'
+import { Textarea } from '@/components/ui/textarea'
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
+import { cn } from '@/lib/utils'
+import { columnSelect, SplitHandle, useSplit } from '@/components/split'
+
+function RowAction({ label, onClick, children }: { label: string; onClick(): void; children: React.ReactNode }) {
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <Button size="icon" variant="ghost" className="size-7" aria-label={label} onClick={onClick}>{children}</Button>
+      </TooltipTrigger>
+      <TooltipContent>{label}</TooltipContent>
+    </Tooltip>
+  )
+}
+
+const dot: Record<PairRow['status'], string> = {
+  done: 'bg-signal/70', stale: 'bg-warn', pending: 'bg-border', running: 'bg-signal animate-pulse', failed: 'bg-destructive'
+}
+
+/** 左侧栏：段号 + 状态点（青灰＝已译，琥珀＝原文已改，红＝失败，空心灰＝未译）。 */
+function Gutter({ row }: { row: PairRow }) {
+  return (
+    <div className="flex w-12 shrink-0 flex-col items-center gap-2 pt-5 select-none">
+      <span className="text-muted-foreground/70 text-[11px] tabular-nums">{row.index + 1}</span>
+      {!row.verbatim && <span className={cn('size-1.5 rounded-full', dot[row.status])} />}
+    </div>
+  )
+}
+
+function TranslationCell({ row, docId, busy, onRetranslate, onSave }: {
+  row: PairRow; docId: string; busy: boolean; onRetranslate(): void; onSave(text: string): Promise<void>
+}) {
+  const [editing, setEditing] = useState(false)
+  const [draft, setDraft] = useState('')
+  const begin = () => { setDraft(row.translation ?? ''); setEditing(true) }
+  const commit = async () => {
+    setEditing(false)
+    if (draft.trim() && draft !== row.translation) await onSave(draft.trim())
+  }
+
+  if (row.verbatim) return <Markdown docId={docId}>{row.source}</Markdown>
+  if (editing)
+    return (
+      <Textarea
+        autoFocus value={draft} onChange={(e) => setDraft(e.target.value)} onBlur={() => void commit()}
+        onKeyDown={(e) => {
+          if (e.key === 'Escape') setEditing(false)
+          if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) void commit()
+        }}
+        className="reading min-h-32 resize-y bg-card"
+      />
+    )
+  return (
+    <div className="group/cell relative">
+      {row.status === 'running' && !row.translation ? (
+        <div className="space-y-2 pt-2"><Skeleton className="h-4 w-full" /><Skeleton className="h-4 w-11/12" /><Skeleton className="h-4 w-2/3" /></div>
+      ) : row.translation ? (
+        <motion.div key={row.translation.length} initial={{ opacity: 0.5 }} animate={{ opacity: 1 }} transition={{ duration: 0.25 }} onDoubleClick={begin}>
+          <Markdown docId={docId} className={cn(row.status === 'stale' && 'opacity-60')}>{row.translation}</Markdown>
+        </motion.div>
+      ) : (
+        <p className="text-muted-foreground/50 text-sm select-none">—</p>
+      )}
+      {row.status === 'failed' && <p className="text-destructive mt-2 flex items-center gap-1.5 text-sm"><AlertCircle className="size-4 shrink-0" />{row.error}</p>}
+      {row.status === 'stale' && <Badge variant="outline" className="border-warn/40 text-warn mt-2 font-normal">原文已改</Badge>}
+      {!busy && (
+        <div className="bg-background/90 absolute -top-2 right-0 flex rounded-md border opacity-0 backdrop-blur transition-opacity group-hover/cell:opacity-100 focus-within:opacity-100">
+          <RowAction label={row.translation ? '重新翻译此段' : '翻译此段'} onClick={onRetranslate}><RefreshCw className="size-3.5" /></RowAction>
+          <RowAction label="编辑译文（⌘↵ 保存）" onClick={begin}><Pencil className="size-3.5" /></RowAction>
+        </div>
+      )}
+    </div>
+  )
+}
+
+/** 窄于此宽度时，每段上下排列（原文在上、译文在下），不再左右并排。 */
+const NARROW = 720
+
+export function PairView({ doc, pairs, linked }: { doc: DocRecord; pairs: Pairs; linked: boolean }) {
+  const { rows, running, stats, start, saveRow } = pairs
+  const wrap = useRef<HTMLDivElement>(null)
+  const [width, setWidth] = useState(1000)
+  useEffect(() => {
+    const el = wrap.current
+    if (!el) return
+    const ro = new ResizeObserver(([e]) => setWidth(e.contentRect.width))
+    ro.observe(el)
+    return () => ro.disconnect()
+  }, [rows === null])
+  const narrow = width < NARROW
+  const split = useSplit()
+  if (!rows) return <div className="space-y-3 p-8"><Skeleton className="h-6 w-1/2" /><Skeleton className="h-4 w-full" /></div>
+  if (!rows.length) return <p className="text-muted-foreground p-8 text-sm">原文是空的，没有可对照的段落。</p>
+
+  const source = (row: PairRow) => <div className="text-foreground/70"><Markdown docId={doc.id}>{row.source}</Markdown></div>
+  const translation = (row: PairRow) => (
+    <TranslationCell row={row} docId={doc.id} busy={running} onRetranslate={() => void start([row.index])} onSave={(t) => saveRow(row.index, t)} />
+  )
+
+  return (
+    <div ref={wrap} className="relative flex h-full flex-col" {...columnSelect}>
+      {!narrow && <SplitHandle split={split} />}
+      <AnimatePresence>
+        {running && (
+          <motion.div className="absolute inset-x-0 top-0 z-10" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>
+            <Progress value={stats.total ? (100 * stats.done) / stats.total : 0} className="h-0.5 rounded-none bg-transparent *:data-[slot=progress-indicator]:bg-signal" />
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {linked || narrow ? (
+        // 联动：同一个滚动容器，段落逐行对齐，每段以虚线分隔；窄屏时原文在上、译文在下
+        <div className="min-h-0 flex-1 overflow-auto">
+          {rows.map((row) => (
+            <section key={row.index} style={narrow ? undefined : split.rows} className={cn('border-b border-dashed last:border-0', narrow ? 'flex flex-col' : 'grid')}>
+              {narrow ? (
+                <>
+                  <div className="flex"><Gutter row={row} /><div data-col="a" className="min-w-0 flex-1 py-4 pr-4">{source(row)}</div></div>
+                  <div data-col="b" className="border-t border-dashed py-4 pr-4 pl-12">{translation(row)}</div>
+                </>
+              ) : (
+                <>
+                  <Gutter row={row} />
+                  <div data-col="a" className="px-6 py-4">{source(row)}</div>
+                  <div data-col="b" className="border-l px-6 py-4">{translation(row)}</div>
+                </>
+              )}
+            </section>
+          ))}
+          <div className="h-24" />
+        </div>
+      ) : (
+        // 独立：两栏各自滚动，互不影响
+        <div className="grid min-h-0 flex-1" style={split.columns}>
+          <div data-col="a" className="min-h-0 overflow-auto">
+            {rows.map((row) => (
+              <div key={row.index} className="flex pr-6">
+                <Gutter row={row} />
+                <div className="min-w-0 flex-1 py-4">{source(row)}</div>
+              </div>
+            ))}
+            <div className="h-24" />
+          </div>
+          <div data-col="b" className="min-h-0 overflow-auto border-l">
+            {rows.map((row) => <div key={row.index} className="px-6 py-4">{translation(row)}</div>)}
+            <div className="h-24" />
+          </div>
+        </div>
+      )}
+    </div>
+  )
+}

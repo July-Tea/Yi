@@ -1,0 +1,166 @@
+import { app, BrowserWindow, dialog, ipcMain, net, protocol, shell } from 'electron'
+import { readFile } from 'node:fs/promises'
+import { join } from 'node:path'
+import { pathToFileURL } from 'node:url'
+import type { ConvertEvent, Settings, TranslateEvent } from '@shared/types'
+import * as convert from './convert'
+import * as translator from './translator'
+import { atomicWrite, createFolder, docPath, importMarkdownFile, listDocs, moveDoc, moveFolder, removeFolder, renameDoc, renameFolder, trashDoc } from './library'
+import { appVersion, getSettings, setSettings } from './settings'
+import { logPath, logger, ms, summarize } from './log'
+
+app.setName('Yi')
+const log = logger('app')
+const ipcLog = logger('ipc')
+protocol.registerSchemesAsPrivileged([{ scheme: 'yi-asset', privileges: { standard: true, secure: true, supportFetchAPI: true } }])
+
+function createWindow() {
+  const win = new BrowserWindow({
+    width: 1280,
+    height: 820,
+    minWidth: 900,
+    minHeight: 600,
+    titleBarStyle: 'hiddenInset',
+    trafficLightPosition: { x: 16, y: 16 },
+    webPreferences: { preload: join(__dirname, '../preload/index.js'), sandbox: true, contextIsolation: true }
+  })
+  const wc = win.webContents
+  wc.on('did-finish-load', () => void wc.setVisualZoomLevelLimits(1, 1).catch(() => {}))
+  // 渲染进程：控制台 warn/error、加载失败、无响应、崩溃都进日志（未捕获异常与未处理 rejection 也会出现在这里）
+  wc.on('console-message', (e) => {
+    const level = (e as unknown as { level: string | number }).level
+    const text = String((e as unknown as { message: string }).message)
+    if (level === 'error' || level === 3) logger('renderer').error(text)
+    else if (level === 'warning' || level === 2) logger('renderer').warn(text)
+  })
+  wc.on('did-fail-load', (_e, code, desc, url) => log.error(`页面加载失败 ${code} ${desc} ${url}`))
+  wc.on('render-process-gone', (_e, d) => log.error(`渲染进程退出：${d.reason}（exitCode=${d.exitCode}）`))
+  wc.on('unresponsive', () => log.warn('窗口无响应'))
+  wc.on('responsive', () => log.info('窗口恢复响应'))
+  win.on('closed', () => log.info('窗口已关闭'))
+  // 应用窗口永远不离开自己的页面：预加载 API 能读到密钥和文档库，外部网页一律交给系统浏览器
+  const openOutside = (url: string) => {
+    if (/^(https?|mailto):/i.test(url)) void shell.openExternal(url)
+  }
+  wc.setWindowOpenHandler(({ url }) => {
+    openOutside(url)
+    return { action: 'deny' }
+  })
+  const guard = (e: Electron.Event, url: string) => {
+    if (url === wc.getURL()) return // 刷新当前页
+    e.preventDefault()
+    openOutside(url)
+  }
+  wc.on('will-navigate', guard)
+  wc.on('will-redirect', guard)
+  if (process.env.ELECTRON_RENDERER_URL) void win.loadURL(process.env.ELECTRON_RENDERER_URL)
+  else void win.loadFile(join(__dirname, '../renderer/index.html'))
+}
+
+const emit = (event: ConvertEvent) => BrowserWindow.getAllWindows().forEach((w) => w.webContents.send('convert:event', event))
+
+const emitTranslate = (event: TranslateEvent) =>
+  BrowserWindow.getAllWindows().forEach((w) => w.webContents.send('translate:event', event))
+
+/** 所有 IPC 统一经此注册：记录调用、耗时与错误。 */
+function handle(channel: string, fn: (event: Electron.IpcMainInvokeEvent, ...args: any[]) => unknown) {
+  ipcMain.handle(channel, async (event, ...args) => {
+    const t = performance.now()
+    const shown = channel === 'settings:set' ? '<settings>' : summarize(args)
+    try {
+      const result = await fn(event, ...args)
+      ipcLog.debug(`${channel} ${JSON.stringify(shown)} → ok ${ms(t)}ms`)
+      return result
+    } catch (e) {
+      // 业务拒绝（同名、非法路径等）只记一行；系统错误与代码缺陷才带堆栈
+      const unexpected = !(e instanceof Error) || 'code' in e || e instanceof TypeError || e instanceof RangeError || e instanceof ReferenceError
+      if (unexpected) ipcLog.error(`${channel} ${JSON.stringify(shown)} → 失败 ${ms(t)}ms: ${e instanceof Error ? e.stack : e}`)
+      else ipcLog.warn(`${channel} ${JSON.stringify(shown)} → 拒绝 ${ms(t)}ms: ${(e as Error).message}`)
+      throw e
+    }
+  })
+}
+
+function registerIpc() {
+  handle('translate:load', (_e, id: string, file: string) => translator.load(id, file))
+  handle('translate:start', (_e, id: string, file: string, indices?: number[]) =>
+    translator.start(id, file, emitTranslate, indices)
+  )
+  handle('translate:cancel', (_e, id: string, file: string) => translator.cancel(id, file))
+  handle('translate:saveRow', (_e, id: string, file: string, i: number, text: string) =>
+    translator.saveRow(id, file, i, text)
+  )
+  handle('app:info', async () => ({
+    name: 'Yi',
+    version: await appVersion(),
+    electron: process.versions.electron,
+    chrome: process.versions.chrome,
+    node: process.versions.node,
+    platform: `${process.platform === 'darwin' ? 'macOS' : process.platform} ${process.arch}`,
+    packaged: app.isPackaged
+  }))
+  handle('app:reveal', (_e, what: 'log' | 'config') => (what === 'log' ? shell.showItemInFolder(logPath()) : shell.openPath(app.getPath('userData'))))
+  handle('settings:get', () => getSettings())
+  handle('settings:set', (_e, value: Settings) => setSettings(value))
+  handle('settings:pickLibraryDir', async () => {
+    const r = await dialog.showOpenDialog({ properties: ['openDirectory', 'createDirectory'], title: '选择文档库位置' })
+    return r.canceled ? null : r.filePaths[0]
+  })
+
+  handle('library:list', () => listDocs(convert.isActive))
+  handle('library:read', async (_e, id: string, file: string) => readFile(await docPath(id, file), 'utf8'))
+  handle('library:readPdf', async (_e, id: string) => readFile(await docPath(id, '00_original.pdf')))
+  handle('library:write', async (_e, id: string, file: string, content: string) =>
+    atomicWrite(await docPath(id, file), content)
+  )
+  handle('library:createFolder', (_e, name: string, parent?: string) => createFolder(name, parent))
+  handle('library:moveFolder', (_e, id: string, parent: string | null) => moveFolder(id, parent))
+  handle('library:renameFolder', (_e, id: string, name: string) => renameFolder(id, name))
+  handle('library:removeFolder', (_e, id: string) => removeFolder(id))
+  handle('library:moveDoc', (_e, id: string, folder: string | null) => moveDoc(id, folder))
+  handle('library:rename', (_e, id: string, title: string) => renameDoc(id, title))
+  handle('library:remove', (_e, id: string) => trashDoc(id))
+  handle('library:reveal', async (_e, id: string) => shell.showItemInFolder(await docPath(id)))
+  handle('library:importMarkdown', async () => {
+    const r = await dialog.showOpenDialog({ properties: ['openFile'], filters: [{ name: 'Markdown', extensions: ['md', 'markdown'] }] })
+    return r.canceled ? null : importMarkdownFile(r.filePaths[0])
+  })
+
+  handle('convert:pickPdf', async () => {
+    const r = await dialog.showOpenDialog({ properties: ['openFile'], filters: [{ name: 'PDF', extensions: ['pdf'] }] })
+    return r.canceled ? null : r.filePaths[0]
+  })
+  handle('convert:start', (_e, pdf: string) => convert.start(pdf, emit))
+  handle('convert:retry', (_e, id: string) => convert.retry(id, emit))
+  handle('convert:cancel', (_e, id: string) => convert.cancel(id))
+}
+
+process.on('exit', (code) => log.info(`进程退出 code=${code}`))
+app.on('before-quit', () => log.info('应用即将退出'))
+app.on('child-process-gone', (_e, d) => log.error(`子进程异常：${d.type} ${d.reason} exitCode=${d.exitCode}`))
+
+app.whenReady().then(async () => {
+  const settings = await getSettings()
+  log.info(
+    `启动 Yi ${await appVersion()} | electron ${process.versions.electron} chrome ${process.versions.chrome} node ${process.versions.node} | ${process.platform}-${process.arch} | packaged=${app.isPackaged}`
+  )
+  log.info(`日志=${logPath()} userData=${app.getPath('userData')} 文档库=${settings.libraryDir}`)
+  log.info(`配置状态：datalabKey=${!!settings.datalabKey} pipeline=${!!settings.pipelineId} apiKey=${!!settings.apiKey} model=${settings.model} base=${settings.baseUrl} 语言=${settings.targetLanguage}`)
+  // yi-asset://doc/<文档id>/<相对路径>：仅提供文档文件夹内的本地图片。
+  protocol.handle('yi-asset', async (request) => {
+    try {
+      const [, id, ...rest] = new URL(request.url).pathname.split('/').map(decodeURIComponent)
+      return await net.fetch(pathToFileURL(await docPath(id, rest.join('/'))).toString())
+    } catch (e) {
+      logger('asset').warn(`图片请求失败 ${request.url}: ${e instanceof Error ? e.message : e}`)
+      return new Response('Not found', { status: 404 })
+    }
+  })
+  // 打包版用 Info.plist 里的 icns；开发模式跑的是 Electron.app，需手动替换 Dock 图标
+  if (!app.isPackaged) app.dock?.setIcon(join(__dirname, '../../build/icon.png'))
+  registerIpc()
+  createWindow()
+  app.on('activate', () => BrowserWindow.getAllWindows().length === 0 && createWindow())
+})
+
+app.on('window-all-closed', () => process.platform !== 'darwin' && app.quit())

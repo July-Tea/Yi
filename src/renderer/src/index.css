@@ -1,0 +1,268 @@
+@import "tailwindcss";
+@import "tw-animate-css";
+@plugin "@tailwindcss/typography";
+@import "katex/dist/katex.min.css";
+
+@custom-variant dark (&:is(.dark *));
+
+:root {
+  --radius: 0.5rem;
+  --background: oklch(0.995 0 0);
+  --foreground: oklch(0.15 0 0);
+  --card: oklch(1 0 0);
+  --card-foreground: oklch(0.15 0 0);
+  --popover: oklch(1 0 0);
+  --popover-foreground: oklch(0.15 0 0);
+  --primary: oklch(0.2 0 0);
+  --primary-foreground: oklch(0.985 0.002 250);
+  --secondary: oklch(0.96 0 0);
+  --secondary-foreground: oklch(0.2 0 0);
+  --muted: oklch(0.962 0 0);
+  --muted-foreground: oklch(0.48 0 0);
+  --accent: oklch(0.955 0 0);
+  --accent-foreground: oklch(0.15 0 0);
+  --destructive: oklch(0.56 0.17 27);
+  --border: oklch(0.915 0 0);
+  --input: oklch(0.9 0 0);
+  --ring: oklch(0.62 0.05 200);
+  /* 唯一的强调色：低饱和青灰，只用于进度、状态与焦点 */
+  --signal: oklch(0.52 0.075 200);
+  --warn: oklch(0.6 0.1 70);
+  --sidebar: oklch(0.972 0 0);
+  --sidebar-foreground: oklch(0.25 0 0);
+  --sidebar-primary: oklch(0.2 0 0);
+  --sidebar-primary-foreground: oklch(0.985 0.002 250);
+  --sidebar-accent: oklch(0.94 0 0);
+  --sidebar-accent-foreground: oklch(0.15 0 0);
+  --sidebar-border: oklch(0.915 0 0);
+  --sidebar-ring: oklch(0.62 0.05 200);
+}
+
+.dark {
+  --background: oklch(0.17 0 0);
+  --foreground: oklch(0.95 0 0);
+  --card: oklch(0.205 0 0);
+  --card-foreground: oklch(0.95 0 0);
+  --popover: oklch(0.215 0 0);
+  --popover-foreground: oklch(0.95 0 0);
+  --primary: oklch(0.93 0 0);
+  --primary-foreground: oklch(0.2 0.006 255);
+  --secondary: oklch(0.25 0 0);
+  --secondary-foreground: oklch(0.95 0 0);
+  --muted: oklch(0.25 0 0);
+  --muted-foreground: oklch(0.7 0 0);
+  --accent: oklch(0.27 0 0);
+  --accent-foreground: oklch(0.95 0 0);
+  --destructive: oklch(0.68 0.15 25);
+  --border: oklch(1 0 0 / 9%);
+  --input: oklch(1 0 0 / 13%);
+  --ring: oklch(0.62 0.06 195);
+  --signal: oklch(0.74 0.08 195);
+  --warn: oklch(0.78 0.1 75);
+  --sidebar: oklch(0.145 0 0);
+  --sidebar-foreground: oklch(0.87 0 0);
+  --sidebar-primary: oklch(0.93 0 0);
+  --sidebar-primary-foreground: oklch(0.2 0.006 255);
+  --sidebar-accent: oklch(0.235 0 0);
+  --sidebar-accent-foreground: oklch(0.95 0 0);
+  --sidebar-border: oklch(1 0 0 / 8%);
+  --sidebar-ring: oklch(0.62 0.06 195);
+}
+
+
+
+
+@theme inline {
+    --color-sidebar: var(--sidebar);
+    --color-sidebar-foreground: var(--sidebar-foreground);
+    --color-sidebar-primary: var(--sidebar-primary);
+    --color-sidebar-primary-foreground: var(--sidebar-primary-foreground);
+    --color-sidebar-accent: var(--sidebar-accent);
+    --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
+    --color-sidebar-border: var(--sidebar-border);
+    --color-sidebar-ring: var(--sidebar-ring);
+}
+
+
+
+@theme inline {
+  --radius-sm: calc(var(--radius) - 4px);
+  --radius-md: calc(var(--radius) - 2px);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) + 4px);
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-signal: var(--signal);
+  --color-warn: var(--warn);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+}
+
+@layer base {
+  * { @apply border-border outline-ring/50; }
+  body { @apply bg-background text-foreground antialiased; }
+  /* macOS 的 antialiased 会让深字浅底显得发灰发细；亮色下阅读/编辑区改回默认渲染 */
+  html:not(.dark) .reading, html:not(.dark) .cm-editor { -webkit-font-smoothing: auto; }
+}
+
+@theme inline {
+  --font-serif: "Source Han Serif SC", "Noto Serif CJK SC", "Songti SC", "STSong", "Iowan Old Style", Georgia, serif;
+}
+
+/* 阅读排版：衬线、舒展行距、不超过约 40 个汉字的行宽 */
+.reading {
+  /* 正文用前景色（原 prose-neutral 的灰 #404040 偏浅）；次要信息才用灰 */
+  --tw-prose-body: var(--foreground); --tw-prose-headings: var(--foreground); --tw-prose-lead: var(--foreground);
+  --tw-prose-bold: var(--foreground); --tw-prose-links: var(--foreground); --tw-prose-quotes: var(--foreground);
+  --tw-prose-counters: var(--muted-foreground); --tw-prose-bullets: var(--muted-foreground);
+  --tw-prose-captions: var(--muted-foreground); --tw-prose-code: var(--foreground); --tw-prose-th-borders: var(--border);
+  --tw-prose-td-borders: var(--border); --tw-prose-hr: var(--border);
+  --tw-prose-invert-body: var(--foreground); --tw-prose-invert-headings: var(--foreground); --tw-prose-invert-bold: var(--foreground);
+  --tw-prose-invert-links: var(--foreground); --tw-prose-invert-quotes: var(--foreground); --tw-prose-invert-code: var(--foreground);
+  --tw-prose-invert-counters: var(--muted-foreground); --tw-prose-invert-bullets: var(--muted-foreground);
+  --tw-prose-invert-hr: var(--border); --tw-prose-invert-th-borders: var(--border); --tw-prose-invert-td-borders: var(--border);
+  font-family: var(--font-serif); font-size: 1rem; line-height: 1.85; }
+.reading :is(h1,h2,h3,h4) { font-family: var(--font-serif); line-height: 1.35; }
+.reading blockquote p::before, .reading blockquote p::after { content: none; }
+.reading blockquote { font-style: normal; font-weight: 400; }
+.reading > :first-child { margin-top: 0; }
+.reading > :last-child { margin-bottom: 0; }
+.reading img { margin-inline: auto; max-height: 28rem; object-fit: contain; }
+@media (prefers-reduced-motion: reduce) { * { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; } }
+.reading h1 { font-size: 1.35rem; font-weight: 600; margin: 0 0 0.5em; }
+.reading h2 { font-size: 1.2rem; font-weight: 600; margin: 1.1em 0 0.4em; }
+.reading h3 { font-size: 1.07rem; font-weight: 600; margin: 1em 0 0.35em; }
+
+/* 编辑器与预览同底色：CodeMirror 主题只负责语法色，背景/边栏统一跟随应用主题 */
+.yi-editor .cm-editor,
+.yi-editor .cm-gutters { background-color: transparent !important; }
+.yi-editor .cm-gutters { border-right: 0; color: var(--muted-foreground); }
+.yi-editor .cm-editor.cm-focused { outline: none; }
+.yi-editor .cm-content { caret-color: var(--foreground); padding: 1.5rem 0; }
+.yi-editor .cm-line { padding: 0 1.5rem 0 .5rem; }
+.yi-editor .cm-selectionBackground { background: color-mix(in oklch, var(--signal) 22%, transparent) !important; }
+
+/* ── 预览与实时编辑共用的版式令牌：两边看起来一致 ── */
+.reading :not(pre) > code, .yi-live .cm-code {
+  background: var(--muted); border-radius: .3rem; padding: .08em .35em; font-weight: 400;
+  font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: .86em; color: var(--foreground);
+}
+.reading :not(pre) > code::before, .reading :not(pre) > code::after { content: none; }
+.reading pre {
+  background: var(--muted); color: var(--foreground); border-radius: .6rem; padding: .9rem 1.1rem;
+  font-size: .85rem; line-height: 1.6; font-family: ui-monospace, "SF Mono", Menlo, monospace;
+}
+.reading pre code { background: none; padding: 0; font-size: inherit; color: inherit; }
+.reading a { color: var(--foreground); text-decoration: underline; text-underline-offset: .2em; text-decoration-color: color-mix(in oklch, var(--foreground) 40%, transparent); font-weight: 400; }
+.reading hr { border-color: var(--border); margin: 1.6rem 0; }
+.reading blockquote { border-inline-start: 4px solid color-mix(in oklch, var(--foreground) 14%, transparent); padding-inline-start: 1.2rem; color: inherit; }
+.reading table, .yi-live .cm-table-editor table { width: 100%; border-collapse: collapse; font-size: .95em; margin: 0; }
+.reading th, .yi-live .cm-table-editor th { font-weight: 600; text-align: left; padding: .5rem .75rem; border-bottom: 1px solid var(--border); }
+.reading td, .yi-live .cm-table-editor td { padding: .5rem .75rem; border-bottom: 1px solid color-mix(in oklch, var(--border) 55%, transparent); }
+.reading :is(ul, ol) > li::marker { color: var(--muted-foreground); }
+
+/* ── 实时编辑（Obsidian 式）：以「预览」为准对齐 ── */
+.yi-live {
+  --md-heading: var(--foreground);
+  --md-bold: var(--foreground);
+  --md-italic: var(--foreground);
+  --md-link: var(--foreground);
+  --md-code-bg: var(--muted);
+}
+.yi-live .cm-content { font-family: var(--font-serif); font-size: 1rem; line-height: 1.85; padding: 2rem 0 6rem; max-width: 48rem; margin-inline: auto; }
+.yi-live .cm-line { padding: 0 2rem; }
+.yi-live .cm-line:has(> br:only-child) { height: 1.1rem; line-height: 1.1rem; }
+/* 标题 */
+.yi-live .cm-header-1 { font-size: 1.35rem; font-weight: 600; line-height: 1.35; }
+.yi-live .cm-header-2 { font-size: 1.2rem; font-weight: 600; line-height: 1.35; }
+.yi-live .cm-header-3 { font-size: 1.07rem; font-weight: 600; line-height: 1.35; }
+.yi-live .cm-header-4, .yi-live .cm-header-5, .yi-live .cm-header-6 { font-size: 1rem; font-weight: 600; }
+.yi-live .cm-heading-line { padding-top: .1rem; }
+/* 行内 */
+.yi-live .cm-link { color: var(--foreground); text-decoration: underline; text-underline-offset: .2em; text-decoration-color: color-mix(in oklch, var(--foreground) 40%, transparent); }
+.yi-live .cm-strikethrough { text-decoration: line-through; color: inherit; }
+.yi-live .cm-math-block { text-align: center; padding: 0.4rem 0; }
+.yi-live .cm-math-source { color: var(--muted-foreground); font-family: ui-monospace, monospace; font-size: 0.9em; }
+.yi-live .cm-math-inline, .yi-live .cm-math-block { cursor: text; }
+.yi-live sup, .yi-live sub { font-size: .75em; line-height: 0; }
+/* 引用：竖线 + 缩进，嵌套每层多一条 */
+.yi-live .cm-bq { --bar: color-mix(in oklch, var(--foreground) 14%, transparent); background-repeat: no-repeat; background-size: 4px 100%; }
+.yi-live .cm-bq-1 { padding-left: 3.2rem; background-image: linear-gradient(var(--bar), var(--bar)); background-position: 2rem 0; }
+.yi-live .cm-bq-2 { padding-left: 4.4rem; background-image: linear-gradient(var(--bar), var(--bar)), linear-gradient(var(--bar), var(--bar)); background-position: 2rem 0, 3.2rem 0; }
+.yi-live .cm-bq-3 { padding-left: 5.6rem; background-image: linear-gradient(var(--bar), var(--bar)), linear-gradient(var(--bar), var(--bar)), linear-gradient(var(--bar), var(--bar)); background-position: 2rem 0, 3.2rem 0, 4.4rem 0; }
+.yi-live .cm-bq-4 { padding-left: 6.8rem; }
+/* 列表 */
+.yi-live .cm-li { padding-left: calc(2rem + var(--d, 1) * 1.5rem); text-indent: -1.5rem; padding-top: .2rem; padding-bottom: .2rem; }
+.yi-live .cm-li-mark { display: inline-block; width: 1.5rem; text-indent: 0; color: var(--muted-foreground); }
+.yi-live .cm-li-bullet::before { content: ""; display: inline-block; width: .4rem; height: .4rem; margin-left: .3rem; border-radius: 50%; background: currentColor; vertical-align: .15em; }
+.yi-live .cm-li-taskline { padding-left: calc(3.5rem + (var(--d, 1) - 1) * 1.5rem + 0rem); text-indent: -3rem; }
+.yi-live .cm-li-ordered { font-variant-numeric: tabular-nums; }
+.yi-live .cm-li-task { position: relative; width: 1rem; height: 1rem; margin-right: .5rem; vertical-align: -.12em; border: 1.5px solid var(--muted-foreground); border-radius: .25rem; cursor: pointer; }
+.yi-live .cm-li-task-done { background: var(--foreground); border-color: var(--foreground); }
+.yi-live .cm-li-task-done::after { content: ""; position: absolute; left: .26rem; top: .06rem; width: .28rem; height: .55rem; border: solid var(--background); border-width: 0 2px 2px 0; transform: rotate(45deg); }
+/* 分隔线 */
+.yi-live .cm-hr { border-top: 1px solid var(--border); margin: .9rem 0; }
+/* 代码块 */
+.yi-live .cm-codeblock-widget { position: relative; background: var(--muted); border-radius: .6rem; padding: .9rem 1.1rem; margin: .4rem 2rem; font: .85rem/1.6 ui-monospace, "SF Mono", Menlo, monospace; color: var(--foreground); }
+.yi-live .cm-codeblock-widget pre, .yi-live .cm-codeblock-widget code { margin: 0; font: inherit; background: none; padding: 0; }
+.yi-live .cm-codeblock-widget [class*="hljs"] { color: inherit !important; font-weight: inherit !important; font-style: normal !important; }
+.yi-live .cm-codeblock-line { display: block; min-height: 1.6em; }
+.yi-live .cm-codeblock-line.cm-codeblock-fence { display: none; }
+.yi-live .cm-codeblock-copy { position: absolute; top: .4rem; right: .5rem; font: .7rem/1 system-ui, sans-serif; color: var(--muted-foreground); background: transparent; border: 0; opacity: 0; cursor: pointer; }
+.yi-live .cm-codeblock-widget:hover .cm-codeblock-copy { opacity: 1; }
+/* 表格 */
+.yi-live .cm-table-editor { position: relative; margin: .2rem 2rem; }
+.yi-live .cm-table-toolbar { position: absolute; top: -1.5rem; right: 0; opacity: 0; transition: opacity .15s; }
+.yi-live .cm-table-editor:hover .cm-table-toolbar { opacity: 1; }
+.yi-live .cm-table-toggle { font: .7rem/1 system-ui, sans-serif; color: var(--muted-foreground); background: transparent; border: 1px solid var(--border); border-radius: .3rem; padding: .15rem .4rem; cursor: pointer; }
+.yi-live .cm-table-cell { outline: none; }
+/* 图片 */
+.yi-live .cm-image-widget { display: block; margin-inline: auto; max-height: 28rem; }
+.yi-live .cm-image-widget img { max-height: 28rem; object-fit: contain; margin-inline: auto; display: block; }
+
+/* 光标与选区：CodeMirror 默认黑色光标在深色下不可见 */
+.yi-editor .cm-cursor, .yi-editor .cm-dropCursor { border-left: 2px solid var(--foreground) !important; margin-left: -1px; }
+.yi-editor .cm-fat-cursor { background: var(--foreground) !important; color: var(--background) !important; }
+.yi-editor .cm-content { caret-color: var(--foreground); }
+.yi-editor .cm-editor, .yi-editor .cm-content, .yi-editor .cm-line { color: var(--foreground); }
+.yi-editor .cm-gutters { color: var(--muted-foreground); }
+/* 源码编辑：标题不加下划线；预览里的任务勾选框不要被禁用态洗成灰色 */
+.reading input[type="checkbox"] { accent-color: var(--foreground); opacity: 1; margin-right: .4rem; }
+
+/* 标题与下一段之间留出间距（h3 后原先几乎贴住正文） */
+.reading :is(h1,h2,h3,h4) + p { margin-top: .7em; }
+.reading p { margin: .9em 0; }
+.reading ul, .reading ol { margin: .9em 0; }
+.yi-editor .cm-selectionMatch { background: transparent; }
+
+/* 逐段编辑：未激活的段落与 CodeMirror 同样排版，切换时不跳动 */
+.yi-row-src, .yi-row-cm .cm-content {
+  margin: 0; padding: 0; white-space: pre-wrap; overflow-wrap: anywhere;
+  font: .875rem/1.6 ui-monospace, "SF Mono", Menlo, "PingFang SC", "Noto Sans CJK SC", monospace; color: var(--foreground);
+}
+.yi-row-cm .cm-editor { background: transparent; outline: none; }
+.yi-row-cm .cm-line { padding: 0; }
+.yi-row-cm .cm-content { caret-color: var(--foreground); }
+
+/* 全局隐藏滚动条（仍可用滚轮/触控板/键盘滚动） */
+* { scrollbar-width: none; }
+/* 不显示键盘聚焦框（编辑器的光标不受影响） */
+*:focus, *:focus-visible, .cm-editor.cm-focused { outline: none !important; }
+/* 双栏拖选：只选按下鼠标的那一栏 */
+[data-selecting="a"] [data-col="b"], [data-selecting="b"] [data-col="a"] { user-select: none; -webkit-user-select: none; }
+*::-webkit-scrollbar { display: none; width: 0; height: 0; }
+[data-slot="scroll-area-scrollbar"] { display: none !important; }

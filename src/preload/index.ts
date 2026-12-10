@@ -1,0 +1,53 @@
+import { contextBridge, ipcRenderer, webUtils } from 'electron'
+import type { ConvertEvent, TranslateEvent, YiApi } from '@shared/types'
+
+const invoke = (channel: string, ...args: unknown[]) => ipcRenderer.invoke(channel, ...args)
+
+const api: YiApi = {
+  app: { info: () => invoke('app:info'), reveal: (what) => invoke('app:reveal', what) },
+  settings: {
+    get: () => invoke('settings:get'),
+    set: (v) => invoke('settings:set', v),
+    pickLibraryDir: () => invoke('settings:pickLibraryDir')
+  },
+  library: {
+    list: () => invoke('library:list'),
+    read: (id, file) => invoke('library:read', id, file),
+    readPdf: (id) => invoke('library:readPdf', id),
+    write: (id, file, content) => invoke('library:write', id, file, content),
+    createFolder: (name, parent) => invoke('library:createFolder', name, parent),
+    moveFolder: (id, parent) => invoke('library:moveFolder', id, parent),
+    renameFolder: (id, name) => invoke('library:renameFolder', id, name),
+    removeFolder: (id) => invoke('library:removeFolder', id),
+    moveDoc: (id, folder) => invoke('library:moveDoc', id, folder),
+    rename: (id, title) => invoke('library:rename', id, title),
+    remove: (id) => invoke('library:remove', id),
+    reveal: (id) => invoke('library:reveal', id),
+    importMarkdown: () => invoke('library:importMarkdown')
+  },
+  convert: {
+    pickPdf: () => invoke('convert:pickPdf'),
+    start: (p) => invoke('convert:start', p),
+    retry: (id) => invoke('convert:retry', id),
+    cancel: (id) => invoke('convert:cancel', id),
+    onEvent: (listener) => {
+      const handler = (_: unknown, event: ConvertEvent) => listener(event)
+      ipcRenderer.on('convert:event', handler)
+      return () => ipcRenderer.removeListener('convert:event', handler)
+    }
+  },
+  translate: {
+    load: (id, file) => invoke('translate:load', id, file),
+    start: (id, file, indices) => invoke('translate:start', id, file, indices),
+    cancel: (id, file) => invoke('translate:cancel', id, file),
+    saveRow: (id, file, i, text) => invoke('translate:saveRow', id, file, i, text),
+    onEvent: (listener) => {
+      const handler = (_: unknown, event: TranslateEvent) => listener(event)
+      ipcRenderer.on('translate:event', handler)
+      return () => ipcRenderer.removeListener('translate:event', handler)
+    }
+  },
+  pathForFile: (file) => webUtils.getPathForFile(file)
+}
+
+contextBridge.exposeInMainWorld('yi', api)

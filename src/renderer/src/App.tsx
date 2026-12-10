@@ -1,0 +1,146 @@
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { AnimatePresence, motion } from 'motion/react'
+import { useDropzone } from 'react-dropzone'
+import { FileDown, FileUp, KeyRound } from 'lucide-react'
+import { toast } from 'sonner'
+import type { DocRecord, FolderRecord } from '@shared/types'
+import { AppSidebar } from '@/components/app-sidebar'
+import { ConvertStatus } from '@/components/convert-status'
+import { DeleteDialog, DeleteFolderDialog, NameDialog, type NameRequest } from '@/components/doc-dialogs'
+import { DocumentView } from '@/components/document-view'
+import { SettingsDialog } from '@/components/settings-dialog'
+import { Button } from '@/components/ui/button'
+import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from '@/components/ui/resizable'
+import { SidebarProvider } from '@/components/ui/sidebar'
+import { useLibrary } from '@/hooks/use-library'
+
+const SIDEBAR_MIN = 240
+const SIDEBAR_MAX = 420
+const SIDEBAR_KEY = 'yi.sidebar.width'
+const savedWidth = () => Math.min(SIDEBAR_MAX, Math.max(SIDEBAR_MIN, Number(localStorage.getItem(SIDEBAR_KEY)) || 280))
+
+export default function App() {
+  const { docs, folders, progress, refresh } = useLibrary()
+  const [activeId, setActiveId] = useState<string | null>(null)
+  const [settingsOpen, setSettingsOpen] = useState(false)
+  const [nameRequest, setNameRequest] = useState<NameRequest | null>(null)
+  const [deletingFolder, setDeletingFolder] = useState<FolderRecord | null>(null)
+  const [deleting, setDeleting] = useState<DocRecord | null>(null)
+  const [configured, setConfigured] = useState(true)
+  const lastStage = useRef<Record<string, string>>({})
+  useEffect(() => { void window.yi.settings.get().then((s) => setConfigured(!!(s.datalabKey && s.pipelineId && s.apiKey))) }, [settingsOpen])
+  // 转换完成时若用户正停留在该文档，则刷新为可阅读状态；不抢走用户当前所在文档。
+  useEffect(() => {
+    for (const d of docs) {
+      if (lastStage.current[d.id] === 'converting' && d.stage === 'ready' && d.id === activeId) setActiveId(null), setTimeout(() => setActiveId(d.id), 0)
+      lastStage.current[d.id] = d.stage
+    }
+  }, [docs, activeId])
+  const active = docs.find((d) => d.id === activeId) ?? null
+
+  const startConversion = useCallback(async (path: string | null) => {
+    if (!path) return
+    const s = await window.yi.settings.get()
+    if (!s.datalabKey || !s.pipelineId || !s.apiKey) {
+      toast.error('请先在设置中填写 Datalab 与模型的密钥');
+      setSettingsOpen(true)
+      return
+    }
+    setActiveId(await window.yi.convert.start(path))
+    void refresh()
+  }, [refresh])
+
+  const fail = (e: unknown) => toast.error('操作失败', { description: String(e instanceof Error ? e.message : e).replace(/^Error invoking remote method '[^']+': Error: /, '') })
+  const moveDoc = async (doc: DocRecord, folder: string | null) => { try { await window.yi.library.moveDoc(doc.id, folder); void refresh() } catch (e) { fail(e) } }
+  const moveFolder = async (f: FolderRecord, parent: string | null) => { try { await window.yi.library.moveFolder(f.id, parent); void refresh() } catch (e) { fail(e) } }
+  const createFolder = (parent?: string, forDoc?: DocRecord) =>
+    setNameRequest({
+      title: forDoc ? '新建文件夹并移入' : parent ? '新建子文件夹' : '新建文件夹', initial: '', submit: '创建',
+      onSubmit: async (name) => {
+        try {
+          const id = await window.yi.library.createFolder(name, parent)
+          if (forDoc) await window.yi.library.moveDoc(forDoc.id, id)
+          setNameRequest(null); void refresh()
+        } catch (e) { fail(e) }
+      }
+    })
+  const renameFolder = (f: FolderRecord) =>
+    setNameRequest({ title: '重命名文件夹', initial: f.name, submit: '确定', onSubmit: async (name) => { try { await window.yi.library.renameFolder(f.id, name); setNameRequest(null); void refresh() } catch (e) { fail(e) } } })
+  const renameDoc = (d: DocRecord) =>
+    setNameRequest({ title: '重命名', initial: d.title, submit: '确定', onSubmit: async (name) => { await window.yi.library.rename(d.id, name); setNameRequest(null); void refresh() } })
+
+  const importPdf = async () => startConversion(await window.yi.convert.pickPdf())
+  const importMarkdown = async () => {
+    const id = await window.yi.library.importMarkdown()
+    if (id) { await refresh(); setActiveId(id) }
+  }
+
+  const { getRootProps, isDragActive } = useDropzone({
+    accept: { 'application/pdf': ['.pdf'] }, noClick: true, noKeyboard: true, multiple: false,
+    onDrop: (files) => files[0] && void startConversion(window.yi.pathForFile(files[0])),
+    onDropRejected: () => toast.error('只支持 PDF 文件')
+  })
+
+  return (
+    <SidebarProvider className="h-svh">
+      <ResizablePanelGroup orientation="horizontal">
+      <ResizablePanel id="sidebar" defaultSize={savedWidth()} minSize={SIDEBAR_MIN} maxSize={SIDEBAR_MAX} groupResizeBehavior="preserve-pixel-size" onResize={(size) => localStorage.setItem(SIDEBAR_KEY, String(Math.round(size.inPixels)))}>
+      <AppSidebar
+        docs={docs} folders={folders} activeId={activeId} onSelect={setActiveId} onImportPdf={importPdf} onImportMarkdown={importMarkdown}
+        onOpenSettings={() => setSettingsOpen(true)} onRename={renameDoc} onDelete={setDeleting}
+        onMoveDoc={moveDoc} onMoveFolder={moveFolder} onCreateFolder={createFolder} onRenameFolder={renameFolder} onDeleteFolder={setDeletingFolder}
+      />
+      </ResizablePanel>
+      <ResizableHandle />
+      <ResizablePanel id="main" minSize={480}>
+      <div {...getRootProps()} className="bg-background relative flex h-full min-w-0 flex-col overflow-hidden">
+        <header className="flex h-11 shrink-0 items-center gap-2 border-b px-3 [-webkit-app-region:drag]">
+          <h1 className="truncate text-sm font-medium">{active?.title ?? 'Yi'}</h1>
+        </header>
+        <div className="min-h-0 flex-1">
+          <AnimatePresence mode="wait">
+            <motion.div key={active?.id ?? 'empty'} className="h-full" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: 0.15 }}>
+              {!active ? (
+                <div className="flex h-full flex-col items-center justify-center gap-4 text-center">
+                  <FileUp className="text-muted-foreground size-10" />
+                  <div>
+                    <p className="text-lg font-medium">把 PDF 拖到这里</p>
+                    <p className="text-muted-foreground text-sm">转成 Markdown，再逐段翻译、对照阅读、随手校对</p>
+                  </div>
+                  {!configured && (
+                    <button onClick={() => setSettingsOpen(true)} className="text-muted-foreground hover:text-foreground flex items-center gap-1.5 text-sm underline-offset-4 hover:underline">
+                      <KeyRound className="size-4" /> 先在设置里填写 Datalab 与模型密钥，才能转换和翻译
+                    </button>
+                  )}
+                  <div className="flex gap-2">
+                    <Button onClick={importPdf}>导入 PDF</Button>
+                    <Button variant="outline" onClick={importMarkdown}><FileDown /> 导入 Markdown</Button>
+                  </div>
+                </div>
+              ) : active.stage === 'converting' || active.stage === 'failed' ? (
+                <ConvertStatus doc={active} event={progress[active.id]} />
+              ) : active.files.length ? (
+                <DocumentView key={active.id} doc={active} />
+              ) : (
+                <p className="text-muted-foreground p-8 text-sm">该文档没有 Markdown 文件。</p>
+              )}
+            </motion.div>
+          </AnimatePresence>
+        </div>
+        <AnimatePresence>
+          {isDragActive && (
+            <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} className="bg-background/80 absolute inset-0 z-50 flex items-center justify-center border-2 border-dashed backdrop-blur-sm">
+              <p className="text-lg font-medium">松开以导入 PDF</p>
+            </motion.div>
+          )}
+        </AnimatePresence>
+      </div>
+      </ResizablePanel>
+      </ResizablePanelGroup>
+      <SettingsDialog open={settingsOpen} onOpenChange={setSettingsOpen} />
+      <NameDialog request={nameRequest} onClose={() => setNameRequest(null)} />
+      <DeleteFolderDialog folder={deletingFolder} docs={docs.filter((d) => d.folder === deletingFolder?.id).length} subfolders={folders.filter((f) => f.parent === deletingFolder?.id).length} onClose={() => setDeletingFolder(null)} onConfirm={async (id) => { await window.yi.library.removeFolder(id); setDeletingFolder(null); void refresh() }} />
+      <DeleteDialog doc={deleting} onClose={() => setDeleting(null)} onConfirm={async (id) => { await window.yi.library.remove(id); setDeleting(null); if (id === activeId) setActiveId(null); void refresh() }} />
+    </SidebarProvider>
+  )
+}

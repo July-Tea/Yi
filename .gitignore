@@ -1,0 +1,29 @@
+# 依赖与构建产物
+node_modules/
+out/
+release/
+dist/
+*.tsbuildinfo
+coverage/
+
+# 密钥与本地配置 —— 绝不提交
+.env
+.env.*
+!.env.example
+
+# 本地数据：文档库、调试日志、转换中间产物
+Yi 文档库/
+文档库/
+*.partial.md
+.ai-cache/
+debug.log
+*.log
+
+# 系统与编辑器
+.DS_Store
+.idea/
+.vscode/
+*.swp
+
+# Claude Code 本地设置
+.claude/

@@ -1,0 +1,72 @@
+import { useState } from 'react'
+import { Languages, Link2, Link2Off, Square } from 'lucide-react'
+import type { usePairs } from '@/hooks/use-pairs'
+import { Button } from '@/components/ui/button'
+import { cn } from '@/lib/utils'
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
+import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '@/components/ui/alert-dialog'
+
+export type Pairs = ReturnType<typeof usePairs>
+
+/** 顶栏右侧：进度（仅对照页）、联动按钮（编辑/对照页）、翻译按钮（所有页，仅图标）。 */
+export function PairControls({ pairs, mode, linked, onLinkedChange, onStarted }: { pairs: Pairs; mode: 'pair' | 'edit' | 'preview'; linked: boolean; onLinkedChange(v: boolean): void; onStarted(): void }) {
+  const { rows, language, running, stats, start, cancel } = pairs
+  const [confirm, setConfirm] = useState(false)
+  if (!rows?.length) return null
+
+  const remaining = stats.total - stats.done
+  const chars = rows.filter((r) => !r.verbatim && r.status !== 'done').reduce((n, r) => n + r.source.length, 0)
+  const finished = remaining === 0 && stats.failed === 0
+  const label = running ? '停止翻译' : finished ? '已全部翻译' : stats.done === 0 ? '翻译全文' : '继续翻译'
+
+  return (
+    <div className="ml-auto flex items-center gap-2">
+      {mode === 'pair' && <span className="text-muted-foreground mr-2 text-xs tabular-nums">
+        {stats.done ? `${stats.done}/${stats.total}` : '未翻译'}
+        {stats.failed > 0 && <span className="text-destructive"> · {stats.failed} 失败</span>}
+        {stats.stale > 0 && <span className="text-warn"> · {stats.stale} 过时</span>}
+        <span className="text-muted-foreground/60"> · {language}</span>
+      </span>}
+
+      {mode !== 'preview' && <Tooltip>
+        <TooltipTrigger asChild>
+          <Button size="icon" variant="outline" className={cn('size-8', linked && 'bg-accent')} aria-label="联动滚动" aria-pressed={linked} onClick={() => onLinkedChange(!linked)}>
+            {linked ? <Link2 /> : <Link2Off />}
+          </Button>
+        </TooltipTrigger>
+        <TooltipContent>
+          {mode === 'edit'
+            ? linked ? '联动滚动：左右按段落对齐、一起滚动（点击改为独立滚动）' : '独立滚动：两栏各自滚动，点击某段会让右侧跳到对应位置（点击改为联动）'
+            : linked ? '联动滚动：按段落对齐（点击改为独立滚动）' : '独立滚动：两栏各自滚动（点击改为联动）'}
+        </TooltipContent>
+      </Tooltip>}
+
+      <Tooltip>
+        <TooltipTrigger asChild>
+          <span>
+            <Button size="icon" variant="outline" className="size-8" aria-label={label} disabled={finished && !running} onClick={() => (running ? void cancel() : setConfirm(true))}>
+              {running ? <Square className="fill-current" /> : <Languages />}
+            </Button>
+          </span>
+        </TooltipTrigger>
+        <TooltipContent>{label}</TooltipContent>
+      </Tooltip>
+
+      <AlertDialog open={confirm} onOpenChange={setConfirm}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>翻译 {remaining} 段？</AlertDialogTitle>
+            <AlertDialogDescription>
+              将把约 {chars.toLocaleString()} 个字符发送到你在设置中配置的模型，译为{language}。
+              已译好的段落不会重复翻译；代码、公式和图片原样保留。随时可以停止，已完成的部分会保留。
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>取消</AlertDialogCancel>
+            <AlertDialogAction onClick={() => { void start(); onStarted() }}>开始翻译</AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+    </div>
+  )
+}
