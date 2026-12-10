@@ -1,8 +1,29 @@
+<div align="center">
+
+<img src="logo/logo.svg" width="112" alt="Yi 的 Logo">
+
 # Yi
+
+**把 PDF 变成干净的 Markdown，左栏原文、右栏译文，对着读。**
+
+![platform](https://img.shields.io/badge/platform-macOS-lightgrey) ![license](https://img.shields.io/badge/license-MIT-green)
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/compare-dark.png">
+  <img src="docs/screenshots/compare.png" alt="对照阅读：左栏英文原文，右栏中文译文">
+</picture>
+
+</div>
 
 读英文论文时，从 PDF 复制出来的文本往往排版错乱，边读边翻译还得在窗口间来回切换。
 
 **Yi** 就是为了解决这个痛点而生的：把 PDF 拖进去，自动转换为排版干净的 Markdown，随后**左栏原文、右栏译文**，沉浸式对照阅读。
+
+## 界面预览
+
+| 对着原始 PDF 校对 | 源码与渲染同步编辑 |
+| :---: | :---: |
+| <img src="docs/screenshots/source.png" alt="原文页：左侧 PDF，右侧 Markdown"> | <img src="docs/screenshots/edit.png" alt="编辑页：左侧源码，右侧渲染结果"> |
 
 ## 核心功能
 
