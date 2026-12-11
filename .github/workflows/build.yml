@@ -36,6 +36,14 @@ jobs:
           -c.mac.hardenedRuntime=false
           '-c.mac.artifactName=${productName}-${version}-${arch}.${ext}'
 
+      # electron-builder 不支持 LZMA 格式的 dmg，打完再转换一次（体积约小 17%）
+      - name: 压缩 dmg
+        run: |
+          for f in release/*.dmg; do
+            hdiutil convert "$f" -format ULMO -o "${f%.dmg}.ulmo.dmg"
+            mv "${f%.dmg}.ulmo.dmg" "$f"
+          done
+
       - uses: actions/upload-artifact@v4
         with:
           name: Yi-macOS
