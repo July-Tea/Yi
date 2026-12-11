@@ -1,0 +1,52 @@
+# 打包 macOS 应用。
+# - 推送 v 开头的标签（如 v2.0.0）：打包并发布到 GitHub Releases
+# - 在 Actions 页面手动运行：只打包，产物在该次运行的 Artifacts 里下载
+# 产物是 ad-hoc 签名、未公证的；不需要任何密钥，应用内「设置」里填 API Key。
+name: Build
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  mac:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm test
+      - run: npm run build
+
+      - name: 版本号取自标签
+        if: github.ref_type == 'tag'
+        run: npm version "${GITHUB_REF_NAME#v}" --no-git-tag-version --allow-same-version
+
+      - name: 打包（Apple Silicon 与 Intel）
+        run: >
+          npx electron-builder --mac dmg --arm64 --x64 --publish never
+          -c.mac.identity=-
+          -c.mac.hardenedRuntime=false
+          '-c.mac.artifactName=${productName}-${version}-${arch}.${ext}'
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Yi-macOS
+          path: release/*.dmg
+          if-no-files-found: error
+
+      - name: 发布 Release
+        if: github.ref_type == 'tag'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: >
+          gh release create "$GITHUB_REF_NAME" release/*.dmg
+          --title "Yi $GITHUB_REF_NAME" --generate-notes
+          --notes "未经 Apple 公证。拖入「应用程序」后，首次打开前在终端执行：xattr -cr /Applications/Yi.app"

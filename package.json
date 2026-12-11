@@ -1,7 +1,7 @@
 {
   "name": "yi",
   "productName": "Yi",
-  "version": "2.0.0",
+  "version": "0.1.0",
   "description": "PDF 转 Markdown，并管理与编辑 Markdown",
   "private": true,
   "main": "./out/main/index.js",

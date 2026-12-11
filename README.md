@@ -41,17 +41,36 @@
   2. 任意 **OpenAI 兼容接口的 API Key**（用于版式整理与全文翻译）。
 * **隐私说明**：使用过程中，PDF 文件将上传至 Datalab 进行解析，提取后的文本内容会发送至你配置的模型服务商。
 
-## 安装与部署
+## 安装
+
+推荐自己打包：代码和产物都在你手里，也不会被 macOS 拦截。不想装开发环境的话，可以直接下载现成的安装包。
+
+### 方式一：自己打包（推荐）
+
+需要先安装 [Node.js](https://nodejs.org)（建议 24）。
 
 ```bash
+git clone https://github.com/July-Tea/Yi.git
+cd Yi
 npm install
 cp .env.example .env   # 在 .env 中填入你的 API Key
 npm run deploy         # 本地打包并自动安装至「应用程序」
 ```
 
-> **提示**：
-> * 首次启动后，如需更换 API Key 或切换模型，直接在应用内的「设置」面板修改即可。
-> * 本地构建的安装包未包含 Apple 开发者签名（适合个人自编译使用）；日后更新代码，重新运行 `npm run deploy` 即可直接覆盖旧版本。
+日后更新代码，重新运行 `npm run deploy` 即可覆盖旧版本。
+
+### 方式二：下载安装包
+
+1. 到 [Releases](https://github.com/July-Tea/Yi/releases) 下载对应芯片的 dmg：Apple 芯片（M 系列）选 `arm64`，Intel 芯片选 `x64`。
+2. 打开 dmg，把 Yi 拖入「应用程序」。
+3. 安装包没有经过 Apple 公证，首次打开前需在「终端」执行一次：
+
+   ```bash
+   xattr -cr /Applications/Yi.app
+   ```
+
+   这条命令会清除下载时附带的隔离标记，请只对从本仓库下载的安装包使用。每次下载新版本覆盖安装后需要重新执行。
+4. 打开 Yi，在「设置」中填入 API Key。
 
 ## 参与开发
 
