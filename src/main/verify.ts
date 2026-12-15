@@ -1,0 +1,137 @@
+/**
+ * 确定性校验器：不调用模型，对比「清洗前」与「清洗后」的文本，判断有没有丢内容、凭空补内容或重复输出。
+ * Agent 的修复回路以它为裁判；它也是单元测试可以直接覆盖的部分。
+ *
+ * 校验的是「词」而不是排版：Markdown 标记、链接目标、上标脚注、图片都先剥掉，
+ * 所以合法的版式整理（合并断段、表格重排、清除抽取噪声）不会被误判。
+ */
+
+export type IssueKind = 'lost' | 'coverage' | 'numbers' | 'added' | 'duplicated' | 'table'
+
+export interface Issue {
+  kind: IssueKind
+  detail: string
+}
+
+export interface Verdict {
+  ok: boolean
+  issues: Issue[]
+  /** 原文中疑似被丢掉的段落（用于给模型的修复反馈；不写入日志） */
+  lost: string[]
+}
+
+/** 去掉不属于「正文词」的标记，保留词本身。 */
+export function plainText(md: string): string {
+  return md
+    .replace(/-\n(?=\p{Ll})/gu, '') // 行尾连字符断词
+    .replace(/<sup\b[^>]*>[\s\S]*?<\/sup\s*>/gi, ' ') // 上标脚注 / 作者单位序号
+    .replace(/<a\b[^>]*>\s*<\/a\s*>/gi, ' ')
+    .replace(/!\[[^\]]*\]\([^)]*\)/g, ' ') // 图片
+    .replace(/\[([^\]]*)\]\([^)]*\)/g, '$1') // 链接只留文字
+    .replace(/\(\s*#block-[^)]*\)/g, ' ')
+    .replace(/<\/?(?:table|thead|tbody|tr|td|th|br|b|i|em|strong|span|p|div)\b[^>]*>/gi, ' ')
+    .replace(/<https?:[^>]*>/g, ' ')
+    .replace(/https?:\/\/[^\s)>\]]+/g, ' ') // 网址与邮箱的写法（自动链接、纯文本、mailto）本来就会被整理，不比较
+    .replace(/[\w.+-]+@[\w-]+(?:\.[\w-]+)+/g, ' ')
+}
+
+const WORD = /[\p{Script=Han}]|(?:(?![\p{Script=Han}])[\p{L}\p{N}])+/gu
+const isCjk = (t: string) => /^\p{Script=Han}$/u.test(t)
+
+/** 取词：单个汉字各算一词；拉丁词转小写；长度为 1 的拉丁字符（公式下标等）忽略。 */
+export function tokens(md: string): string[] {
+  return (plainText(md).toLowerCase().match(WORD) ?? []).filter((t) => isCjk(t) || t.length > 1)
+}
+
+function counts(list: string[]): Map<string, number> {
+  const m = new Map<string, number>()
+  for (const t of list) m.set(t, (m.get(t) ?? 0) + 1)
+  return m
+}
+
+const SENTENCE_END = /[.!?。！？;；:：)"”\]]\s*$/
+const IS_PIPE_SEP = /^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?\s*$/
+
+function tableRows(md: string): number {
+  const pipes = md.split('\n').filter((l) => l.trimStart().startsWith('|') && !IS_PIPE_SEP.test(l)).length
+  const html = (md.match(/<tr\b/gi) ?? []).length
+  return Math.max(pipes, html)
+}
+
+export interface VerifyOptions {
+  /** 覆盖率低于该值的原文段落视为被丢（默认 0.55） */
+  paragraphFloor?: number
+  /** 全局缺词比例上限（默认 0.04） */
+  missingRatio?: number
+}
+
+export function verify(source: string, cleaned: string, opt: VerifyOptions = {}): Verdict {
+  const issues: Issue[] = []
+  const lost: string[] = []
+  const src = tokens(source)
+  const out = tokens(cleaned)
+  const srcCount = counts(src)
+  const outCount = counts(out)
+  const outSet = new Set(out)
+
+  // 1) 逐段：原文里「像句子」的段落，大部分词都不在输出里 → 被丢。
+  const floor = opt.paragraphFloor ?? 0.55
+  for (const para of source.split(/\n[ \t]*\n/)) {
+    const trimmed = para.trim()
+    if (!trimmed || /^!\[[^\]]*\]\([^)]*\)$/.test(trimmed) || trimmed.startsWith('|') || /^<table/i.test(trimmed)) continue
+    const toks = tokens(trimmed)
+    if (toks.length < 12) continue
+    if (!SENTENCE_END.test(trimmed) && toks.length < 25) continue // 图内 OCR 碎片之类，不算正文
+    const present = toks.filter((t) => outSet.has(t)).length / toks.length
+    if (present < floor) lost.push(trimmed.length > 600 ? trimmed.slice(0, 600) + '…' : trimmed)
+  }
+  if (lost.length) issues.push({ kind: 'lost', detail: `${lost.length} 个原文段落几乎不在输出中` })
+
+  // 2) 全局：缺词（带重数，只统计非数字词）。
+  const isNum = (t: string) => /^\d+$/.test(t)
+  let missing = 0
+  let total = 0
+  let numMissing = 0
+  let numTotal = 0
+  for (const [t, n] of srcCount) {
+    const gap = Math.max(0, n - (outCount.get(t) ?? 0))
+    if (isNum(t)) {
+      if (t.length < 2) continue
+      numTotal += n
+      numMissing += gap
+    } else {
+      total += n
+      missing += gap
+    }
+  }
+  const ratio = total ? missing / total : 0
+  if (ratio > (opt.missingRatio ?? 0.04) && missing >= 8) issues.push({ kind: 'coverage', detail: `缺词 ${missing}/${total}（${(ratio * 100).toFixed(1)}%）` })
+  if (numMissing >= 3 && numMissing / Math.max(1, numTotal) > 0.06) issues.push({ kind: 'numbers', detail: `缺数字 ${numMissing}/${numTotal}` })
+
+  // 3) 输出里出现原文没有的词（补写、解释、幻觉）；汉字标签（单位、邮箱…）不计。
+  const latinOut = out.filter((t) => !isCjk(t))
+  const added = latinOut.filter((t) => !srcCount.has(t)).length
+  if (added >= 10 && added / Math.max(1, latinOut.length) > 0.06) issues.push({ kind: 'added', detail: `新增 ${added} 个原文没有的词` })
+
+  // 4) 输出明显比原文长：多半把上文又输出了一遍。
+  if (src.length >= 30 && out.length > src.length * 1.35 + 20) issues.push({ kind: 'duplicated', detail: `输出词数 ${out.length} 远多于原文 ${src.length}` })
+
+  // 5) 表格行数。
+  const sr = tableRows(source)
+  const orows = tableRows(cleaned)
+  if (sr >= 3 && orows < sr * 0.75) issues.push({ kind: 'table', detail: `表格行数 ${sr} → ${orows}` })
+
+  return { ok: issues.length === 0, issues, lost }
+}
+
+/** 给模型看的修复反馈（含原文片段，只发给模型，不进日志）。 */
+export function feedbackFor(verdict: Verdict): string {
+  const lines = ['你上一次的输出没有通过完整性校验：']
+  for (const i of verdict.issues) lines.push(`- ${i.detail}`)
+  if (verdict.lost.length) {
+    lines.push('下列原文段落在你的输出里缺失或严重残缺，请完整保留（可以调整位置和格式，但不能省略任何文字）：')
+    verdict.lost.slice(0, 6).forEach((p, i) => lines.push(`[${i + 1}] ${p}`))
+  }
+  lines.push('请重新输出 CURRENT CHUNK 的完整清洗结果，不要省略、不要概括、不要重复 CONTEXT。')
+  return lines.join('\n')
+}

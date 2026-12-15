@@ -254,7 +254,7 @@ export function cleanExtractionMarkup(input: string): string {
   )
   md = md.replace(/<a\b[^>]*\b(?:id|name)\s*=\s*['"][^'"]*['"][^>]*>\s*<\/a\s*>/gi, '')
   md = md.replace(/<sup\b[^>]*>\s*\d+(?:\s*[,–-]\s*\d+)*\s*<\/sup\s*>/gi, '')
-  md = md.replace(/\[([^\n]*?)\]\(\s*#(?:block-[^)]*)?\s*\)/g, (_m, g: string) =>
+  md = md.replace(/\[((?:[^\n[\]]|\[[^\n[\]]*\])*?)\]\(\s*#(?:block-[^)]*)?\s*\)/g, (_m, g: string) =>
     /^\d+(?:\s*[,–-]\s*\d+)*$/.test(g) ? '[' + g + ']' : g
   )
   md = md.replace(/\(\s*#block-[^)]*\)/g, '')

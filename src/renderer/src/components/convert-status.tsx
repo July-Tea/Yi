@@ -7,8 +7,12 @@ import { Progress } from '@/components/ui/progress'
 
 export function ConvertStatus({ doc, event }: { doc: DocRecord; event?: ConvertEvent }) {
   const failed = doc.stage === 'failed'
+  const queued = doc.stage === 'queued'
   const total = event?.total ?? 0
-  const value = event?.stage === 'extracting' ? 5 : total ? 10 + (90 * (event?.current ?? 0)) / total : 10
+  const steps = [['extracting', '提取版面、公式与图片'], ['cleaning', '整理 Markdown 排版'], ['reviewing', '对照页面自动复核']] as const
+  const at = steps.findIndex(([k]) => k === event?.stage)
+  const fraction = total ? (event?.current ?? 0) / total : 0
+  const value = queued ? 0 : event?.stage === 'extracting' ? 5 : event?.stage === 'reviewing' ? 80 + 20 * fraction : total ? 10 + 70 * fraction : 10
 
   return (
     <div className="flex h-full items-center justify-center p-8">
@@ -17,7 +21,7 @@ export function ConvertStatus({ doc, event }: { doc: DocRecord; event?: ConvertE
           <CardHeader>
             <CardTitle className="flex items-center gap-2">
               {failed ? <AlertCircle className="text-destructive size-5" /> : <Loader2 className="size-5 animate-spin" />}
-              {failed ? '转换失败' : event?.message ?? '准备中…'}
+              {failed ? '转换失败' : queued ? '排队中' : event?.message ?? '准备中…'}
             </CardTitle>
             <CardDescription className="truncate">{doc.title}</CardDescription>
           </CardHeader>
@@ -27,8 +31,8 @@ export function ConvertStatus({ doc, event }: { doc: DocRecord; event?: ConvertE
             ) : (
               <>
                 <ol className="text-muted-foreground mb-3 space-y-1.5 text-sm">
-                  {[['extracting', '提取版面、公式与图片'], ['cleaning', '整理 Markdown 排版']].map(([k, label]) => {
-                    const state = event?.stage === k ? 'now' : k === 'extracting' ? 'done' : 'todo'
+                  {steps.map(([k, label], i) => {
+                    const state = queued ? 'todo' : i === at ? 'now' : i < at || (at < 0 && i === 0) ? 'done' : 'todo'
                     return (
                       <li key={k} className={state === 'now' ? 'text-foreground flex items-center gap-2' : 'flex items-center gap-2'}>
                         {state === 'done' ? <Check className="text-signal size-4" /> : state === 'now' ? <Loader2 className="size-4 animate-spin" /> : <span className="size-4 rounded-full border" />}
@@ -39,7 +43,7 @@ export function ConvertStatus({ doc, event }: { doc: DocRecord; event?: ConvertE
                 </ol>
                 <Progress value={value} className="*:data-[slot=progress-indicator]:bg-signal" />
                 <p className="text-muted-foreground text-xs">
-                  {event?.stage === 'extracting' ? '通常需要一到两分钟，可以先做别的事' : total ? `整理段落 ${event?.current}/${total}` : '正在准备'}
+                  {queued ? '前面的文档处理完后会自动开始' : event?.stage === 'extracting' ? '通常需要一到两分钟，可以先做别的事' : event?.stage === 'reviewing' ? (total ? `核对页面 ${event?.current}/${total}` : '正在准备页面') : total ? `整理段落 ${event?.current}/${total}` : '正在准备'}
                 </p>
               </>
             )}

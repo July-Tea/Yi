@@ -1,10 +1,8 @@
 /** AI Markdown 清洗：分块、上下文衔接、断点缓存。从原 Python MarkdownCleaner 移植。 */
-import OpenAI from 'openai'
-import { createHash } from 'node:crypto'
-import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
-import { join } from 'node:path'
 import { CONTENT_PROMPT } from './prompt'
-import { finalizeLayout } from './markup'
+import { finalizeLayout, organizeMarkdown } from './markup'
+import { Llm, LlmError, configured, type ModelConf } from './llm'
+import { feedbackFor, verify, type Verdict } from './verify'
 import { logger, ms } from './log'
 import { splitParagraphs } from '@shared/paragraphs'
 
@@ -57,85 +55,103 @@ export function groupFigures(blocks: string[]): string[] {
 }
 
 export interface CleanerOptions {
-  apiKey: string
-  baseUrl: string
-  model: string
+  worker: ModelConf
+  /** 更强的模型：小模型两次都过不了校验时接手。未配置则只用 worker。 */
+  supervisor?: ModelConf
   chunkParagraphs: number
   cacheDir?: string
   signal?: AbortSignal
   onProgress?: (current: number, total: number) => void
 }
 
+/** 清洗过程的统计，只含计数，写入日志与 review.json。 */
+export interface CleanStats {
+  chunks: number
+  repaired: number
+  escalated: number
+  fallback: number
+  split: number
+}
+
 const outputCost = (value: string) => [...value].reduce((sum, ch) => sum + (ch.charCodeAt(0) < 128 ? 0.5 : 2), 0)
+const severity = (v: Verdict) => v.lost.length * 100 + v.issues.length
 
 export class MarkdownCleaner {
-  private client: OpenAI
+  private worker: Llm
+  private supervisor?: Llm
+  readonly stats: CleanStats = { chunks: 0, repaired: 0, escalated: 0, fallback: 0, split: 0 }
+
   constructor(private opt: CleanerOptions) {
-    this.client = new OpenAI({ apiKey: opt.apiKey, baseURL: opt.baseUrl, maxRetries: 0, timeout: 120_000 })
+    const shared = { cacheDir: opt.cacheDir, signal: opt.signal }
+    this.worker = new Llm(opt.worker, shared)
+    if (opt.supervisor && configured(opt.supervisor)) this.supervisor = new Llm(opt.supervisor, shared)
   }
 
-  private async call(prompt: string, content: string): Promise<string> {
-    const { baseUrl, model, cacheDir, signal } = this.opt
-    const extra: Record<string, unknown> = {}
+  /**
+   * 清洗一个块并自行复核：校验不过就带着“缺了什么”重做；仍不过交给主管模型；
+   * 都不行就保留原文，绝不静默丢内容。输出被截断时把块对半拆开重来。
+   */
+  private async cleanBlock(payloadFor: (chunk: string, feedback?: string) => string, paragraphs: string[], depth = 0): Promise<string> {
+    const { signal } = this.opt
+    const original = paragraphs.join('\n\n')
+    signal?.throwIfAborted()
+    const candidates: { text: string; verdict: Verdict }[] = []
+    const tryModel = async (llm: Llm, feedback?: string) => {
+      const text = await llm.chat({ system: CONTENT_PROMPT, user: payloadFor(original, feedback), tag: feedback ? 'clean-retry' : 'clean' })
+      const verdict = verify(original, text)
+      candidates.push({ text, verdict })
+      return verdict
+    }
     try {
-      if (new URL(baseUrl).hostname === 'api.deepseek.com') extra.thinking = { type: 'disabled' }
-    } catch {
-      /* 非法地址交给请求报错 */
-    }
-    let cachePath: string | undefined
-    const body = {
-      model,
-      max_tokens: 8000,
-      temperature: 0,
-      messages: [
-        { role: 'system' as const, content: prompt },
-        { role: 'user' as const, content }
-      ],
-      ...extra
-    }
-    if (cacheDir) {
-      const key = createHash('sha256')
-        .update(JSON.stringify([baseUrl, model, 8000, 0, extra, prompt, content]))
-        .digest('hex')
-      cachePath = join(cacheDir, key + '.md')
-      await mkdir(cacheDir, { recursive: true })
-      await writeFile(join(cacheDir, key + '.request.json'), JSON.stringify(body, null, 2), 'utf8')
-      try {
-        const hit = await readFile(cachePath, 'utf8') // 复用已完成请求
-        log.debug(`缓存命中 ${key.slice(0, 8)}（${hit.length} 字符）`)
-        return hit
-      } catch {
-        /* 未命中 */
+      let verdict = await tryModel(this.worker)
+      if (verdict.ok) return candidates[0].text
+      log.warn(`块校验未通过：${verdict.issues.map((i) => i.kind + ' ' + i.detail).join('；')}`)
+      verdict = await tryModel(this.worker, feedbackFor(verdict))
+      if (verdict.ok) {
+        this.stats.repaired++
+        return candidates[candidates.length - 1].text
       }
-    }
-    const t = performance.now()
-    let response
-    try {
-      response = await this.client.chat.completions.create(body, { signal })
+      if (this.supervisor) {
+        verdict = await tryModel(this.supervisor, feedbackFor(verdict))
+        if (verdict.ok) {
+          this.stats.escalated++
+          return candidates[candidates.length - 1].text
+        }
+      }
     } catch (e) {
-      log.error(`模型请求失败 ${ms(t)}ms status=${(e as { status?: number }).status ?? '-'}: ${e instanceof Error ? e.message : e}`)
-      throw e
+      // 输出被截断 / 空回复 / 网关超时：这一块对模型来说太重。拆成两半重做；拆不动就保留这块原文，整篇继续。
+      if (!candidates.length && e instanceof LlmError && (e.kind === 'length' || e.kind === 'empty' || e.kind === 'timeout')) {
+        if (paragraphs.length > 1 && depth < 3) {
+          this.stats.split++
+          const mid = Math.ceil(paragraphs.length / 2)
+          log.warn(`模型没能完成这一块（${e.kind}），把 ${paragraphs.length} 段拆成两半重做`)
+          const first = await this.cleanBlock(payloadFor, paragraphs.slice(0, mid), depth + 1)
+          const second = await this.cleanBlock(payloadFor, paragraphs.slice(mid), depth + 1)
+          return first + '\n\n' + second
+        }
+        this.stats.fallback++
+        log.warn(`模型没能完成这一块（${e.kind}），无法再拆，保留该块原文`)
+        return organizeMarkdown(original).trimEnd()
+      }
+      if (!(e instanceof LlmError) || !candidates.length) throw e
+      log.warn(`重试时模型调用失败，改用已有的最佳结果: ${e.message}`)
     }
-    log.info(`模型响应 ${ms(t)}ms finish=${response.choices[0]?.finish_reason} tokens=${response.usage?.prompt_tokens ?? '?'}+${response.usage?.completion_tokens ?? '?'} 输入${content.length}字符`)
-    if (cachePath) await writeFile(cachePath.replace(/\.md$/, '.response.json'), JSON.stringify(response, null, 2), 'utf8')
-    const choice = response.choices[0]
-    if (choice.finish_reason !== 'stop') log.error(`输出未完整结束 finish_reason=${choice.finish_reason}`)
-    if (choice.finish_reason !== 'stop')
-      throw new Error(`模型未完整结束输出（finish_reason=${choice.finish_reason}）；本次不会自动重试，请减小每块段落数。`)
-    const result = choice.message.content?.trim()
-    if (!result) throw new Error('模型返回空内容；本次不会自动重试。')
-    if (cachePath) {
-      await writeFile(cachePath + '.tmp', result, 'utf8')
-      await rename(cachePath + '.tmp', cachePath)
+    // 所有尝试都没通过：选最接近的；比原文还差（丢了整段）就直接保留原文。
+    const best = candidates.reduce((a, b) => (severity(b.verdict) < severity(a.verdict) ? b : a))
+    if (best.verdict.lost.length) {
+      this.stats.fallback++
+      log.warn(`块多次清洗仍丢内容，保留该块原文（${paragraphs.length} 段）`)
+      return organizeMarkdown(original).trimEnd()
     }
-    return result
+    this.stats.repaired++
+    return best.text
   }
 
   async organize(raw: string, writePartial?: (text: string) => Promise<void>): Promise<string> {
     const { chunkParagraphs } = this.opt
     if (chunkParagraphs < 1) throw new Error('每块段落数必须至少为 1')
     let paragraphs = groupFigures(splitParagraphs(raw))
-    log.info(`开始清洗：原文 ${raw.length} 字符，分得 ${paragraphs.length} 个结构块，每块上限 ${chunkParagraphs} 段，模型 ${this.opt.model}`)
+    log.info(`开始清洗：原文 ${raw.length} 字符，分得 ${paragraphs.length} 个结构块，每块上限 ${chunkParagraphs} 段，模型 ${this.opt.worker.model}${this.supervisor ? ' / 主管 ' + this.opt.supervisor!.model : ''}`)
 
     // 无标签摘要与首页页脚需与标题一起编辑，而不是成为不可改的上文。
     let frontEnd = 0
@@ -197,17 +213,19 @@ export class MarkdownCleaner {
           '\n\n' +
           combined
 
-      let original = paragraphs.slice(start, end).join('\n\n')
-      if (pending) original = pending + '\n\n' + original
-      const payload =
+      const units = [...(pending ? [pending] : []), ...paragraphs.slice(start, end)]
+      const preview = paragraphs.slice(end, end + 2).join('\n\n')
+      const payloadFor = (chunk: string, feedback?: string) =>
         'CONTEXT (do not output):\n' +
         (combined || '(none)') +
         '\n\nNEXT (preview only; do not output):\n' +
-        paragraphs.slice(end, end + 2).join('\n\n') +
+        preview +
         '\n\nCURRENT CHUNK (output this only):\n' +
-        original
+        chunk +
+        (feedback ? '\n\nVERIFIER FEEDBACK (not part of the document):\n' + feedback : '')
       log.debug(`块 ${start + 1}-${end}/${paragraphs.length}，pending=${pending.length}字符，上下文=${combined.length}字符`)
-      const cleaned = await this.call(CONTENT_PROMPT, payload)
+      this.stats.chunks++
+      const cleaned = await this.cleanBlock(payloadFor, units)
 
       const blocks = splitParagraphs(cleaned)
       pending = end < paragraphs.length && blocks.length ? blocks.pop()! : ''
@@ -226,7 +244,7 @@ export class MarkdownCleaner {
       start = end
     }
     this.opt.onProgress?.(paragraphs.length, paragraphs.length)
-    log.info(`清洗完成：输出 ${chunks.length} 个块，开始定稿排版`)
+    log.info(`清洗完成：输出 ${chunks.length} 个块（${JSON.stringify(this.stats)}），开始定稿排版`)
     return finalizeLayout(raw, chunks.join('\n\n'))
   }
 }

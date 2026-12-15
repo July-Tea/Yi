@@ -1,8 +1,8 @@
 import { shell } from 'electron'
 import { cp, mkdir, readFile, readdir, rename, stat, writeFile, copyFile } from 'node:fs/promises'
 import { basename, extname, join, resolve, sep } from 'node:path'
-import { randomUUID } from 'node:crypto'
-import type { DocRecord, DocStage, FolderRecord, LibraryState } from '@shared/types'
+import { createHash, randomUUID } from 'node:crypto'
+import type { DocRecord, DocStage, FolderRecord, LibraryState, PaperCard } from '@shared/types'
 import { getSettings } from './settings'
 import { nameTaken, sanitize, subtreeIds } from '@shared/tree'
 import { pairFiles } from './pairing'
@@ -17,6 +17,12 @@ interface Meta {
   stem?: string
   folder?: string
   error?: string
+  /** 用户手动改过名：自动命名不再覆盖 */
+  titleLocked?: boolean
+  paper?: PaperCard
+  duplicateOf?: string
+  /** 原始 PDF 的 sha256，导入时用来识别重复 */
+  pdfHash?: string
 }
 
 export const libraryDir = async () => (await getSettings()).libraryDir
@@ -74,7 +80,7 @@ export async function listDocs(isActive: (id: string) => boolean): Promise<Libra
     if (!meta && !files.length) continue
     let stage = meta?.stage ?? 'imported'
     let error = meta?.error
-    if (stage === 'converting' && !isActive(id)) {
+    if ((stage === 'converting' || stage === 'queued') && !isActive(id)) {
       stage = 'failed'
       error = error ?? '转换被中断，可重试。'
     }
@@ -101,7 +107,9 @@ export async function listDocs(isActive: (id: string) => boolean): Promise<Libra
       primary: files[0],
       hasPdf: names.includes('00_original.pdf'),
       translated,
-      folder: meta?.folder
+      folder: meta?.folder,
+      paper: meta?.paper,
+      duplicateOf: meta?.duplicateOf
     })
   }
   const folders = await readFolders()
@@ -109,6 +117,45 @@ export async function listDocs(isActive: (id: string) => boolean): Promise<Libra
   for (const d of out) if (d.folder && !known.has(d.folder)) d.folder = undefined // 文件夹已不存在 → 视为未分类
   out.sort((a, b) => b.updated.localeCompare(a.updated))
   return { docs: out, folders: folders.sort((a, b) => a.name.localeCompare(b.name, 'zh')) }
+}
+
+export const listFolders = () => readFolders()
+
+export const sha256File = async (path: string) => createHash('sha256').update(await readFile(path)).digest('hex')
+
+const docIds = async () => (await readdir(await libraryDir(), { withFileTypes: true })).filter((e) => e.isDirectory() && !e.name.startsWith('.')).map((e) => e.name)
+
+/** 库里是否已有同一份 PDF（旧文档没有记录哈希时现算并补上）。 */
+export async function findDocByPdfHash(hash: string, except: string[] = []): Promise<string | undefined> {
+  for (const id of await docIds()) {
+    if (except.includes(id)) continue
+    const meta = await readMeta(id)
+    if (!meta) continue
+    let h = meta.pdfHash
+    if (!h) {
+      try {
+        h = await sha256File(await docPath(id, '00_original.pdf'))
+        await writeMeta(id, { pdfHash: h }, false)
+      } catch {
+        continue // 没有原始 PDF（导入的 Markdown）
+      }
+    }
+    if (h === hash) return id
+  }
+}
+
+const normTitle = (t: string) => t.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim()
+
+/** 找库里 DOI 或标题相同的另一篇文献。 */
+export async function findDuplicate(self: string, title: string, doi?: string): Promise<string | undefined> {
+  const mine = normTitle(title)
+  for (const id of await docIds()) {
+    if (id === self) continue
+    const meta = await readMeta(id)
+    if (!meta || meta.stage !== 'ready') continue
+    if (doi && meta.paper?.doi === doi) return id
+    if (mine.length >= 12 && normTitle(meta.title) === mine) return id
+  }
 }
 
 // ── 文件夹：逻辑分组，记在文档库根目录的 .yi-library.json，不改动磁盘上的文档路径 ──
@@ -204,7 +251,7 @@ export async function moveDoc(id: string, folder: string | null) {
 export async function renameDoc(id: string, title: string) {
   const clean = title.trim()
   if (!clean) throw new Error('标题不能为空')
-  await writeMeta(id, { title: clean })
+  await writeMeta(id, { title: clean, titleLocked: true })
   log.info(`重命名文档 ${id} → ${clean}`)
 }
 

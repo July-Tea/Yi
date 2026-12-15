@@ -7,6 +7,8 @@ export interface Entry {
   hash: string
   text: string
   manual?: boolean
+  /** 重试后仍保留英文、被接受的短段落（参考文献条目、人名等） */
+  kept?: boolean
 }
 export interface PairRecord {
   language: string
@@ -52,7 +54,12 @@ export function buildRows(sourceText: string, record: PairRecord | null): PairRo
     const verbatim = isVerbatim(source)
     if (verbatim) return { index, source, translation: source, status: 'done', verbatim }
     const hit = matched.get(index)
-    if (hit) return { index, source, translation: hit.text, status: 'done', verbatim, manual: hit.manual }
+    // 校验规则升级后，旧译文里不合格的段落（手工改过的除外）自动回到待译，不用整篇重来。
+    const problem = hit && !hit.manual ? validateTranslation(source, hit.text, record?.language) : null
+    // 短段落保留英文（参考文献条目、人名、题注）是被接受的，不因软性问题回到待译。
+    const softOk = !!problem && !!hit?.kept && /没有翻译|混入了英文原文/.test(problem)
+    if (hit && problem && !softOk) return { index, source, translation: hit.text, status: 'stale', verbatim }
+    if (hit) return { index, source, translation: hit.text, status: 'done', verbatim, manual: hit.manual, kept: hit.kept }
     const old = entries[index]
     if (old && !used.has(index)) return { index, source, translation: old.text, status: 'stale', verbatim }
     return { index, source, translation: null, status: 'pending', verbatim }
@@ -66,7 +73,7 @@ export function toRecord(rows: PairRow[], language: string, model: string): Pair
     total: rows.filter((r) => !r.verbatim).length,
     entries: rows.map((r) =>
       !r.verbatim && r.status === 'done' && r.translation != null
-        ? { hash: hashOf(r.source), text: r.translation, manual: r.manual }
+        ? { hash: hashOf(r.source), text: r.translation, manual: r.manual, kept: r.kept }
         : null
     )
   }
@@ -95,17 +102,47 @@ export function restoreMathDelimiters(source: string, translation: string): stri
 }
 
 /** 结构完整性校验：返回问题描述，通过则返回 null。 */
-export function validateTranslation(source: string, translation: string): string | null {
+export function validateTranslation(source: string, translation: string, language = ''): string | null {
   if (!translation.trim()) return '译文为空'
   const sh = /^(#{1,6})\s/.exec(source)
   if (sh && !new RegExp('^#{' + sh[1].length + '}\\s').test(translation)) return '标题级别被改动'
+  const headLines = (t: string) => t.split('\n').filter((l) => /^#{1,6}\s/.test(l)).length
+  if (!source.trimStart().startsWith('```') && headLines(source) !== headLines(translation)) return '标题数量被改动'
   if (!same(imagesOf(source), imagesOf(translation))) return '图片路径被改动'
   if (!same(urlsOf(source), urlsOf(translation))) return '链接地址被改动'
   if (!same(mathOf(source), mathOf(translation))) return '公式被改动'
+  if (source.trimStart().startsWith('>')) {
+    const quoted = (t: string) => t.split('\n').filter((l) => l.trimStart().startsWith('>')).length
+    if (quoted(translation) < quoted(source)) return '引用块的 > 被丢掉'
+  }
   if (source.trimStart().startsWith('|')) {
     const rows = (t: string) => t.split('\n').filter((l) => l.trim().startsWith('|')).length
     if (rows(source) !== rows(translation)) return '表格行数不一致'
   }
   if (source.length > 80 && translation.length < source.length * 0.15) return '译文疑似被截断'
+  // 模型有时把整段英文原样返回，或只用英文改写了一遍：英文长段落，目标是中文时译文里必须有汉字；其他语言至少不能与原文相同。
+  const enWords = source.replace(/https?:\/\/\S+|\S+@\S+/g, ' ').match(/\b[a-z]{3,}\b/g)?.length ?? 0
+  if (source.length > 60 && enWords >= 8) {
+    const flat = (t: string) => t.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '')
+    if (/中文|汉语|Chinese/i.test(language) ? !/[\u4e00-\u9fff]/.test(translation) : flat(source) === flat(translation)) return '译文不是目标语言，没有翻译'
+  }
+  // 模型把提示词内容当译文返回（如「我打不开这个链接……source_markdown」）。
+  const leak = /source_markdown|retry_note|<\/?system-reminder>|the (?:entire )?user message|I can['’]t (?:access|open)|I['’]m treating|not the Markdown text/i
+  if (leak.test(translation) && !leak.test(source)) return '译文里混入了模型自述或提示词内容'
+  // 译文里并排保留了英文原文：原文里连续 10 个词（其中至少 6 个小写开头的普通英文词）在译文里原样出现，
+  // 且这样被原样保留的普通英文词超过一半。参考文献标题、问卷题项、表里的英文名只占一小部分，不算。
+  const toks = (t: string) => t.replace(/\]\([^)\s]*\)|https?:\/\/\S+|mailto:\S+|\S+@\S+/g, ' ').match(/[A-Za-z][A-Za-z'’-]*/g) ?? []
+  const st = toks(source)
+  const plain = (w: string) => /^[a-z]/.test(w) && w.length >= 3
+  const total = st.filter(plain).length
+  if (st.length >= 14 && total >= 8) {
+    const hay = ' ' + toks(translation).join(' ').toLowerCase() + ' '
+    const kept = new Set<number>()
+    for (let i = 0; i + 10 <= st.length; i++) {
+      const win = st.slice(i, i + 10)
+      if (win.filter(plain).length >= 6 && hay.includes(' ' + win.join(' ').toLowerCase() + ' ')) for (let k = i; k < i + 10; k++) kept.add(k)
+    }
+    if ([...kept].filter((k) => plain(st[k])).length > total * 0.6) return '译文里混入了英文原文'
+  }
   return null
 }

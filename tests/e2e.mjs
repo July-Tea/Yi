@@ -9,7 +9,7 @@ import assert from 'node:assert/strict'
 const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64')
 const raw = '# Test Paper\n\nDOI: 10.1/x\n\n# Abstract\n\nHello $x^2$.\n\n![f](_p1.png)\n\nFigure 1. A figure.\n'
 const json = (res, body, code = 200) => (res.writeHead(code, { 'content-type': 'application/json' }), res.end(JSON.stringify(body)))
-let polls = 0, llmCalls = 0, translateCalls = 0
+let polls = 0, llmCalls = 0, translateCalls = 0, visionCalls = 0, titleCalls = 0, visionImages = 0, filingCalls = 0
 const server = http.createServer((req, res) => {
   let body = ''
   req.on('data', (c) => (body += c))
@@ -24,6 +24,10 @@ const server = http.createServer((req, res) => {
         const src = JSON.parse(msgs[1].content).source_markdown
         return json(res, { id: 'x', object: 'chat.completion', created: 0, model: 'm', choices: [{ index: 0, finish_reason: 'stop', message: { role: 'assistant', content: src.replace(/\$([^$\n]+)\$/g, '\\($1\\)') + ' 〔译〕' } }] })
       }
+      const reply = (content) => json(res, { id: 'x', object: 'chat.completion', created: 0, model: 'm', choices: [{ index: 0, finish_reason: 'stop', message: { role: 'assistant', content } }] })
+      if (Array.isArray(msgs[1].content)) { visionCalls++; visionImages += msgs[1].content.filter((p) => p.type === 'image_url' && /^data:image\/jpeg;base64,/.test(p.image_url.url)).length; return reply('{"ops":[]}') }
+      if (msgs[0].content.startsWith('你从学术文档')) { titleCalls++; return reply('```json\n{"title":"Test Paper","authors":[],"year":null,"venue":"","doi":""}\n```') }
+      if (msgs[0].content.startsWith('你是文献管理员')) { filingCalls++; return reply(JSON.stringify({ folder: /^(\S+)\t/m.exec(msgs[1].content)?.[1] ?? null })) }
       llmCalls++
       const chunk = JSON.parse(body).messages[1].content.split('CURRENT CHUNK (output this only):\n')[1]
       return json(res, { id: 'x', object: 'chat.completion', created: 0, model: 'm', choices: [{ index: 0, finish_reason: 'stop', message: { role: 'assistant', content: chunk } }] })
@@ -98,6 +102,14 @@ const cleaned = readFileSync(join(folder, 'in_cleaned.md'), 'utf8')
 assert.match(cleaned, /^# Test Paper/)
 assert.match(cleaned, /> DOI: 10\.1\/x/) // 前置元信息引用化（finalize_layout）
 assert(llmCalls >= 1)
+// Agent：视觉复核真的用隐藏窗口把页面渲染成图片发给了模型，命名走了模型，过程报告不含正文
+assert(visionCalls >= 1 && visionImages >= 1, `视觉复核应发出带图片的请求：calls=${visionCalls} images=${visionImages}`)
+assert(titleCalls >= 1, '应调用模型命名')
+assert(files.includes('review.json'))
+const review = JSON.parse(readFileSync(join(folder, 'review.json'), 'utf8'))
+assert(review.vision.windows >= 1 && review.final.ok === true && review.cleaner.fallback === 0, JSON.stringify(review))
+assert(!JSON.stringify(review).includes('Hello'), 'review.json 不应含文档正文')
+assert.equal(app.windows().length, 1, '复核用的隐藏窗口应在完成后关闭')
 
 // 预览：公式渲染 + 本地图片经 yi-asset 协议加载。
 await page.waitForSelector('.katex')
@@ -429,6 +441,36 @@ await page.evaluate(() => { const a = Object.assign(document.createElement('a'),
 await page.waitForTimeout(500)
 assert.equal(page.url(), home, '应用窗口不应跳转到外部网页')
 assert.deepEqual(await app.evaluate(() => globalThis.opened), ['https://example.com/'])
+
+// 批量：三篇同时入队，并发上限 2，先完成的腾出位置给排队的；一篇失败（坏 PDF 以外无法模拟，这里只验证顺序与并发）
+{
+  await page.evaluate(() => { window.__ev = []; window.yi.convert.onEvent((e) => window.__ev.push(e)) })
+  // 内容不同的三份 PDF（末尾加不同的注释字节，哈希不同）；同一份 PDF 再导入会被识别为重复
+  const pdfs = [1, 2, 3].map((n) => { const f = join(data, `batch${n}.pdf`); writeFileSync(f, Buffer.concat([readFileSync(join(data, 'in.pdf')), Buffer.from(`\n% batch ${n}\n`)])); return f })
+  const { ids } = await page.evaluate((p) => window.yi.convert.startMany(p), pdfs)
+  assert.equal(new Set(ids).size, 3, '同一秒导入的三篇应各有独立文件夹')
+  for (let t = 0; ; t++) {
+    const l = (await page.evaluate(() => window.yi.library.list())).docs
+    const stages = ids.map((i) => l.find((d) => d.id === i)?.stage)
+    if (stages.every((x) => x === 'ready')) break
+    assert(!stages.includes('failed'), '批量中有文档失败：' + JSON.stringify(l.filter((d) => ids.includes(d.id)).map((d) => d.error)))
+    assert(t < 240, '批量超时：' + stages)
+    await page.waitForTimeout(250)
+  }
+  const ev = await page.evaluate(() => window.__ev)
+  const at = (id, stage) => ev.findIndex((e) => e.id === id && e.stage === stage)
+  if (process.env.DUMP) console.log(JSON.stringify(ev.map((e) => [ids.indexOf(e.id), e.stage])))
+  assert(at(ids[2], 'queued') >= 0 && at(ids[2], 'queued') < at(ids[0], 'complete'), '第三篇应先排队')
+  assert(at(ids[2], 'extracting') > Math.min(at(ids[0], 'complete'), at(ids[1], 'complete')), '并发上限 2：第三篇要等前面有一篇完成才开始')
+  for (const i of ids) assert(existsSync(join(lib, i, 'review.json')))
+  assert(filingCalls >= 3, '库里有文件夹时，转换完成后应请模型挑选已有文件夹归档')
+  const filed = (await page.evaluate(() => window.yi.library.list()))
+  assert(ids.every((i) => filed.folders.some((f) => f.id === filed.docs.find((d) => d.id === i).folder)), '批量文档应被放进已有文件夹')
+  // 查重：同一份 PDF 再导入，复用原文档，不新建
+  const again = await page.evaluate((p) => window.yi.convert.startMany(p), [pdfs[0], join(data, 'in.pdf')])
+  assert.deepEqual(again.reused.sort(), [ids[0], id].sort(), '已导入过的 PDF 应被识别为重复')
+  assert.equal((await page.evaluate(() => window.yi.library.list())).docs.filter((d) => d.stage !== 'imported').length, 4, '重复导入不应新增文档')
+}
 
 // ── 日志：记录完整、密钥不落盘、不含正文 ──
 await app.close().catch(() => {})

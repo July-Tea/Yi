@@ -2,7 +2,7 @@ import { createContext, useContext, useEffect, useMemo, useState } from 'react'
 import { AnimatePresence, motion } from 'motion/react'
 import { DndContext, DragOverlay, PointerSensor, pointerWithin, useDraggable, useDroppable, useSensor, useSensors, type CollisionDetection, type DragEndEvent } from '@dnd-kit/core'
 import {
-  AlertCircle, ChevronRight, FileDown, FileText, Folder, FolderInput, FolderOpen, FolderPlus, Loader2, MoreHorizontal, Pencil, Plus, Search, Settings, Trash2
+  AlertCircle, ChevronRight, Clock, FileDown, FileText, Folder, FolderInput, FolderOpen, FolderPlus, Loader2, MoreHorizontal, Pencil, Plus, Search, Settings, Trash2
 } from 'lucide-react'
 import type { DocRecord, FolderRecord } from '@shared/types'
 import { folderPath, subtreeIds } from '@shared/tree'
@@ -65,6 +65,14 @@ function MoveMenu({ current, excluded, onPick, onCreate }: { current?: string; e
   )
 }
 
+/** 副标题：第一作者姓 + 等 + 年份，如「Zheng 等 · 2019」 */
+function cardLine(doc: DocRecord): string | null {
+  const first = doc.paper?.authors[0]
+  if (!first && !doc.paper?.year) return null
+  const surname = first ? (first.includes(',') ? first.split(',')[0] : first.trim().split(/\s+/).at(-1)) : ''
+  return [surname && (doc.paper!.authors.length > 1 ? `${surname} 等` : surname), doc.paper?.year].filter(Boolean).join(' · ')
+}
+
 function DocNode({ doc }: { doc: DocRecord }) {
   const c = useContext(SidebarCtx)
   const { attributes: _a, listeners, setNodeRef, isDragging } = useDraggable({ id: 'doc:' + doc.id })
@@ -72,11 +80,11 @@ function DocNode({ doc }: { doc: DocRecord }) {
     <motion.li ref={setNodeRef} {...(listeners as object)} layout initial={{ opacity: 0, y: -6 }} animate={{ opacity: isDragging ? 0.4 : 1, y: 0 }} exit={{ opacity: 0, height: 0 }} transition={{ duration: 0.16 }} className="group/menu-item relative list-none">
       <SidebarMenuItem>
         <SidebarMenuButton isActive={doc.id === c.activeId} onClick={() => c.onSelect(doc.id)} className="h-auto py-2">
-          {doc.stage === 'converting' ? <Loader2 className="animate-spin" /> : doc.stage === 'failed' ? <AlertCircle className="text-destructive" /> : <FileText />}
+          {doc.stage === 'converting' ? <Loader2 className="animate-spin" /> : doc.stage === 'queued' ? <Clock className="text-muted-foreground" /> : doc.stage === 'failed' ? <AlertCircle className="text-destructive" /> : <FileText />}
           <div className="min-w-0">
             <div className="truncate">{doc.title}</div>
             <div className="text-muted-foreground text-xs">
-              {doc.stage === 'converting' ? '转换中…' : doc.stage === 'failed' ? '转换失败' : doc.translated?.done ? `已译 ${doc.translated.done}/${doc.translated.total}` : new Date(doc.updated).toLocaleDateString('zh-CN')}
+              {doc.stage === 'converting' ? '转换中…' : doc.stage === 'queued' ? '排队中' : doc.stage === 'failed' ? '转换失败' : doc.translated?.done ? `已译 ${doc.translated.done}/${doc.translated.total}` : cardLine(doc) ?? new Date(doc.updated).toLocaleDateString('zh-CN')}{doc.duplicateOf && doc.stage === 'ready' && <span className="text-signal ml-1.5" title="文档库里有 DOI 或标题相同的另一篇">疑似重复</span>}
             </div>
           </div>
         </SidebarMenuButton>
@@ -159,8 +167,9 @@ export function AppSidebar(props: Props) {
   const ctx: Ctx = {
     ...props, q, collapsed,
     setOpen: (id, open) => setCollapsed((c) => (open ? c.filter((x) => x !== id) : [...c, id])),
-    matches: (d) => !q || d.title.toLowerCase().includes(q)
+    matches: (d) => !q || [d.title, ...(d.paper?.authors ?? []), d.paper?.year, d.paper?.venue, d.paper?.doi].some((v) => String(v ?? '').toLowerCase().includes(q))
   }
+  const busy = props.docs.filter((d) => d.stage === 'converting' || d.stage === 'queued').length
   const topFolders = props.folders.filter((f) => !f.parent)
   const loose = props.docs.filter((d) => !d.folder && ctx.matches(d))
 
@@ -189,6 +198,12 @@ export function AppSidebar(props: Props) {
             <Button className="flex-1" size="sm" onClick={props.onImportPdf}><Plus /> 导入 PDF</Button>
             <Button size="sm" variant="outline" onClick={props.onImportMarkdown} title="导入已有 Markdown"><FileDown /> MD</Button>
           </div>
+          {busy > 0 && (
+            <div className="text-muted-foreground flex items-center justify-between px-1 text-xs [-webkit-app-region:no-drag]">
+              <span>处理中 {props.docs.filter((d) => d.stage === 'converting').length} · 排队 {props.docs.filter((d) => d.stage === 'queued').length}</span>
+              {busy > 1 && <button className="hover:text-foreground underline-offset-2 hover:underline" onClick={() => void window.yi.convert.cancelAll()}>全部取消</button>}
+            </div>
+          )}
           <div className="relative [-webkit-app-region:no-drag]">
             <Search className="pointer-events-none absolute top-1/2 left-2 size-4 -translate-y-1/2 opacity-50" />
             <SidebarInput className="pl-8" placeholder="搜索文档" value={query} onChange={(e) => setQuery(e.target.value)} />

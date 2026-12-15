@@ -32,21 +32,24 @@ export default function App() {
   // 转换完成时若用户正停留在该文档，则刷新为可阅读状态；不抢走用户当前所在文档。
   useEffect(() => {
     for (const d of docs) {
-      if (lastStage.current[d.id] === 'converting' && d.stage === 'ready' && d.id === activeId) setActiveId(null), setTimeout(() => setActiveId(d.id), 0)
+      if ((lastStage.current[d.id] === 'converting' || lastStage.current[d.id] === 'queued') && d.stage === 'ready' && d.id === activeId) setActiveId(null), setTimeout(() => setActiveId(d.id), 0)
       lastStage.current[d.id] = d.stage
     }
   }, [docs, activeId])
   const active = docs.find((d) => d.id === activeId) ?? null
 
-  const startConversion = useCallback(async (path: string | null) => {
-    if (!path) return
+  const startConversion = useCallback(async (paths: string[]) => {
+    if (!paths.length) return
     const s = await window.yi.settings.get()
     if (!s.datalabKey || !s.pipelineId || !s.apiKey) {
       toast.error('请先在设置中填写 Datalab 与模型的密钥');
       setSettingsOpen(true)
       return
     }
-    setActiveId(await window.yi.convert.start(path))
+    const { ids, reused } = await window.yi.convert.startMany(paths)
+    setActiveId(ids[0])
+    if (reused.length) toast.info(reused.length === ids.length ? '这份 PDF 已经在文档库里了' : `${reused.length} 篇已在文档库里，已跳过`)
+    else if (ids.length > 1) toast.success(`已加入 ${ids.length} 篇，按顺序处理`)
     void refresh()
   }, [refresh])
 
@@ -69,15 +72,15 @@ export default function App() {
   const renameDoc = (d: DocRecord) =>
     setNameRequest({ title: '重命名', initial: d.title, submit: '确定', onSubmit: async (name) => { await window.yi.library.rename(d.id, name); setNameRequest(null); void refresh() } })
 
-  const importPdf = async () => startConversion(await window.yi.convert.pickPdf())
+  const importPdf = async () => startConversion(await window.yi.convert.pickPdfs())
   const importMarkdown = async () => {
     const id = await window.yi.library.importMarkdown()
     if (id) { await refresh(); setActiveId(id) }
   }
 
   const { getRootProps, isDragActive } = useDropzone({
-    accept: { 'application/pdf': ['.pdf'] }, noClick: true, noKeyboard: true, multiple: false,
-    onDrop: (files) => files[0] && void startConversion(window.yi.pathForFile(files[0])),
+    accept: { 'application/pdf': ['.pdf'] }, noClick: true, noKeyboard: true, multiple: true,
+    onDrop: (files) => void startConversion(files.map((f) => window.yi.pathForFile(f))),
     onDropRejected: () => toast.error('只支持 PDF 文件')
   })
 
@@ -117,7 +120,7 @@ export default function App() {
                     <Button variant="outline" onClick={importMarkdown}><FileDown /> 导入 Markdown</Button>
                   </div>
                 </div>
-              ) : active.stage === 'converting' || active.stage === 'failed' ? (
+              ) : active.stage === 'converting' || active.stage === 'queued' || active.stage === 'failed' ? (
                 <ConvertStatus doc={active} event={progress[active.id]} />
               ) : active.files.length ? (
                 <DocumentView key={active.id} doc={active} />

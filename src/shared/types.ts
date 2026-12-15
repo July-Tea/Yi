@@ -7,6 +7,18 @@ export interface Settings {
   chunkParagraphs: number
   libraryDir: string
   targetLanguage: string
+  /** 主管模型（可选）：小模型自检不过时接手，并承担视觉复核。接口地址与密钥留空则沿用「模型」的 */
+  supervisorBaseUrl: string
+  supervisorModel: string
+  supervisorKey: string
+  /** 转换后用视觉模型对着 PDF 页面自动复核 */
+  visionReview: boolean
+  /** 转换完成后，按内容把文献放进已有的合适文件夹（不会新建文件夹） */
+  autoFile: boolean
+  /** 转换完成后自动开始翻译 */
+  autoTranslate: boolean
+  /** 批量导入时同时处理的文档数 */
+  concurrency: number
 }
 
 export interface FolderRecord {
@@ -21,7 +33,15 @@ export interface LibraryState {
   folders: FolderRecord[]
 }
 
-export type DocStage = 'converting' | 'ready' | 'failed' | 'imported'
+/** 从文首提取的文献信息（每项都有文内依据，缺的留空） */
+export interface PaperCard {
+  authors: string[]
+  year?: number
+  venue?: string
+  doi?: string
+}
+
+export type DocStage = 'queued' | 'converting' | 'ready' | 'failed' | 'imported'
 
 export interface DocRecord {
   /** 文档文件夹名，同时作为唯一 id */
@@ -37,13 +57,17 @@ export interface DocRecord {
   hasPdf: boolean
   /** 所在文件夹 id；未分类为空 */
   folder?: string
+  /** 文献卡片：作者、年份、期刊、DOI */
+  paper?: PaperCard
+  /** 与库中另一篇文献的 DOI 或标题相同 */
+  duplicateOf?: string
   /** 译文进度（可翻译段落） */
   translated?: { done: number; total: number }
 }
 
 export interface ConvertEvent {
   id: string
-  stage: 'extracting' | 'cleaning' | 'complete' | 'error' | 'cancelled'
+  stage: 'queued' | 'extracting' | 'cleaning' | 'reviewing' | 'complete' | 'error' | 'cancelled'
   message?: string
   current?: number
   total?: number
@@ -59,6 +83,8 @@ export interface PairRow {
   /** 代码、公式、纯图片段落原样保留，不送翻译 */
   verbatim: boolean
   manual?: boolean
+  /** 重试后仍保留英文、被接受的短段落 */
+  kept?: boolean
   error?: string
 }
 
@@ -101,8 +127,12 @@ export interface YiApi {
     importMarkdown(): Promise<string | null>
   }
   convert: {
-    pickPdf(): Promise<string | null>
+    pickPdfs(): Promise<string[]>
     start(pdfPath: string): Promise<string>
+    /** 批量入队：每个 PDF 一份文档，按并发数依次处理，返回文档 id（与入参顺序一致）；库里已有的同一份 PDF 不重复导入，复用原文档并列在 reused */
+    startMany(pdfPaths: string[]): Promise<{ ids: string[]; reused: string[] }>
+    /** 取消所有排队中和进行中的转换 */
+    cancelAll(): Promise<void>
     retry(id: string): Promise<void>
     cancel(id: string): Promise<void>
     onEvent(listener: (event: ConvertEvent) => void): () => void

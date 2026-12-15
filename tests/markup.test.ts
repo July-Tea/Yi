@@ -16,3 +16,10 @@ describe('与原 Python 实现逐字一致', () => {
     expect(localizeImageLinks(src, ['_page_1_Figure_1.jpeg', '_page_1_Figure_1.jpeg.x'])).toBe(gold.localize))
   it('organizeMarkdown', () => expect(organizeMarkdown(src + '  \r\n')).toBe(gold.organize))
 })
+
+describe('脚注定义', () => {
+  it('同一行后面的锚点链接不会吞掉开头的 [', () => {
+    const t = '[^5]: Although we coached the actor [see](#block-12) and more.'
+    expect(cleanExtractionMarkup(t)).toMatch(/^\[\^5\]: Although/)
+  })
+})

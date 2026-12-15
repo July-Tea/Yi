@@ -21,7 +21,7 @@ export function useLibrary() {
     void refresh()
     return window.yi.convert.onEvent((event) => {
       setProgress((p) => ({ ...p, [event.id]: event }))
-      if (event.stage === 'cleaning' && event.total) return // 块级进度不刷新列表
+      if ((event.stage === 'cleaning' || event.stage === 'reviewing') && event.total) return // 块级进度不刷新列表
       window.clearTimeout(timer.current)
       timer.current = window.setTimeout(() => void refresh(), 150)
       if (event.stage === 'complete') toast.success('转换完成')

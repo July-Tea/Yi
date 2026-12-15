@@ -26,8 +26,10 @@ const api: YiApi = {
     importMarkdown: () => invoke('library:importMarkdown')
   },
   convert: {
-    pickPdf: () => invoke('convert:pickPdf'),
+    pickPdfs: () => invoke('convert:pickPdfs'),
     start: (p) => invoke('convert:start', p),
+    startMany: (paths) => invoke('convert:startMany', paths),
+    cancelAll: () => invoke('convert:cancelAll'),
     retry: (id) => invoke('convert:retry', id),
     cancel: (id) => invoke('convert:cancel', id),
     onEvent: (listener) => {

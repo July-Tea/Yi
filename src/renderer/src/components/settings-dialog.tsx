@@ -10,6 +10,7 @@ import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/compone
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { ScrollArea } from '@/components/ui/scroll-area'
+import { Switch } from '@/components/ui/switch'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 
@@ -134,10 +135,10 @@ export function SettingsDialog({ open, onOpenChange }: { open: boolean; onOpenCh
   if (!value) return null
 
   const set = <K extends keyof Settings>(k: K, v: Settings[K]) => setValue({ ...value, [k]: v })
-  const text = (k: 'pipelineId' | 'baseUrl' | 'model', placeholder?: string) => (
+  const text = (k: 'pipelineId' | 'baseUrl' | 'model' | 'supervisorBaseUrl' | 'supervisorModel', placeholder?: string) => (
     <Input className="h-8 w-72" value={value[k]} placeholder={placeholder} onChange={(e) => set(k, e.target.value)} />
   )
-  const secret = (k: 'datalabKey' | 'apiKey', id: string) => (
+  const secret = (k: 'datalabKey' | 'apiKey' | 'supervisorKey', id: string) => (
     <Input id={id} className="h-8 w-72" type="password" autoComplete="off" placeholder="未设置" value={value[k]} onChange={(e) => set(k, e.target.value)} />
   )
   const copyDiagnostics = async () => {
@@ -192,6 +193,20 @@ export function SettingsDialog({ open, onOpenChange }: { open: boolean; onOpenCh
                         </Select>
                       </Row>
                     </Group>
+                    <Group title="转换" note="导入 PDF 后的自动处理。">
+                      <Row label="对照页面自动复核" hint="转换后让视觉模型对着 PDF 页面核对，自动补回遗漏、接上被图表切开的段落。会多花一些时间和额度。">
+                        <Switch checked={value.visionReview} onCheckedChange={(v) => set('visionReview', v)} />
+                      </Row>
+                      <Row label="自动归档到已有文件夹" hint="转换完成后按内容放进你已有的、明显合适的文件夹；不会新建文件夹，拿不准就不动。">
+                        <Switch checked={value.autoFile} onCheckedChange={(v) => set('autoFile', v)} />
+                      </Row>
+                      <Row label="转换完成后自动翻译" hint="默认关闭。批量导入时尤其会消耗较多额度。">
+                        <Switch checked={value.autoTranslate} onCheckedChange={(v) => set('autoTranslate', v)} />
+                      </Row>
+                      <Row label="同时处理篇数" hint="批量导入时并行转换的文档数。">
+                        <Input type="number" min={1} max={6} className="h-8 w-20 text-right tabular-nums" value={value.concurrency} onChange={(e) => set('concurrency', Number(e.target.value))} />
+                      </Row>
+                    </Group>
                     <Group title="文档库" note="每份文档一个文件夹，原文、清洗稿、译文和图片都在里面。">
                       <Row label="存放位置">
                         <span className="text-muted-foreground max-w-56 truncate text-xs" dir="rtl" title={value.libraryDir}>{'‎'}{value.libraryDir}</span>
@@ -215,6 +230,11 @@ export function SettingsDialog({ open, onOpenChange }: { open: boolean; onOpenCh
                       <Row label="每块清洗段落数" hint="模型输出被截断时调小。">
                         <Input type="number" min={1} className="h-8 w-20 text-right tabular-nums" value={value.chunkParagraphs} onChange={(e) => set('chunkParagraphs', Number(e.target.value))} />
                       </Row>
+                    </Group>
+                    <Group title="主管模型（可选）" note="更强的模型：小模型的结果没通过自检时接手重做，并负责对照 PDF 页面图片复核，需要支持图片输入。接口地址和密钥留空则沿用上面的模型；不填模型名则不启用，复核改由上面的模型承担。">
+                      <Row label="接口地址" hint="留空沿用上面的">{text('supervisorBaseUrl', value.baseUrl)}</Row>
+                      <Row label="模型">{text('supervisorModel', '例如 gpt-6.1-terra')}</Row>
+                      <Row label="API Key" htmlFor="supervisorKey" hint="留空沿用上面的">{secret('supervisorKey', 'supervisorKey')}</Row>
                     </Group>
                     <p className="text-muted-foreground px-1 text-xs">密钥保存在本机用户目录（仅你可读），不会写入文档，也不会出现在日志里。</p>
                   </>

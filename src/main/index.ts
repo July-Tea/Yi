@@ -126,10 +126,12 @@ function registerIpc() {
     return r.canceled ? null : importMarkdownFile(r.filePaths[0])
   })
 
-  handle('convert:pickPdf', async () => {
-    const r = await dialog.showOpenDialog({ properties: ['openFile'], filters: [{ name: 'PDF', extensions: ['pdf'] }] })
-    return r.canceled ? null : r.filePaths[0]
+  handle('convert:pickPdfs', async () => {
+    const r = await dialog.showOpenDialog({ properties: ['openFile', 'multiSelections'], filters: [{ name: 'PDF', extensions: ['pdf'] }] })
+    return r.canceled ? [] : r.filePaths
   })
+  handle('convert:startMany', (_e, paths: string[]) => convert.startMany(paths, emit))
+  handle('convert:cancelAll', () => convert.cancelAll())
   handle('convert:start', (_e, pdf: string) => convert.start(pdf, emit))
   handle('convert:retry', (_e, id: string) => convert.retry(id, emit))
   handle('convert:cancel', (_e, id: string) => convert.cancel(id))
@@ -159,6 +161,8 @@ app.whenReady().then(async () => {
   // 打包版用 Info.plist 里的 icns；开发模式跑的是 Electron.app，需手动替换 Dock 图标
   if (!app.isPackaged) app.dock?.setIcon(join(__dirname, '../../build/icon.png'))
   registerIpc()
+  // 「自动翻译」打开时，转换完成后接着翻译（默认关闭）。
+  convert.onReady((id, file) => void translator.start(id, file, emitTranslate).catch((e) => log.warn(`自动翻译未启动 ${id}: ${e instanceof Error ? e.message : e}`)))
   createWindow()
   app.on('activate', () => BrowserWindow.getAllWindows().length === 0 && createWindow())
 })
