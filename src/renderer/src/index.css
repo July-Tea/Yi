@@ -141,6 +141,10 @@
 .reading blockquote { font-style: normal; font-weight: 400; }
 .reading > :first-child { margin-top: 0; }
 .reading table { display: block; overflow-x: auto; }
+/* 长网址、长串字符在栏内折行，超宽的独立公式在自己框里横滚：都不能撑出分栏 */
+.reading { overflow-wrap: break-word; }
+.reading a { overflow-wrap: anywhere; }
+.reading .katex-display { overflow-x: auto; overflow-y: hidden; }
 .reading.footnote-def { font-size: .85em; color: var(--muted-foreground); }
 .reading .footnotes { font-size: .85em; color: var(--muted-foreground); border-top: 1px solid var(--border); margin-top: 2rem; }
 .reading > :last-child { margin-bottom: 0; }
