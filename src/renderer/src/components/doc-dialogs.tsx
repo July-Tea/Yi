@@ -41,17 +41,17 @@ export function DeleteFolderDialog({ folder, docs, subfolders, onClose, onConfir
   )
 }
 
-export function DeleteDialog({ doc, onClose, onConfirm }: { doc: DocRecord | null; onClose(): void; onConfirm(id: string): void }) {
+export function DeleteDialog({ docs, onClose, onConfirm }: { docs: DocRecord[]; onClose(): void; onConfirm(ids: string[]): void }) {
   return (
-    <AlertDialog open={!!doc} onOpenChange={(o) => !o && onClose()}>
+    <AlertDialog open={!!docs.length} onOpenChange={(o) => !o && onClose()}>
       <AlertDialogContent>
         <AlertDialogHeader>
-          <AlertDialogTitle>移到废纸篓？</AlertDialogTitle>
-          <AlertDialogDescription>「{doc?.title}」的整个文件夹（PDF、图片与所有 Markdown）将移到废纸篓，可从废纸篓恢复。</AlertDialogDescription>
+          <AlertDialogTitle>{docs.length > 1 ? `将 ${docs.length} 篇文档移到废纸篓？` : '移到废纸篓？'}</AlertDialogTitle>
+          <AlertDialogDescription>{docs.length > 1 ? '这些文档' : `「${docs[0]?.title}」`}的整个文件夹（PDF、图片与所有 Markdown）将移到废纸篓，可从废纸篓恢复。</AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter>
           <AlertDialogCancel>取消</AlertDialogCancel>
-          <AlertDialogAction onClick={() => doc && onConfirm(doc.id)}>移到废纸篓</AlertDialogAction>
+          <AlertDialogAction onClick={() => onConfirm(docs.map((d) => d.id))}>移到废纸篓</AlertDialogAction>
         </AlertDialogFooter>
       </AlertDialogContent>
     </AlertDialog>

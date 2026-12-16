@@ -21,6 +21,9 @@ interface Meta {
   titleLocked?: boolean
   paper?: PaperCard
   duplicateOf?: string
+  reviewIncomplete?: boolean
+  reviewCount?: string
+  reviewing?: boolean
   /** 原始 PDF 的 sha256，导入时用来识别重复 */
   pdfHash?: string
 }
@@ -80,6 +83,14 @@ export async function listDocs(isActive: (id: string) => boolean): Promise<Libra
     if (!meta && !files.length) continue
     let stage = meta?.stage ?? 'imported'
     let error = meta?.error
+    let reviewing = !!meta?.reviewing
+    let reviewIncomplete = meta?.reviewIncomplete
+    // 只重新复核时被打断：文档本身是好的，不算转换失败。
+    if (reviewing && !isActive(id)) {
+      stage = 'ready'
+      reviewing = false
+      reviewIncomplete = true
+    }
     if ((stage === 'converting' || stage === 'queued') && !isActive(id)) {
       stage = 'failed'
       error = error ?? '转换被中断，可重试。'
@@ -109,7 +120,10 @@ export async function listDocs(isActive: (id: string) => boolean): Promise<Libra
       translated,
       folder: meta?.folder,
       paper: meta?.paper,
-      duplicateOf: meta?.duplicateOf
+      duplicateOf: meta?.duplicateOf,
+      reviewIncomplete,
+      reviewCount: meta?.reviewCount,
+      reviewing
     })
   }
   const folders = await readFolders()

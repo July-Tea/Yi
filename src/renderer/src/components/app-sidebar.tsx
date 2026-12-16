@@ -1,20 +1,17 @@
-import { createContext, useContext, useEffect, useMemo, useState } from 'react'
+import { createContext, useContext, useEffect, useMemo, useRef, useState, type MouseEvent } from 'react'
 import { AnimatePresence, motion } from 'motion/react'
 import { DndContext, DragOverlay, PointerSensor, pointerWithin, useDraggable, useDroppable, useSensor, useSensors, type CollisionDetection, type DragEndEvent } from '@dnd-kit/core'
 import {
-  AlertCircle, ChevronRight, Clock, FileDown, FileText, Folder, FolderInput, FolderOpen, FolderPlus, Loader2, MoreHorizontal, Pencil, Plus, Search, Settings, Trash2
+  AlertCircle, ChevronRight, Clock, FileDown, FileText, Folder, FolderInput, FolderOpen, EyeOff, FolderPlus, Loader2, Pencil, Plus, Search, Settings, ShieldCheck, Trash2
 } from 'lucide-react'
 import type { DocRecord, FolderRecord } from '@shared/types'
 import { folderPath, subtreeIds } from '@shared/tree'
 import {
   Sidebar, SidebarContent, SidebarFooter, SidebarGroup, SidebarGroupAction, SidebarGroupContent, SidebarGroupLabel, SidebarHeader,
-  SidebarInput, SidebarMenu, SidebarMenuAction, SidebarMenuBadge, SidebarMenuButton, SidebarMenuItem
+  SidebarInput, SidebarMenu, SidebarMenuBadge, SidebarMenuButton, SidebarMenuItem
 } from '@/components/ui/sidebar'
 import { Button } from '@/components/ui/button'
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible'
-import {
-  DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuSub, DropdownMenuSubContent, DropdownMenuSubTrigger, DropdownMenuTrigger
-} from '@/components/ui/dropdown-menu'
 import {
   ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuSeparator, ContextMenuSub, ContextMenuSubContent, ContextMenuSubTrigger, ContextMenuTrigger
 } from '@/components/ui/context-menu'
@@ -29,9 +26,11 @@ interface Props {
   onImportMarkdown(): void
   onOpenSettings(): void
   onRename(doc: DocRecord): void
-  onDelete(doc: DocRecord): void
-  onMoveDoc(doc: DocRecord, folder: string | null): void
-  onCreateFolder(parent?: string, forDoc?: DocRecord): void
+  onDelete(docs: DocRecord[]): void
+  onReview(docs: DocRecord[]): void
+  onDismissReview(docs: DocRecord[]): void
+  onMoveDocs(docs: DocRecord[], folder: string | null): void
+  onCreateFolder(parent?: string, forDocs?: DocRecord[]): void
   onRenameFolder(folder: FolderRecord): void
   onDeleteFolder(folder: FolderRecord): void
   onMoveFolder(folder: FolderRecord, parent: string | null): void
@@ -42,23 +41,25 @@ interface Ctx extends Props {
   collapsed: string[]
   setOpen(id: string, open: boolean): void
   matches(d: DocRecord): boolean
+  /** 多选中的文档 id；空表示没在多选 */
+  selected: string[]
+  clickDoc(doc: DocRecord, e: MouseEvent): void
+  clearSelection(): void
 }
 const SidebarCtx = createContext<Ctx>(null as never)
 const COLLAPSED_KEY = 'yi.folders.collapsed'
 
-/** 「…」菜单与右键菜单共用同一份菜单项，只是换一套外壳组件。 */
-/* eslint-disable @typescript-eslint/no-explicit-any */
-interface Kit { Item: any; Separator: any; Sub: any; SubTrigger: any; SubContent: any }
-/* eslint-enable @typescript-eslint/no-explicit-any */
 /** 嵌套的右键区域：里层处理后不再冒泡，避免外层「空白处」菜单一起弹出。 */
 const stop = (e: { stopPropagation(): void }) => e.stopPropagation()
-const dropdownKit: Kit = { Item: DropdownMenuItem, Separator: DropdownMenuSeparator, Sub: DropdownMenuSub, SubTrigger: DropdownMenuSubTrigger, SubContent: DropdownMenuSubContent }
-const contextKit: Kit = { Item: ContextMenuItem, Separator: ContextMenuSeparator, Sub: ContextMenuSub, SubTrigger: ContextMenuSubTrigger, SubContent: ContextMenuSubContent }
+const Item = ContextMenuItem
+const Separator = ContextMenuSeparator
+const Sub = ContextMenuSub
+const SubTrigger = ContextMenuSubTrigger
+const SubContent = ContextMenuSubContent
 
 /** 「移到…」子菜单：以完整路径平铺列出可选目标。excluded 为不可选（自身及其子孙）。 */
-function MoveMenu({ kit, current, excluded, onPick, onCreate }: { kit: Kit; current?: string; excluded?: Set<string>; onPick(folder: string | null): void; onCreate(): void }) {
+function MoveMenu({ current, excluded, onPick, onCreate }: { current?: string; excluded?: Set<string>; onPick(folder: string | null): void; onCreate(): void }) {
   const { folders } = useContext(SidebarCtx)
-  const { Item, Separator, Sub, SubTrigger, SubContent } = kit
   const items = folders.map((f) => ({ f, path: folderPath(folders, f.id) })).sort((a, b) => a.path.localeCompare(b.path, 'zh'))
   return (
     <Sub>
@@ -78,29 +79,49 @@ function MoveMenu({ kit, current, excluded, onPick, onCreate }: { kit: Kit; curr
   )
 }
 
-function DocMenuItems({ doc, kit }: { doc: DocRecord; kit: Kit }) {
+const canReview = (d: DocRecord) => d.stage === 'ready' && d.hasPdf && d.files.some((f) => f.endsWith('_cleaned.md'))
+
+function DocMenuItems({ doc }: { doc: DocRecord }) {
   const c = useContext(SidebarCtx)
-  const { Item, Separator } = kit
   return (
     <>
       <Item onClick={() => c.onSelect(doc.id)}><FileText /> 打开</Item>
       <Item onClick={() => c.onRename(doc)}><Pencil /> 重命名</Item>
-      <MoveMenu kit={kit} current={doc.folder} onPick={(f) => c.onMoveDoc(doc, f)} onCreate={() => c.onCreateFolder(undefined, doc)} />
+      <MoveMenu current={doc.folder} onPick={(f) => c.onMoveDocs([doc], f)} onCreate={() => c.onCreateFolder(undefined, [doc])} />
+      {canReview(doc) && <Item onClick={() => c.onReview([doc])}><ShieldCheck /> 重新复核</Item>}
+      {doc.reviewIncomplete && doc.stage === 'ready' && <Item onClick={() => c.onDismissReview([doc])}><EyeOff /> 忽略复核提示</Item>}
       <Item onClick={() => void window.yi.library.reveal(doc.id)}><FolderOpen /> 在访达中显示</Item>
       <Separator />
-      <Item variant="destructive" onClick={() => c.onDelete(doc)}><Trash2 /> 移到废纸篓</Item>
+      <Item variant="destructive" onClick={() => c.onDelete([doc])}><Trash2 /> 移到废纸篓</Item>
     </>
   )
 }
 
-function FolderMenuItems({ folder, ids, kit }: { folder: FolderRecord; ids: Set<string>; kit: Kit }) {
+/** 多选后的右键菜单：只放对一批文档有意义的操作。 */
+function BatchMenuItems({ docs }: { docs: DocRecord[] }) {
   const c = useContext(SidebarCtx)
-  const { Item, Separator } = kit
+  const reviewable = docs.filter(canReview)
+  const flagged = docs.filter((d) => d.reviewIncomplete && d.stage === 'ready')
+  // 所在位置不一致时，任何目标（含根目录）都可选
+  const current = docs.every((d) => d.folder === docs[0].folder) ? docs[0].folder : '*'
+  return (
+    <>
+      <MoveMenu current={current} onPick={(f) => { c.onMoveDocs(docs.filter((d) => (d.folder ?? null) !== f), f); c.clearSelection() }} onCreate={() => { c.onCreateFolder(undefined, docs); c.clearSelection() }} />
+      {reviewable.length > 0 && <Item onClick={() => { c.onReview(reviewable); c.clearSelection() }}><ShieldCheck /> 重新复核 {reviewable.length} 篇</Item>}
+      {flagged.length > 0 && <Item onClick={() => { c.onDismissReview(flagged); c.clearSelection() }}><EyeOff /> 忽略 {flagged.length} 篇的复核提示</Item>}
+      <Separator />
+      <Item variant="destructive" onClick={() => c.onDelete(docs)}><Trash2 /> 将 {docs.length} 篇移到废纸篓</Item>
+    </>
+  )
+}
+
+function FolderMenuItems({ folder, ids }: { folder: FolderRecord; ids: Set<string> }) {
+  const c = useContext(SidebarCtx)
   return (
     <>
       <Item onClick={() => c.onCreateFolder(folder.id)}><FolderPlus /> 新建子文件夹…</Item>
       <Item onClick={() => c.onRenameFolder(folder)}><Pencil /> 重命名</Item>
-      <MoveMenu kit={kit} current={folder.parent} excluded={ids} onPick={(f) => c.onMoveFolder(folder, f)} onCreate={() => c.onCreateFolder()} />
+      <MoveMenu current={folder.parent} excluded={ids} onPick={(f) => c.onMoveFolder(folder, f)} onCreate={() => c.onCreateFolder()} />
       <Separator />
       <Item variant="destructive" onClick={() => c.onDeleteFolder(folder)}><Trash2 /> 删除文件夹</Item>
     </>
@@ -118,29 +139,25 @@ function cardLine(doc: DocRecord): string | null {
 function DocNode({ doc }: { doc: DocRecord }) {
   const c = useContext(SidebarCtx)
   const { attributes: _a, listeners, setNodeRef, isDragging } = useDraggable({ id: 'doc:' + doc.id })
+  const picked = c.selected.includes(doc.id)
+  const batch = picked && c.selected.length > 1
   return (
-    <motion.li ref={setNodeRef} {...(listeners as object)} layout initial={{ opacity: 0, y: -6 }} animate={{ opacity: isDragging ? 0.4 : 1, y: 0 }} exit={{ opacity: 0, height: 0 }} transition={{ duration: 0.16 }} className="group/menu-item relative list-none">
+    <motion.li data-doc={doc.id} ref={setNodeRef} {...(listeners as object)} layout initial={{ opacity: 0, y: -6 }} animate={{ opacity: isDragging ? 0.4 : 1, y: 0 }} exit={{ opacity: 0, height: 0 }} transition={{ duration: 0.16 }} className="group/menu-item relative list-none select-none">
       <ContextMenu>
-      <ContextMenuTrigger asChild onContextMenu={stop}>
+      <ContextMenuTrigger asChild onContextMenu={(e) => { stop(e); if (!picked) c.clearSelection() }}>
       <SidebarMenuItem>
-        <SidebarMenuButton isActive={doc.id === c.activeId} onClick={() => c.onSelect(doc.id)} className="h-auto py-2">
+        <SidebarMenuButton isActive={c.selected.length ? picked : doc.id === c.activeId} aria-selected={picked} onClick={(e) => c.clickDoc(doc, e)} className="h-auto py-2">
           {doc.stage === 'converting' ? <Loader2 className="animate-spin" /> : doc.stage === 'queued' ? <Clock className="text-muted-foreground" /> : doc.stage === 'failed' ? <AlertCircle className="text-destructive" /> : <FileText />}
           <div className="min-w-0">
             <div className="truncate">{doc.title}</div>
             <div className="text-muted-foreground text-xs">
-              {doc.stage === 'converting' ? '转换中…' : doc.stage === 'queued' ? '排队中' : doc.stage === 'failed' ? '转换失败' : doc.translated?.done ? `已译 ${doc.translated.done}/${doc.translated.total}` : cardLine(doc) ?? new Date(doc.updated).toLocaleDateString('zh-CN')}{doc.duplicateOf && doc.stage === 'ready' && <span className="text-signal ml-1.5" title="文档库里有 DOI 或标题相同的另一篇">疑似重复</span>}
+              {doc.stage === 'converting' ? (doc.reviewing ? '复核中…' : '转换中…') : doc.stage === 'queued' ? '排队中' : doc.stage === 'failed' ? '转换失败' : doc.translated?.done ? `已译 ${doc.translated.done}/${doc.translated.total}` : cardLine(doc) ?? new Date(doc.updated).toLocaleDateString('zh-CN')}{doc.duplicateOf && doc.stage === 'ready' && <span className="text-signal ml-1.5" title="文档库里有 DOI 或标题相同的另一篇">疑似重复</span>}{doc.reviewIncomplete && doc.stage === 'ready' && <span className="text-destructive ml-1.5" title="有 Agent 没能完成复核，右键可补跑或忽略">{doc.reviewCount ? `复核 ${doc.reviewCount}` : '复核未完成'}</span>}
             </div>
           </div>
         </SidebarMenuButton>
-        <DropdownMenu>
-          <DropdownMenuTrigger asChild><SidebarMenuAction showOnHover><MoreHorizontal /></SidebarMenuAction></DropdownMenuTrigger>
-          <DropdownMenuContent side="right" align="start">
-            <DocMenuItems doc={doc} kit={dropdownKit} />
-          </DropdownMenuContent>
-        </DropdownMenu>
       </SidebarMenuItem>
       </ContextMenuTrigger>
-      <ContextMenuContent><DocMenuItems doc={doc} kit={contextKit} /></ContextMenuContent>
+      <ContextMenuContent>{batch ? <BatchMenuItems docs={c.docs.filter((d) => c.selected.includes(d.id))} /> : <DocMenuItems doc={doc} />}</ContextMenuContent>
       </ContextMenu>
     </motion.li>
   )
@@ -172,15 +189,9 @@ function FolderNode({ folder }: { folder: FolderRecord }) {
               </CollapsibleTrigger>
             </div>
           </ContextMenuTrigger>
-          <ContextMenuContent><FolderMenuItems folder={folder} ids={ids} kit={contextKit} /></ContextMenuContent>
+          <ContextMenuContent><FolderMenuItems folder={folder} ids={ids} /></ContextMenuContent>
         </ContextMenu>
-        <SidebarMenuBadge className="top-1.5 group-hover/menu-item:opacity-0">{total}</SidebarMenuBadge>
-        <DropdownMenu>
-          <DropdownMenuTrigger asChild><SidebarMenuAction showOnHover className="top-1.5"><MoreHorizontal /></SidebarMenuAction></DropdownMenuTrigger>
-          <DropdownMenuContent side="right" align="start">
-            <FolderMenuItems folder={folder} ids={ids} kit={dropdownKit} />
-          </DropdownMenuContent>
-        </DropdownMenu>
+        <SidebarMenuBadge className="top-1.5">{total}</SidebarMenuBadge>
         <CollapsibleContent>
           <ul className="border-sidebar-border mt-0.5 ml-3.5 flex min-w-0 flex-col gap-1 border-l pl-1.5">
             {children.map((f) => <FolderNode key={f.id} folder={f} />)}
@@ -207,10 +218,43 @@ export function AppSidebar(props: Props) {
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 6 } }))
   const { setNodeRef: rootRef, isOver: overRoot } = useDroppable({ id: 'root' })
 
+  const [selection, setSelection] = useState<string[]>([])
+  const anchor = useRef<string | null>(null)
+  const list = useRef<HTMLDivElement>(null)
+  // 已删掉的文档不再算选中
+  const selected = selection.filter((id) => props.docs.some((d) => d.id === id))
+  const clearSelection = () => setSelection([])
+  useEffect(() => {
+    if (!selection.length) return
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape' && !e.defaultPrevented) setSelection([]) }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [selection.length])
+  /** ⇧ 选一段（按界面上的显示顺序），⌘ 单个增减，普通点击打开。 */
+  const clickDoc = (doc: DocRecord, e: MouseEvent) => {
+    const from = anchor.current ?? props.activeId
+    if (e.shiftKey && from) {
+      const order = [...(list.current?.querySelectorAll<HTMLElement>('[data-doc]') ?? [])].map((el) => el.dataset.doc!)
+      const a = order.indexOf(from)
+      const b = order.indexOf(doc.id)
+      setSelection(a < 0 ? [doc.id] : order.slice(Math.min(a, b), Math.max(a, b) + 1))
+      return
+    }
+    anchor.current = doc.id
+    if (e.metaKey || e.ctrlKey) {
+      const base = selected.length ? selected : props.activeId ? [props.activeId] : []
+      setSelection(base.includes(doc.id) ? base.filter((x) => x !== doc.id) : [...base, doc.id])
+      return
+    }
+    clearSelection()
+    props.onSelect(doc.id)
+  }
+
   const q = query.trim().toLowerCase()
   const ctx: Ctx = {
-    ...props, q, collapsed,
-    setOpen: (id, open) => setCollapsed((c) => (open ? c.filter((x) => x !== id) : [...c, id])),
+    ...props, q, collapsed, selected, clickDoc, clearSelection,
+    // 收起文件夹或改搜索词会藏起文档，一并取消多选，免得误操作看不见的
+    setOpen: (id, open) => { clearSelection(); setCollapsed((c) => (open ? c.filter((x) => x !== id) : [...c, id])) },
     matches: (d) => !q || [d.title, ...(d.paper?.authors ?? []), d.paper?.year, d.paper?.venue, d.paper?.doi].some((v) => String(v ?? '').toLowerCase().includes(q))
   }
   const busy = props.docs.filter((d) => d.stage === 'converting' || d.stage === 'queued').length
@@ -224,14 +268,18 @@ export function AppSidebar(props: Props) {
     const target = e.over.id === 'root' ? null : String(e.over.id).split(':')[1]
     if (kind === 'doc') {
       const doc = props.docs.find((d) => d.id === id)
-      if (doc && (doc.folder ?? null) !== target) props.onMoveDoc(doc, target)
+      if (!doc) return
+      const moving = selected.includes(doc.id) ? props.docs.filter((d) => selected.includes(d.id)) : [doc]
+      const changed = moving.filter((d) => (d.folder ?? null) !== target)
+      if (changed.length) props.onMoveDocs(changed, target)
+      clearSelection()
     } else {
       const folder = props.folders.find((f) => f.id === id)
       if (folder && (folder.parent ?? null) !== target && !(target && subtreeIds(props.folders, id).has(target))) props.onMoveFolder(folder, target)
     }
   }
   const draggingLabel = dragging
-    ? dragging.startsWith('doc:') ? props.docs.find((d) => 'doc:' + d.id === dragging)?.title : props.folders.find((f) => 'folder:' + f.id === dragging)?.name
+    ? dragging.startsWith('doc:') && selected.length > 1 && selected.includes(dragging.slice(4)) ? `${selected.length} 篇文档` : dragging.startsWith('doc:') ? props.docs.find((d) => 'doc:' + d.id === dragging)?.title : props.folders.find((f) => 'folder:' + f.id === dragging)?.name
     : null
 
   return (
@@ -250,15 +298,15 @@ export function AppSidebar(props: Props) {
           )}
           <div className="relative [-webkit-app-region:no-drag]">
             <Search className="pointer-events-none absolute top-1/2 left-2 size-4 -translate-y-1/2 opacity-50" />
-            <SidebarInput className="pl-8" placeholder="搜索文档" value={query} onChange={(e) => setQuery(e.target.value)} />
+            <SidebarInput className="pl-8" placeholder="搜索文档" value={query} onChange={(e) => { setQuery(e.target.value); clearSelection() }} />
           </div>
         </SidebarHeader>
-        <SidebarContent>
+        <SidebarContent ref={list}>
           <DndContext sensors={sensors} collisionDetection={collision} onDragStart={(e) => setDragging(String(e.active.id))} onDragEnd={onDragEnd} onDragCancel={() => setDragging(null)}>
             <ContextMenu>
             <ContextMenuTrigger asChild>
             <SidebarGroup ref={rootRef} className={cn('min-h-full transition-colors', overRoot && dragging && 'bg-accent/60')}>
-              <SidebarGroupLabel>文档库 · {props.docs.length}{dragging && <span className="text-signal ml-2">拖到空白处移回根目录</span>}</SidebarGroupLabel>
+              <SidebarGroupLabel>文档库 · {props.docs.length}{selected.length > 0 && !dragging && <span className="text-signal ml-2">已选 {selected.length}</span>}{dragging && <span className="text-signal ml-2">拖到空白处移回根目录</span>}</SidebarGroupLabel>
               <SidebarGroupAction title="新建文件夹" onClick={() => props.onCreateFolder()}><FolderPlus /></SidebarGroupAction>
               <SidebarGroupContent>
                 <SidebarMenu>

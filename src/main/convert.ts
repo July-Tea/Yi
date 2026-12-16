@@ -3,7 +3,7 @@
  * 支持批量：导入的每个 PDF 先入队，按「同时处理篇数」依次开跑；一篇失败不影响其他篇。
  * 复核全程由模型和程序自行完成，不向用户暴露中间结果。
  */
-import { copyFile, mkdir, readFile, rm, writeFile, appendFile } from 'node:fs/promises'
+import { copyFile, mkdir, readdir, readFile, rm, writeFile, appendFile } from 'node:fs/promises'
 import { basename, extname, join } from 'node:path'
 import type { ConvertEvent } from '@shared/types'
 import { MarkdownCleaner } from './cleaner'
@@ -13,7 +13,7 @@ import { chooseFolder } from './filing'
 import { Llm, configured } from './llm'
 import { localizeImageLinks } from './markup'
 import { PdfPages } from './pdfpages'
-import { reviewWithAgents, type AgentStat } from './agent/review'
+import { reviewWithAgents, type AgentStat, type Pending } from './agent/review'
 import { runAgent } from './agent/run'
 import { agentOf, getSettings } from './settings'
 import { stitch } from './stitch'
@@ -24,7 +24,7 @@ import { docLogger } from './doclog'
 import { ms } from './log'
 
 const jobs = new Map<string, AbortController>()
-const queue: { id: string; emit: Emit }[] = []
+const queue: { id: string; emit: Emit; reviewOnly?: boolean }[] = []
 type Emit = (event: ConvertEvent) => void
 type ReadyHook = (id: string, file: string) => void
 
@@ -37,8 +37,8 @@ export const isActive = (id: string) => jobs.has(id) || queue.some((q) => q.id =
 export async function cancel(id: string) {
   const at = queue.findIndex((q) => q.id === id)
   if (at >= 0) {
-    const [{ emit }] = queue.splice(at, 1)
-    await writeMeta(id, { stage: 'failed', error: '已取消' })
+    const [{ emit, reviewOnly }] = queue.splice(at, 1)
+    await writeMeta(id, reviewOnly ? { stage: 'ready', reviewing: false } : { stage: 'failed', error: '已取消' })
     docLogger(id, 'convert').warn('排队中被取消')
     emit({ id, stage: 'cancelled', message: '已取消' })
     return
@@ -94,9 +94,19 @@ export async function retry(id: string, emit: Emit) {
   void pump()
 }
 
-function enqueue(id: string, emit: Emit) {
-  queue.push({ id, emit })
-  emit({ id, stage: 'queued', message: '排队中' })
+/** 只重新复核：在当前整理稿上再跑一遍 Agent。 */
+export async function review(id: string, emit: Emit) {
+  if (isActive(id)) return
+  if (!configured(agentOf(await getSettings()))) throw new Error('请先在设置中配置复核模型')
+  docLogger(id, 'convert').info('重新复核')
+  await writeMeta(id, { stage: 'queued', reviewing: true, error: undefined })
+  enqueue(id, emit, true)
+  void pump()
+}
+
+function enqueue(id: string, emit: Emit, reviewOnly?: boolean) {
+  queue.push({ id, emit, reviewOnly })
+  emit({ id, stage: 'queued', message: '排队中', reviewOnly })
 }
 
 let pumping = false
@@ -109,7 +119,7 @@ async function pump() {
       if (jobs.size >= concurrency) break
       const next = queue.shift()!
       jobs.set(next.id, new AbortController()) // 先占位，避免并发 pump 重复启动
-      void run(next.id, next.emit).finally(() => void pump())
+      void (next.reviewOnly ? runReview : run)(next.id, next.emit).finally(() => void pump())
     }
   } finally {
     pumping = false
@@ -119,7 +129,7 @@ async function pump() {
 async function run(id: string, emit: Emit) {
   const controller = jobs.get(id)!
   const { signal } = controller
-  await writeMeta(id, { stage: 'converting', error: undefined })
+  await writeMeta(id, { stage: 'converting', error: undefined, reviewing: false })
   const folder = await docPath(id)
   const dlog = docLogger(id, 'convert')
   const t0 = performance.now()
@@ -186,31 +196,11 @@ async function run(id: string, emit: Emit) {
 
     // Agent 复核：并行分段处理，再终审全篇；出任何问题都不影响文档。
     let review: AgentStat[] | { skipped: string } | undefined
+    let checked: Awaited<ReturnType<typeof agentReview>> | undefined
     if (settings.agentReview && configured(reviewer)) {
-      const tReview = performance.now()
       await log({ id, stage: 'reviewing', message: 'Agent 正在复核', current: 0, total: 0 })
-      let pages: PdfPages | undefined
-      try {
-        pages = await PdfPages.open(id)
-        const reviewed = await reviewWithAgents(result, {
-          conf: reviewer,
-          run: runAgent,
-          pdf: pages,
-          raw,
-          workdir: join(folder, '.agent'),
-          signal,
-          onProgress: (current, total, agents) => emit({ id, stage: 'reviewing', message: 'Agent 正在复核', current, total, agents })
-        })
-        result = reviewed.markdown
-        review = reviewed.agents
-        dlog.info(`Agent 复核 ${ms(tReview)}ms：${reviewed.agents.length} 个，采纳 ${reviewed.agents.filter((x) => x.accepted).length} 个`)
-      } catch (e) {
-        if (signal.aborted) throw e
-        review = { skipped: '复核出错' }
-        dlog.warn(`Agent 复核跳过：${e instanceof Error ? e.message : e}`)
-      } finally {
-        await pages?.close()
-      }
+      checked = await agentReview(id, result, raw, reviewer, signal, emit)
+      ;({ markdown: result, review } = checked)
     }
 
     const tidied = tidy(result)
@@ -245,9 +235,9 @@ async function run(id: string, emit: Emit) {
       JSON.stringify({ at: new Date().toISOString(), durationMs: Math.round(performance.now() - t0), cleaner: cleaner.stats, stitched: stitched.merged, review, final: { ok: final.ok, issues: final.issues.map((i) => i.kind), lostParagraphs: final.lost.length } }, null, 2),
       'utf8'
     )
-    await writeMeta(id, { stage: 'ready', title, error: undefined, paper: card.paper, duplicateOf, ...(filed ? { folder: filed } : {}) })
+    await writeMeta(id, { stage: 'ready', title, error: undefined, paper: card.paper, duplicateOf, ...(await reviewState(id, checked)), ...(filed ? { folder: filed } : {}) })
     dlog.info(`全部完成，标题长度 ${title.length}，总耗时 ${ms(t0)}ms`)
-    await log({ id, stage: 'complete' })
+    await log({ id, stage: 'complete', incomplete: !!checked?.incomplete })
     if (settings.autoTranslate) readyHook?.(id, cleanedFile)
   } catch (e) {
     const cancelled = signal.aborted
@@ -256,6 +246,92 @@ async function run(id: string, emit: Emit) {
     else dlog.error(`转换失败（已运行 ${ms(t0)}ms）：${e instanceof Error ? (e.stack ?? e.message) : e}`)
     await writeMeta(id, { stage: 'failed', error: message })
     await log({ id, stage: cancelled ? 'cancelled' : 'error', message })
+  } finally {
+    jobs.delete(id)
+  }
+}
+
+const pendingFile = async (id: string) => join(await docPath(id), 'review-pending.json')
+
+/** 记下没跑成的部分，返回要写进文档信息的字段。 */
+async function reviewState(id: string, done?: { incomplete: boolean; pending?: Pending | null }) {
+  const file = await pendingFile(id)
+  // pending 为 undefined：这次整个没跑起来，上次的记录留着
+  if (done?.pending) await writeFile(file, JSON.stringify(done.pending), 'utf8')
+  else if (!done || done.pending === null) await rm(file, { force: true })
+  const p = done?.pending
+  const reviewCount = p ? `${p.total - p.parts.length - (p.final ? 1 : 0)}/${p.total}` : undefined
+  return { reviewIncomplete: !!done?.incomplete, reviewCount }
+}
+
+/** 不再提示这篇的复核未完成。 */
+export async function dismissReview(id: string) {
+  if (isActive(id)) return
+  docLogger(id, 'convert').info('忽略复核提示')
+  await rm(await pendingFile(id), { force: true })
+  await writeMeta(id, { reviewIncomplete: false, reviewCount: undefined }, false)
+}
+
+async function agentReview(id: string, markdown: string, raw: string, conf: ReturnType<typeof agentOf>, signal: AbortSignal, emit: Emit, reviewOnly?: boolean, resume?: Pending) {
+  const dlog = docLogger(id, 'convert')
+  const t = performance.now()
+  let pages: PdfPages | undefined
+  try {
+    pages = await PdfPages.open(id)
+    const reviewed = await reviewWithAgents(markdown, {
+      conf,
+      run: runAgent,
+      pdf: pages,
+      raw,
+      workdir: join(await docPath(id), '.agent'),
+      signal,
+      resume,
+      onProgress: (current, total, agents) => emit({ id, stage: 'reviewing', message: 'Agent 正在复核', current, total, agents, reviewOnly })
+    })
+    const failed = reviewed.agents.filter((x) => x.failed).length
+    dlog.info(`Agent 复核 ${ms(t)}ms：${reviewed.agents.length} 个，采纳 ${reviewed.agents.filter((x) => x.accepted).length} 个，失败 ${failed} 个`)
+    return { markdown: reviewed.markdown, review: reviewed.agents as AgentStat[] | { skipped: string }, incomplete: failed > 0, pending: reviewed.pending as Pending | null | undefined }
+  } catch (e) {
+    if (signal.aborted) throw e
+    dlog.warn(`Agent 复核跳过：${e instanceof Error ? e.message : e}`)
+    return { markdown, review: { skipped: '复核出错' } as AgentStat[] | { skipped: string }, incomplete: true, pending: undefined as Pending | null | undefined }
+  } finally {
+    await pages?.close()
+  }
+}
+
+async function runReview(id: string, emit: Emit) {
+  const { signal } = jobs.get(id)!
+  const dlog = docLogger(id, 'convert')
+  try {
+    await writeMeta(id, { stage: 'converting' })
+    emit({ id, stage: 'reviewing', message: 'Agent 正在复核', current: 0, total: 0, reviewOnly: true })
+    const folder = await docPath(id)
+    const names = await readdir(folder)
+    const cleaned = names.find((n) => n.endsWith('_cleaned.md'))
+    if (!cleaned) throw new Error('没有找到整理稿')
+    const file = join(folder, cleaned)
+    const before = await readFile(file, 'utf8')
+    const source = names.find((n) => n.endsWith('_source.md'))
+    const raw = source ? await readFile(join(folder, source), 'utf8') : before
+    const resume: Pending | undefined = await readFile(await pendingFile(id), 'utf8').then(JSON.parse).catch(() => undefined)
+    const done = await agentReview(id, before, raw, agentOf(await getSettings()), signal, emit, true, resume)
+    signal.throwIfAborted()
+    const after = tidy(done.markdown).markdown.trimEnd() + '\n'
+    if (after !== before) {
+      // 复核期间用户若改过文档，以用户的为准。
+      if ((await readFile(file, 'utf8')) !== before) throw new Error('复核期间文档被修改，结果未写入')
+      await writeFile(file + '.bak', before, 'utf8')
+      await atomicWrite(file, after)
+    }
+    await writeMeta(id, { stage: 'ready', reviewing: false, ...(await reviewState(id, done)) })
+    emit({ id, stage: 'complete', reviewOnly: true, incomplete: done.incomplete })
+  } catch (e) {
+    const cancelled = signal.aborted
+    if (cancelled) dlog.warn('用户取消复核')
+    else dlog.error(`复核失败：${e instanceof Error ? (e.stack ?? e.message) : e}`)
+    await writeMeta(id, { stage: 'ready', reviewing: false, ...(cancelled ? {} : { reviewIncomplete: true }) })
+    emit({ id, stage: cancelled ? 'cancelled' : 'error', message: cancelled ? '已取消' : (e as Error).message, reviewOnly: true })
   } finally {
     jobs.delete(id)
   }

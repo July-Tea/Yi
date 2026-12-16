@@ -9,7 +9,8 @@ export function ConvertStatus({ doc, event }: { doc: DocRecord; event?: ConvertE
   const failed = doc.stage === 'failed'
   const queued = doc.stage === 'queued'
   const total = event?.total ?? 0
-  const steps = [['extracting', '提取版面、公式与图片'], ['cleaning', '整理 Markdown 排版'], ['reviewing', 'Agent 复核']] as const
+  const all = [['extracting', '提取版面、公式与图片'], ['cleaning', '整理 Markdown 排版'], ['reviewing', 'Agent 复核']] as const
+  const steps = doc.reviewing ? all.slice(2) : all
   const at = steps.findIndex(([k]) => k === event?.stage)
   const fraction = total ? (event?.current ?? 0) / total : 0
   const value = queued ? 0 : event?.stage === 'extracting' ? 5 : event?.stage === 'reviewing' ? 80 + 20 * fraction : total ? 10 + 70 * fraction : 10
@@ -32,7 +33,7 @@ export function ConvertStatus({ doc, event }: { doc: DocRecord; event?: ConvertE
               <>
                 <ol className="text-muted-foreground mb-3 space-y-1.5 text-sm">
                   {steps.map(([k, label], i) => {
-                    const state = queued ? 'todo' : i === at ? 'now' : i < at || (at < 0 && i === 0) ? 'done' : 'todo'
+                    const state = queued ? 'todo' : i === at ? 'now' : i < at ? 'done' : 'todo'
                     return (
                       <li key={k} className={state === 'now' ? 'text-foreground flex items-center gap-2' : 'flex items-center gap-2'}>
                         {state === 'done' ? <Check className="text-signal size-4" /> : state === 'now' ? <Loader2 className="size-4 animate-spin" /> : <span className="size-4 rounded-full border" />}

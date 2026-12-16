@@ -7,6 +7,8 @@ import { join } from 'node:path'
 import type { AgentActivity } from '@shared/types'
 import type { ModelConf } from '../llm'
 import { logger } from '../log'
+import { splitParagraphs } from '@shared/paragraphs'
+import { tokens } from '../verify'
 import { formatProblems, gate, splitParts } from './check'
 import { FINAL_SYSTEM, PART_SYSTEM } from './prompt'
 import type { AgentTool, Runner } from './run'
@@ -29,6 +31,10 @@ export interface ReviewOptions {
   workdir: string
   signal: AbortSignal
   concurrency?: number
+  /** 上次没跑成的部分；给了就只补跑它们，再终审全篇 */
+  resume?: Pending
+  /** 临时错误的重试间隔（测试里调小） */
+  retryDelays?: number[]
   onProgress?: (done: number, total: number, agents: AgentActivity[]) => void
 }
 
@@ -37,12 +43,77 @@ export interface AgentStat {
   turns: number
   toolCalls: Record<string, number>
   accepted: boolean
+  /** 接口出错或超时：这个 Agent 没有完成复核 */
+  failed?: boolean
   stopped?: string
   /** 被退回的原因条数 */
   rejected?: number
 }
 
+/** 复核里没跑成的部分，存在文档文件夹里供下次补跑。 */
+export interface Pending {
+  /** 整次复核的 Agent 总数（分段 + 终审） */
+  total: number
+  parts: { n: number; text: string }[]
+  final: boolean
+}
+
+/** 证书、密钥、请求本身不对这类错误，重试也没用。 */
+const PERMANENT = /certificate|altnames|self.signed|\b(400|401|403|404)\b|unauthori|forbidden|api.?key|quota|insufficient/i
+
+interface Segment {
+  text: string
+  /** 要复核的部分编号；空表示原样保留 */
+  n?: number
+}
+
+/**
+ * 在现在的文档里找回上次没跑成的几部分，把全文切成「保留 / 补跑」相间的段。
+ * 对不上（那几段后来改动较大）返回 null，由调用方整篇重跑。
+ */
+export function resumeSegments(markdown: string, failed: Pending['parts']): Segment[] | null {
+  const paras = splitParagraphs(markdown)
+  const sets = paras.map((p) => new Set(tokens(p)))
+  const out: Segment[] = []
+  let done = 0
+  const push = (from: number, to: number, n?: number) => {
+    if (to > from) out.push({ text: paras.slice(from, to).join('\n\n') + (to === paras.length ? '\n' : '\n\n'), n })
+  }
+  for (const part of [...failed].sort((a, b) => a.n - b.n)) {
+    const wanted = splitParagraphs(part.text)
+    const long = wanted.filter((p) => tokens(p).length >= 5)
+    const hits: number[] = []
+    let cursor = done
+    for (const p of long) {
+      const t = tokens(p)
+      let j = paras.indexOf(p, cursor)
+      if (j < 0) j = sets.findIndex((s, i) => i >= cursor && t.filter((x) => s.has(x)).length / t.length >= 0.7)
+      if (j >= 0) (hits.push(j), (cursor = j))
+    }
+    if (!long.length || hits.length < long.length * 0.8) return null
+    let from = hits[0]
+    let to = hits[hits.length - 1] + 1
+    // 两头的标题、图片等短段落一并带上
+    while (from > done && wanted.includes(paras[from - 1])) from--
+    while (to < paras.length && wanted.includes(paras[to])) to++
+    if (to - from > wanted.length * 1.3 + 2) return null
+    push(done, from)
+    push(from, to, part.n)
+    done = to
+  }
+  push(done, paras.length)
+  return out
+}
+
 const text = (t: string) => ({ content: [{ type: 'text' as const, text: t }], details: {} })
+
+const sleep = (ms: number, signal: AbortSignal) =>
+  new Promise<void>((resolve, reject) => {
+    if (signal.aborted) return reject(signal.reason)
+    const done = () => (clearTimeout(timer), reject(signal.reason))
+    const timer = setTimeout(() => (signal.removeEventListener('abort', done), resolve()), ms)
+    signal.addEventListener('abort', done, { once: true })
+  })
 
 function pageTools(pdf: PageSource, cache: Map<number, Promise<string>>): AgentTool[] {
   const pageText = (n: number) => cache.get(n) ?? cache.set(n, pdf.text(n)).get(n)!
@@ -100,15 +171,19 @@ function checkTool(file: string, problems: (current: string) => string[]): Agent
   }
 }
 
-export async function reviewWithAgents(markdown: string, opt: ReviewOptions): Promise<{ markdown: string; agents: AgentStat[] }> {
+export async function reviewWithAgents(markdown: string, opt: ReviewOptions): Promise<{ markdown: string; agents: AgentStat[]; pending: Pending | null }> {
   const { raw, workdir, signal } = opt
-  const parts = splitParts(markdown)
+  const resumed = opt.resume ? resumeSegments(markdown, opt.resume.parts) : null
+  const segments: Segment[] = resumed ?? splitParts(markdown).map((text, i) => ({ text, n: i + 1 }))
+  const targets = segments.flatMap((s, i) => (s.n === undefined ? [] : [i]))
+  const delays = opt.retryDelays ?? [5000, 20_000]
+  const unfinished: Pending['parts'] = []
   await rm(workdir, { recursive: true, force: true })
   await mkdir(workdir, { recursive: true })
   await writeFile(join(workdir, 'raw.md'), raw, 'utf8')
   const tools = pageTools(opt.pdf, new Map())
   const agents: AgentStat[] = []
-  const total = parts.length + 1
+  const total = targets.length + 1
   let done = 0
   const activity: AgentActivity[] = []
   const report = () => opt.onProgress?.(done, total, activity.map((a) => ({ ...a })))
@@ -123,56 +198,74 @@ export async function reviewWithAgents(markdown: string, opt: ReviewOptions): Pr
     const t = Date.now()
     let stat: AgentStat
     let out = before
-    try {
-      const r = await opt.run({
-        conf: opt.conf,
-        system,
-        prompt: `请复核 ${name}。`,
-        cwd: workdir,
-        readable: [name, ...extra.readable],
-        editable: name,
-        tools: [...tools, checkTool(file, problems)],
-        maxTurns: extra.maxTurns,
-        timeoutMs: 15 * 60_000,
-        signal,
-        onStep: (tool, args) => {
-          live.doing = describeStep(tool, args)
-          report()
-        }
-      })
-      let after = await readFile(file, 'utf8')
-      // 分段文件末尾的空行是拼接需要的。
-      const tail = /\n*$/.exec(before)![0]
-      after = after.replace(/\n*$/, '') + tail
-      const lost = gate(before, after, raw)
-      const worse = formatProblems(after, raw).length > formatProblems(before, raw).length
-      const accepted = !lost.length && !(name === 'full.md' && worse)
-      if (accepted) out = after
-      stat = { name, turns: r.turns, toolCalls: r.toolCalls, accepted, stopped: r.stopped, ...(accepted ? {} : { rejected: lost.length || 1 }) }
-    } catch (e) {
-      if (signal.aborted) throw e
-      stat = { name, turns: 0, toolCalls: {}, accepted: false, stopped: e instanceof Error ? e.message.slice(0, 120) : String(e) }
+    for (let attempt = 0; ; attempt++) {
+      // 每次都从改前版本开始
+      await writeFile(file, before, 'utf8')
+      try {
+        const r = await opt.run({
+          conf: opt.conf,
+          system,
+          prompt: `请复核 ${name}。`,
+          cwd: workdir,
+          readable: [name, ...extra.readable],
+          editable: name,
+          tools: [...tools, checkTool(file, problems)],
+          maxTurns: extra.maxTurns,
+          timeoutMs: 15 * 60_000,
+          signal,
+          onStep: (tool, args) => {
+            live.doing = describeStep(tool, args)
+            report()
+          }
+        })
+        let after = await readFile(file, 'utf8')
+        // 分段文件末尾的空行是拼接需要的。
+        const tail = /\n*$/.exec(before)![0]
+        after = after.replace(/\n*$/, '') + tail
+        const lost = gate(before, after, raw)
+        const worse = formatProblems(after, raw).length > formatProblems(before, raw).length
+        const failed = r.stopped === '超时' || !!r.stopped?.startsWith('模型接口出错')
+        const accepted = !failed && !lost.length && !(name === 'full.md' && worse)
+        if (accepted) out = after
+        stat = { name, turns: r.turns, toolCalls: r.toolCalls, accepted, stopped: r.stopped, ...(failed ? { failed } : accepted ? {} : { rejected: lost.length || 1 }) }
+      } catch (e) {
+        if (signal.aborted) throw e
+        stat = { name, turns: 0, toolCalls: {}, accepted: false, failed: true, stopped: e instanceof Error ? e.message.slice(0, 120) : String(e) }
+      }
+      // 超时已经等了很久，不再重试
+      if (!stat.failed || attempt >= delays.length || stat.stopped === '超时' || PERMANENT.test(stat.stopped ?? '')) break
+      log.warn(`${name}：${stat.stopped}，${delays[attempt]}ms 后第 ${attempt + 1} 次重试`)
+      live.doing = `出错，稍后重试（${attempt + 1}/${delays.length}）`
+      report()
+      await sleep(delays[attempt], signal)
     }
     agents.push(stat)
-    log.info(`${name}：${stat.turns} 轮，工具 ${JSON.stringify(stat.toolCalls)}，${stat.accepted ? '采纳' : '退回'}${stat.stopped ? '，' + stat.stopped : ''}，${Date.now() - t}ms`)
+    log.info(`${name}：${stat.turns} 轮，工具 ${JSON.stringify(stat.toolCalls)}，${stat.failed ? '失败' : stat.accepted ? '采纳' : '退回'}${stat.stopped ? '，' + stat.stopped : ''}，${Date.now() - t}ms`)
     done++
-    Object.assign(live, { done: true, doing: !stat.accepted ? '未采纳，保留原稿' : stat.toolCalls.edit ? `完成，改了 ${stat.toolCalls.edit} 次` : '完成，无需修改' })
+    Object.assign(live, { done: true, doing: stat.failed ? '复核失败，保留原稿' : !stat.accepted ? '未采纳，保留原稿' : stat.toolCalls.edit ? `完成，改了 ${stat.toolCalls.edit} 次` : '完成，无需修改' })
     report()
     return out
   }
 
-  const results = parts.slice()
+  const results = segments.map((s) => s.text)
   let next = 0
   const lane = async () => {
-    while (next < parts.length) {
-      const i = next++
-      results[i] = await work(`part-${String(i + 1).padStart(2, '0')}.md`, PART_SYSTEM, parts[i], (current) => gate(parts[i], current, raw), { readable: [], maxTurns: 20 })
+    while (next < targets.length) {
+      const i = targets[next++]
+      const { text: part, n } = segments[i]
+      const name = `part-${String(n).padStart(2, '0')}.md`
+      results[i] = await work(name, PART_SYSTEM, part, (current) => gate(part, current, raw), { readable: [], maxTurns: 20 })
+      if (agents.find((a) => a.name === name)?.failed) unfinished.push({ n: n!, text: part })
     }
   }
-  await Promise.all(Array.from({ length: Math.min(opt.concurrency ?? 3, parts.length) }, lane))
+  await Promise.all(Array.from({ length: Math.min(opt.concurrency ?? 3, targets.length) }, lane))
 
   const joined = results.join('')
   const final = await work('full.md', FINAL_SYSTEM, joined, (current) => [...gate(joined, current, raw), ...formatProblems(current, raw)], { readable: ['raw.md'], maxTurns: 30 })
   await rm(workdir, { recursive: true, force: true })
-  return { markdown: final, agents }
+  const finalFailed = !!agents.find((a) => a.name === 'full.md')?.failed
+  const pending = unfinished.length || finalFailed
+    ? { total: resumed ? opt.resume!.total : targets.length + 1, parts: unfinished.sort((a, b) => a.n - b.n), final: finalFailed }
+    : null
+  return { markdown: final, agents, pending }
 }

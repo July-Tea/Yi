@@ -31,7 +31,10 @@ const api: YiApi = {
     startMany: (paths) => invoke('convert:startMany', paths),
     cancelAll: () => invoke('convert:cancelAll'),
     retry: (id) => invoke('convert:retry', id),
+    review: (id) => invoke('convert:review', id),
+    dismissReview: (id) => invoke('convert:dismissReview', id),
     cancel: (id) => invoke('convert:cancel', id),
+    progress: () => invoke('convert:progress'),
     onEvent: (listener) => {
       const handler = (_: unknown, event: ConvertEvent) => listener(event)
       ipcRenderer.on('convert:event', handler)

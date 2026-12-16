@@ -61,6 +61,12 @@ export interface DocRecord {
   paper?: PaperCard
   /** 与库中另一篇文献的 DOI 或标题相同 */
   duplicateOf?: string
+  /** 上次复核有 Agent 没跑成 */
+  reviewIncomplete?: boolean
+  /** 复核跑成的个数，如 "10/11" */
+  reviewCount?: string
+  /** 正在单独重新复核 */
+  reviewing?: boolean
   /** 译文进度（可翻译段落） */
   translated?: { done: number; total: number }
 }
@@ -73,6 +79,10 @@ export interface ConvertEvent {
   total?: number
   /** 复核阶段各 Agent 此刻在做什么（只含页码、次数，不含正文） */
   agents?: AgentActivity[]
+  /** 只重新复核（不重新提取、整理） */
+  reviewOnly?: boolean
+  /** 结束时：有 Agent 没能完成复核 */
+  incomplete?: boolean
 }
 
 export interface AgentActivity {
@@ -142,7 +152,13 @@ export interface YiApi {
     /** 取消所有排队中和进行中的转换 */
     cancelAll(): Promise<void>
     retry(id: string): Promise<void>
+    /** 只对已转换好的文档重新跑一遍复核 */
+    review(id: string): Promise<void>
+    /** 不再提示这篇的复核未完成 */
+    dismissReview(id: string): Promise<void>
     cancel(id: string): Promise<void>
+    /** 排队中和进行中文档的最新进度 */
+    progress(): Promise<ConvertEvent[]>
     onEvent(listener: (event: ConvertEvent) => void): () => void
   }
   translate: {

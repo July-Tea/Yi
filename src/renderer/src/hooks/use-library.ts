@@ -19,13 +19,19 @@ export function useLibrary() {
 
   useEffect(() => {
     void refresh()
+    // 补上订阅之前的进度；期间已收到的新事件优先。
+    void window.yi.convert.progress().then((events) => setProgress((p) => ({ ...Object.fromEntries(events.map((e) => [e.id, e])), ...p })))
     return window.yi.convert.onEvent((event) => {
       setProgress((p) => ({ ...p, [event.id]: event }))
       if ((event.stage === 'cleaning' || event.stage === 'reviewing') && event.total) return // 块级进度不刷新列表
       window.clearTimeout(timer.current)
       timer.current = window.setTimeout(() => void refresh(), 150)
-      if (event.stage === 'complete') toast.success('转换完成')
-      if (event.stage === 'error') toast.error('转换失败', { description: event.message })
+      const what = event.reviewOnly ? '复核' : '转换'
+      if (event.stage === 'complete') {
+        if (event.incomplete) toast.warning('复核未完成', { description: '右键点左侧文档可补跑没完成的部分' })
+        else toast.success(what + '完成')
+      }
+      if (event.stage === 'error') toast.error(what + '失败', { description: event.message })
     })
   }, [refresh])
 

@@ -62,7 +62,13 @@ function createWindow() {
   else void win.loadFile(join(__dirname, '../renderer/index.html'))
 }
 
-const emit = (event: ConvertEvent) => BrowserWindow.getAllWindows().forEach((w) => w.webContents.send('convert:event', event))
+/** 每篇在办文档的最新进度：窗口关掉再打开时补给渲染进程。 */
+const convertProgress = new Map<string, ConvertEvent>()
+const emit = (event: ConvertEvent) => {
+  if (['complete', 'error', 'cancelled'].includes(event.stage)) convertProgress.delete(event.id)
+  else convertProgress.set(event.id, event)
+  BrowserWindow.getAllWindows().forEach((w) => w.webContents.send('convert:event', event))
+}
 
 const emitTranslate = (event: TranslateEvent) =>
   BrowserWindow.getAllWindows().forEach((w) => w.webContents.send('translate:event', event))
@@ -140,6 +146,9 @@ function registerIpc() {
   handle('convert:start', (_e, pdf: string) => convert.start(pdf, emit))
   handle('convert:retry', (_e, id: string) => convert.retry(id, emit))
   handle('convert:cancel', (_e, id: string) => convert.cancel(id))
+  handle('convert:review', (_e, id: string) => convert.review(id, emit))
+  handle('convert:dismissReview', (_e, id: string) => convert.dismissReview(id))
+  handle('convert:progress', () => [...convertProgress.values()])
 }
 
 process.on('exit', (code) => log.info(`进程退出 code=${code}`))

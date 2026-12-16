@@ -25,7 +25,7 @@ export default function App() {
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [nameRequest, setNameRequest] = useState<NameRequest | null>(null)
   const [deletingFolder, setDeletingFolder] = useState<FolderRecord | null>(null)
-  const [deleting, setDeleting] = useState<DocRecord | null>(null)
+  const [deleting, setDeleting] = useState<DocRecord[]>([])
   const [configured, setConfigured] = useState(true)
   const lastStage = useRef<Record<string, string>>({})
   useEffect(() => { void window.yi.settings.get().then((s) => setConfigured(!!(s.datalabKey && s.pipelineId && s.apiKey))) }, [settingsOpen])
@@ -54,15 +54,24 @@ export default function App() {
   }, [refresh])
 
   const fail = (e: unknown) => toast.error('操作失败', { description: String(e instanceof Error ? e.message : e).replace(/^Error invoking remote method '[^']+': Error: /, '') })
-  const moveDoc = async (doc: DocRecord, folder: string | null) => { try { await window.yi.library.moveDoc(doc.id, folder); void refresh() } catch (e) { fail(e) } }
+  const moveDocs = async (list: DocRecord[], folder: string | null) => { try { for (const d of list) await window.yi.library.moveDoc(d.id, folder) } catch (e) { fail(e) } void refresh() }
   const moveFolder = async (f: FolderRecord, parent: string | null) => { try { await window.yi.library.moveFolder(f.id, parent); void refresh() } catch (e) { fail(e) } }
-  const createFolder = (parent?: string, forDoc?: DocRecord) =>
+  const reviewDocs = async (list: DocRecord[]) => {
+    // 正开着这篇时先收起编辑器，让没落盘的修改写完再开始复核。
+    const open = list.some((d) => d.id === activeId) ? activeId : null
+    if (open) { setActiveId(null); await new Promise((r) => setTimeout(r, 400)) }
+    try { for (const d of list) await window.yi.convert.review(d.id) } catch (e) { fail(e) }
+    void refresh()
+    if (open) setActiveId(open)
+  }
+  const dismissReview = async (list: DocRecord[]) => { try { for (const d of list) await window.yi.convert.dismissReview(d.id) } catch (e) { fail(e) } void refresh() }
+  const createFolder = (parent?: string, forDocs?: DocRecord[]) =>
     setNameRequest({
-      title: forDoc ? '新建文件夹并移入' : parent ? '新建子文件夹' : '新建文件夹', initial: '', submit: '创建',
+      title: forDocs ? '新建文件夹并移入' : parent ? '新建子文件夹' : '新建文件夹', initial: '', submit: '创建',
       onSubmit: async (name) => {
         try {
           const id = await window.yi.library.createFolder(name, parent)
-          if (forDoc) await window.yi.library.moveDoc(forDoc.id, id)
+          for (const d of forDocs ?? []) await window.yi.library.moveDoc(d.id, id)
           setNameRequest(null); void refresh()
         } catch (e) { fail(e) }
       }
@@ -90,8 +99,8 @@ export default function App() {
       <ResizablePanel id="sidebar" defaultSize={savedWidth()} minSize={SIDEBAR_MIN} maxSize={SIDEBAR_MAX} groupResizeBehavior="preserve-pixel-size" onResize={(size) => localStorage.setItem(SIDEBAR_KEY, String(Math.round(size.inPixels)))}>
       <AppSidebar
         docs={docs} folders={folders} activeId={activeId} onSelect={setActiveId} onImportPdf={importPdf} onImportMarkdown={importMarkdown}
-        onOpenSettings={() => setSettingsOpen(true)} onRename={renameDoc} onDelete={setDeleting}
-        onMoveDoc={moveDoc} onMoveFolder={moveFolder} onCreateFolder={createFolder} onRenameFolder={renameFolder} onDeleteFolder={setDeletingFolder}
+        onOpenSettings={() => setSettingsOpen(true)} onRename={renameDoc} onDelete={setDeleting} onReview={reviewDocs} onDismissReview={dismissReview}
+        onMoveDocs={moveDocs} onMoveFolder={moveFolder} onCreateFolder={createFolder} onRenameFolder={renameFolder} onDeleteFolder={setDeletingFolder}
       />
       </ResizablePanel>
       <ResizableHandle />
@@ -143,7 +152,7 @@ export default function App() {
       <SettingsDialog open={settingsOpen} onOpenChange={setSettingsOpen} />
       <NameDialog request={nameRequest} onClose={() => setNameRequest(null)} />
       <DeleteFolderDialog folder={deletingFolder} docs={docs.filter((d) => d.folder === deletingFolder?.id).length} subfolders={folders.filter((f) => f.parent === deletingFolder?.id).length} onClose={() => setDeletingFolder(null)} onConfirm={async (id) => { await window.yi.library.removeFolder(id); setDeletingFolder(null); void refresh() }} />
-      <DeleteDialog doc={deleting} onClose={() => setDeleting(null)} onConfirm={async (id) => { await window.yi.library.remove(id); setDeleting(null); if (id === activeId) setActiveId(null); void refresh() }} />
+      <DeleteDialog docs={deleting} onClose={() => setDeleting([])} onConfirm={async (ids) => { setDeleting([]); try { for (const id of ids) { await window.yi.library.remove(id); if (id === activeId) setActiveId(null) } } catch (e) { fail(e) } void refresh() }} />
     </SidebarProvider>
   )
 }

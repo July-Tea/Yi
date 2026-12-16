@@ -7,14 +7,14 @@ import { vi } from 'vitest'
 vi.mock('../src/main/log', () => ({ logger: () => ({ info() {}, warn() {}, error() {}, debug() {} }) }))
 
 import { formatProblems, gate, splitParts } from '../src/main/agent/check'
-import { describeStep, reviewWithAgents } from '../src/main/agent/review'
+import { describeStep, resumeSegments, reviewWithAgents } from '../src/main/agent/review'
 import type { Runner, RunInput } from '../src/main/agent/run'
 
 const TOPICS = ['creativity ratings', 'network centrality', 'leader support', 'rejection history', 'voice behaviour', 'team climate', 'idea novelty', 'measurement scales', 'attention checks', 'sample attrition', 'payment schedule', 'ethics approval']
 const para = (i: number) => `Paragraph ${i} about ${TOPICS[i]} explains how ${TOPICS[i]} shaped outcomes for ${TOPICS[i]} during the ${TOPICS[i]} session.`
 const doc = ['# Title', '> Authors', '# Introduction', ...Array.from({ length: 6 }, (_, i) => para(i)), '# Method', ...Array.from({ length: 6 }, (_, i) => para(i + 6))].join('\n\n') + '\n'
 const pdf = { pages: 2, text: async (n: number) => (n === 2 ? para(7) : 'front page'), image: async () => 'data:image/jpeg;base64,AAAA' }
-const base = () => ({ conf: { model: 'm', baseUrl: 'http://x', apiKey: 'k' }, pdf, raw: doc, workdir: join(mkdtempSync(join(tmpdir(), 'yi-agent-')), '.agent'), signal: new AbortController().signal })
+const base = () => ({ conf: { model: 'm', baseUrl: 'http://x', apiKey: 'k' }, pdf, raw: doc, workdir: join(mkdtempSync(join(tmpdir(), 'yi-agent-')), '.agent'), signal: new AbortController().signal, retryDelays: [0, 0] })
 /** 假的运行器：按给定函数直接改目标文件，相当于 Agent 调了 edit。 */
 const editing = (change: (text: string, input: RunInput) => string | Promise<string>): Runner => async (input) => {
   const file = join(input.cwd, input.editable)
@@ -46,6 +46,18 @@ describe('护栏', () => {
     expect(list).toMatch(/引用块/)
     expect(list).toMatch(/脚注 2/)
     expect(list).toMatch(/通讯作者/)
+  })
+})
+
+describe('图表题注用引用格式', () => {
+  const at = (block: string) => formatProblems(doc + '\n' + block + '\n', doc).join('；')
+  it('没加引用的题注会提醒；正文里提到图表不算', () => {
+    for (const c of ['**Fig. 1.** Model.', '**Table 1**\nMeans', 'FIGURE A1', 'Table 2. Estimates.', '图 1：框架']) expect(at(c)).toMatch(/题注没用/)
+    for (const c of ['Table 1 shows the results.', '> **Table 1** Means', '表 1 显示了结果。']) expect(at(c)).not.toMatch(/题注没用/)
+  })
+  it('引言前的题注引用不算第二个文首引用块', () => {
+    const md = doc.replace('# Introduction', '> **Figure 1.** Model.\n\n![f](a.png)\n\n> *Note.* n = 2.\n\n# Introduction')
+    expect(formatProblems(md, doc).join()).not.toMatch(/引用块/)
   })
 })
 
@@ -113,5 +125,37 @@ describe('reviewWithAgents', () => {
       }
     })
     expect(seen).toEqual(['第 2 页', 'image/jpeg', '通过'])
+  })
+  const big = doc.replace(/(Paragraph \d+)/g, '$1 ' + 'and more detail about the measures '.repeat(70))
+  const ok = { turns: 1, toolCalls: {} }
+  const down = { turns: 1, toolCalls: {}, stopped: '模型接口出错：The service is temporarily unavailable.' }
+
+  it('临时错误自动重试；证书这类错误不重试', async () => {
+    let calls = 0
+    const r = await reviewWithAgents(doc, { ...base(), run: async (input) => (input.editable === 'part-01.md' && ++calls < 3 ? down : ok) })
+    expect(calls).toBe(3)
+    expect(r.pending).toBeNull()
+    calls = 0
+    await reviewWithAgents(doc, { ...base(), run: async () => (calls++, { ...down, stopped: '模型接口出错：certificate altnames' }) })
+    expect(calls).toBe(2)
+  })
+  it('只补跑上次失败的部分，然后重新终审', async () => {
+    const first = await reviewWithAgents(big, { ...base(), raw: big, run: async (input) => (input.editable === 'part-02.md' ? down : ok) })
+    expect(first.pending?.parts.map((p) => p.n)).toEqual([2])
+    const names: string[] = []
+    const second = await reviewWithAgents(first.markdown, { ...base(), raw: big, resume: first.pending!, run: async (input) => (names.push(input.editable), ok) })
+    expect(names).toEqual(['part-02.md', 'full.md'])
+    expect(second.pending).toBeNull()
+    expect(second.markdown).toBe(big)
+  })
+  it('只有终审失败时只跑终审', async () => {
+    const first = await reviewWithAgents(doc, { ...base(), run: async (input) => (input.editable === 'full.md' ? down : ok) })
+    expect(first.pending).toEqual({ total: 2, parts: [], final: true })
+    const names: string[] = []
+    await reviewWithAgents(doc, { ...base(), resume: first.pending!, run: async (input) => (names.push(input.editable), ok) })
+    expect(names).toEqual(['full.md'])
+  })
+  it('失败部分后来改得面目全非：放弃补跑', () => {
+    expect(resumeSegments(doc, [{ n: 1, text: 'Completely unrelated sentence about ocean tides and lunar gravity cycles.\n\n' }])).toBeNull()
   })
 })
