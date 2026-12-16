@@ -88,6 +88,10 @@ npm run test:e2e   # 运行端到端测试（基于 Mock 服务，不消耗 API 
 * **技术栈**：Electron + TypeScript + React，UI 组件基于 shadcn/ui，核心编辑器采用 CodeMirror。
 * **排错指南**：如遇运行问题，请查阅项目根目录下的 [AGENTS.md](AGENTS.md)。
 
+## 致谢
+
+感谢 [Pi](https://github.com/earendil-works/pi)，Yi 的复核 Agent 就建立在它之上。
+
 ## 许可证
 
 [MIT](LICENSE)
