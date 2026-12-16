@@ -15,7 +15,7 @@ const lib = join(data, 'lib')
 const env = {
   DATALAB_API_KEY: mine.DATALAB_API_KEY, DATALAB_PIPELINE_ID: mine.DATALAB_PIPELINE_ID,
   LLM_BASE_URL: process.env.LIVE_LLM_BASE, LLM_MODEL: process.env.LIVE_LLM_MODEL, LLM_API_KEY: process.env.LIVE_LLM_KEY,
-  SUPERVISOR_MODEL: process.env.LIVE_SUPERVISOR_MODEL ?? '', VISION_REVIEW: process.env.LIVE_VISION ?? '1',
+  AGENT_MODEL: process.env.LIVE_AGENT_MODEL ?? '', AGENT_REVIEW: process.env.LIVE_REVIEW ?? '1',
   LLM_CHUNK_PARAGRAPHS: '10', LIBRARY_DIR: lib, CONVERT_CONCURRENCY: process.env.LIVE_CONCURRENCY ?? '2'
 }
 writeFileSync(join(data, '.env'), Object.entries(env).map(([k, v]) => `${k}="${v ?? ''}"`).join('\n'))

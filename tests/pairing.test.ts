@@ -112,3 +112,18 @@ describe('buildRows：被接受的保留英文', () => {
     expect(buildRows(source, mk())[0].status).toBe('stale')
   })
 })
+
+describe('validateTranslation：JSON 包装与推理过程', () => {
+  it('被拦下', () => {
+    const ref = '- Hayes, S. C. (1999). Acceptance and commitment therapy. Guilford Press.'
+    expect(validateTranslation(ref, '```json\n{"translated_markdown": "- 海斯 (1999)。"}\n```', '简体中文')).toBe('译文里混入了模型自述或提示词内容')
+    expect(validateTranslation(ref, 'Thinking about this more: the instruction is to translate the text.\n\n- 海斯 (1999)。接受与承诺疗法。', '简体中文')).toBe('译文里混入了模型自述或提示词内容')
+  })
+})
+
+describe('validateTranslation：脚注标记', () => {
+  it('译文必须保留 [^N] 角标', () => {
+    expect(validateTranslation('A claim.[^5] More text.', '一个论断。 更多文字。', '简体中文')).toBe('脚注标记被改动')
+    expect(validateTranslation('A claim.[^5] More text.', '一个论断。[^5] 更多文字。', '简体中文')).toBeNull()
+  })
+})

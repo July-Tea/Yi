@@ -12,10 +12,10 @@ import { atomicWrite, docPath, findDocByPdfHash, findDuplicate, listFolders, new
 import { chooseFolder } from './filing'
 import { Llm, configured } from './llm'
 import { localizeImageLinks } from './markup'
-import { reviewOutline } from './outline'
 import { PdfPages } from './pdfpages'
-import { reviewWithVision } from './review'
-import { getSettings, supervisorOf } from './settings'
+import { reviewWithAgents, type AgentStat } from './agent/review'
+import { runAgent } from './agent/run'
+import { agentOf, getSettings } from './settings'
 import { stitch } from './stitch'
 import { tidy } from './tidy'
 import { extractCard } from './title'
@@ -133,9 +133,9 @@ async function run(id: string, emit: Emit) {
     const stem = meta?.stem ?? meta?.title ?? 'document'
     const pdf = join(folder, '00_original.pdf')
     const worker = { baseUrl: settings.baseUrl, model: settings.model, apiKey: settings.apiKey }
-    const supervisor = supervisorOf(settings)
+    const reviewer = agentOf(settings)
 
-    dlog.info(`开始 | 模型=${settings.model} 主管=${supervisor?.model ?? '无'} 视觉复核=${settings.visionReview} 分块=${settings.chunkParagraphs} pipeline=${!!settings.pipelineId} keys(datalab=${!!settings.datalabKey},model=${!!settings.apiKey})`)
+    dlog.info(`开始 | 模型=${settings.model} 复核=${settings.agentReview ? reviewer.model : '关'} 分块=${settings.chunkParagraphs} pipeline=${!!settings.pipelineId} keys(datalab=${!!settings.datalabKey},model=${!!settings.apiKey})`)
     await log({ id, stage: 'extracting', message: '正在提取 PDF' })
     const tExtract = performance.now()
     // 断点续传：上次已完整提取过（原稿、图片清单与全部图片都在），直接复用，不再消耗 Datalab 额度。
@@ -170,7 +170,6 @@ async function run(id: string, emit: Emit) {
     const partial = join(folder, `${stem}_cleaned.partial.md`)
     const cleaner = new MarkdownCleaner({
       worker,
-      supervisor,
       chunkParagraphs: settings.chunkParagraphs,
       cacheDir: join(folder, '.ai-cache'),
       signal,
@@ -185,42 +184,32 @@ async function run(id: string, emit: Emit) {
     dlog.info(`断段缝合：合并 ${stitched.merged} 处`)
     result = tidy(result).markdown
 
-    // 视觉复核：对着 PDF 页面图片核对，只通过受护栏约束的操作修改。出任何问题都不影响文档。
-    let vision: Awaited<ReturnType<typeof reviewWithVision>>['stats'] | { skipped: string } | undefined
-    const reviewer = supervisor ?? worker
-    if (settings.visionReview && configured(reviewer)) {
+    // Agent 复核：并行分段处理，再终审全篇；出任何问题都不影响文档。
+    let review: AgentStat[] | { skipped: string } | undefined
+    if (settings.agentReview && configured(reviewer)) {
       const tReview = performance.now()
-      await log({ id, stage: 'reviewing', message: '正在对照页面复核', current: 0, total: 0 })
+      await log({ id, stage: 'reviewing', message: 'Agent 正在复核', current: 0, total: 0 })
       let pages: PdfPages | undefined
       try {
         pages = await PdfPages.open(id)
-        const reviewed = await reviewWithVision(result, {
-          llm: new Llm(reviewer, { cacheDir: join(folder, '.ai-cache'), signal }),
+        const reviewed = await reviewWithAgents(result, {
+          conf: reviewer,
+          run: runAgent,
           pdf: pages,
+          raw,
+          workdir: join(folder, '.agent'),
           signal,
-          onProgress: (current, total) => emit({ id, stage: 'reviewing', message: '正在对照页面复核', current, total })
+          onProgress: (current, total, agents) => emit({ id, stage: 'reviewing', message: 'Agent 正在复核', current, total, agents })
         })
         result = reviewed.markdown
-        vision = reviewed.stats
-        dlog.info(`视觉复核 ${ms(tReview)}ms：${JSON.stringify(reviewed.stats)}`)
+        review = reviewed.agents
+        dlog.info(`Agent 复核 ${ms(tReview)}ms：${reviewed.agents.length} 个，采纳 ${reviewed.agents.filter((x) => x.accepted).length} 个`)
       } catch (e) {
         if (signal.aborted) throw e
-        vision = { skipped: '复核出错' }
-        dlog.warn(`视觉复核跳过：${e instanceof Error ? e.message : e}`)
+        review = { skipped: '复核出错' }
+        dlog.warn(`Agent 复核跳过：${e instanceof Error ? e.message : e}`)
       } finally {
         await pages?.close()
-      }
-    }
-
-    // 标题层级复核：只把标题大纲交给模型；任何出错都不影响文档。
-    if (configured(reviewer)) {
-      try {
-        const o = await reviewOutline(new Llm(reviewer, { cacheDir: join(folder, '.ai-cache'), signal }), result)
-        result = o.markdown
-        dlog.info(`标题层级复核：修正 ${o.fixed} 处`)
-      } catch (e) {
-        if (signal.aborted) throw e
-        dlog.warn(`标题层级复核跳过：${e instanceof Error ? e.message : e}`)
       }
     }
 
@@ -241,7 +230,7 @@ async function run(id: string, emit: Emit) {
     if (settings.autoFile && !latest?.folder) {
       try {
         const folders = await listFolders()
-        filed = (await chooseFolder(new Llm(supervisor && configured(supervisor) ? supervisor : worker, { signal, cacheDir: join(folder, '.ai-cache') }), folders, card.title, card.paper, result)) ?? undefined
+        filed = (await chooseFolder(new Llm(worker, { signal, cacheDir: join(folder, '.ai-cache') }), folders, card.title, card.paper, result)) ?? undefined
       } catch (e) {
         if (signal.aborted) throw e
         dlog.warn(`自动归档跳过：${e instanceof Error ? e.message : e}`)
@@ -253,7 +242,7 @@ async function run(id: string, emit: Emit) {
     await rm(partial, { force: true })
     await writeFile(
       join(folder, 'review.json'),
-      JSON.stringify({ at: new Date().toISOString(), durationMs: Math.round(performance.now() - t0), cleaner: cleaner.stats, stitched: stitched.merged, vision, final: { ok: final.ok, issues: final.issues.map((i) => i.kind), lostParagraphs: final.lost.length } }, null, 2),
+      JSON.stringify({ at: new Date().toISOString(), durationMs: Math.round(performance.now() - t0), cleaner: cleaner.stats, stitched: stitched.merged, review, final: { ok: final.ok, issues: final.issues.map((i) => i.kind), lostParagraphs: final.lost.length } }, null, 2),
       'utf8'
     )
     await writeMeta(id, { stage: 'ready', title, error: undefined, paper: card.paper, duplicateOf, ...(filed ? { folder: filed } : {}) })

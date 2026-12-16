@@ -9,7 +9,7 @@ export function ConvertStatus({ doc, event }: { doc: DocRecord; event?: ConvertE
   const failed = doc.stage === 'failed'
   const queued = doc.stage === 'queued'
   const total = event?.total ?? 0
-  const steps = [['extracting', '提取版面、公式与图片'], ['cleaning', '整理 Markdown 排版'], ['reviewing', '对照页面自动复核']] as const
+  const steps = [['extracting', '提取版面、公式与图片'], ['cleaning', '整理 Markdown 排版'], ['reviewing', 'Agent 复核']] as const
   const at = steps.findIndex(([k]) => k === event?.stage)
   const fraction = total ? (event?.current ?? 0) / total : 0
   const value = queued ? 0 : event?.stage === 'extracting' ? 5 : event?.stage === 'reviewing' ? 80 + 20 * fraction : total ? 10 + 70 * fraction : 10
@@ -43,8 +43,19 @@ export function ConvertStatus({ doc, event }: { doc: DocRecord; event?: ConvertE
                 </ol>
                 <Progress value={value} className="*:data-[slot=progress-indicator]:bg-signal" />
                 <p className="text-muted-foreground text-xs">
-                  {queued ? '前面的文档处理完后会自动开始' : event?.stage === 'extracting' ? '通常需要一到两分钟，可以先做别的事' : event?.stage === 'reviewing' ? (total ? `核对页面 ${event?.current}/${total}` : '正在准备页面') : total ? `整理段落 ${event?.current}/${total}` : '正在准备'}
+                  {queued ? '前面的文档处理完后会自动开始' : event?.stage === 'extracting' ? '通常需要一到两分钟，可以先做别的事' : event?.stage === 'reviewing' ? (total ? `已完成 ${event?.current}/${total} 个 Agent` : '正在准备页面') : total ? `整理段落 ${event?.current}/${total}` : '正在准备'}
                 </p>
+                {event?.stage === 'reviewing' && !!event.agents?.length && (
+                  <ul className="yi-agents max-h-40 space-y-1 overflow-auto border-t pt-2 text-xs" aria-label="Agent 动态">
+                    {event.agents.map((a) => (
+                      <li key={a.name} className="flex items-center gap-2">
+                        {a.done ? <Check className="text-signal size-3 shrink-0" /> : <Loader2 className="size-3 shrink-0 animate-spin" />}
+                        <span className="w-16 shrink-0">{a.name}</span>
+                        <span className="text-muted-foreground truncate">{a.doing}</span>
+                      </li>
+                    ))}
+                  </ul>
+                )}
               </>
             )}
           </CardContent>

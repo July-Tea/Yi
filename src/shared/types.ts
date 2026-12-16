@@ -8,11 +8,11 @@ export interface Settings {
   libraryDir: string
   targetLanguage: string
   /** 主管模型（可选）：小模型自检不过时接手，并承担视觉复核。接口地址与密钥留空则沿用「模型」的 */
-  supervisorBaseUrl: string
-  supervisorModel: string
-  supervisorKey: string
+  agentBaseUrl: string
+  agentModel: string
+  agentKey: string
   /** 转换后用视觉模型对着 PDF 页面自动复核 */
-  visionReview: boolean
+  agentReview: boolean
   /** 转换完成后，按内容把文献放进已有的合适文件夹（不会新建文件夹） */
   autoFile: boolean
   /** 转换完成后自动开始翻译 */
@@ -71,6 +71,14 @@ export interface ConvertEvent {
   message?: string
   current?: number
   total?: number
+  /** 复核阶段各 Agent 此刻在做什么（只含页码、次数，不含正文） */
+  agents?: AgentActivity[]
+}
+
+export interface AgentActivity {
+  name: string
+  doing: string
+  done?: boolean
 }
 
 export type RowStatus = 'done' | 'stale' | 'pending' | 'running' | 'failed'

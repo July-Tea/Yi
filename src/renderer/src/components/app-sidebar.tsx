@@ -15,6 +15,9 @@ import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/component
 import {
   DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuSub, DropdownMenuSubContent, DropdownMenuSubTrigger, DropdownMenuTrigger
 } from '@/components/ui/dropdown-menu'
+import {
+  ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuSeparator, ContextMenuSub, ContextMenuSubContent, ContextMenuSubTrigger, ContextMenuTrigger
+} from '@/components/ui/context-menu'
 import { cn } from '@/lib/utils'
 
 interface Props {
@@ -43,25 +46,64 @@ interface Ctx extends Props {
 const SidebarCtx = createContext<Ctx>(null as never)
 const COLLAPSED_KEY = 'yi.folders.collapsed'
 
+/** 「…」菜单与右键菜单共用同一份菜单项，只是换一套外壳组件。 */
+/* eslint-disable @typescript-eslint/no-explicit-any */
+interface Kit { Item: any; Separator: any; Sub: any; SubTrigger: any; SubContent: any }
+/* eslint-enable @typescript-eslint/no-explicit-any */
+/** 嵌套的右键区域：里层处理后不再冒泡，避免外层「空白处」菜单一起弹出。 */
+const stop = (e: { stopPropagation(): void }) => e.stopPropagation()
+const dropdownKit: Kit = { Item: DropdownMenuItem, Separator: DropdownMenuSeparator, Sub: DropdownMenuSub, SubTrigger: DropdownMenuSubTrigger, SubContent: DropdownMenuSubContent }
+const contextKit: Kit = { Item: ContextMenuItem, Separator: ContextMenuSeparator, Sub: ContextMenuSub, SubTrigger: ContextMenuSubTrigger, SubContent: ContextMenuSubContent }
+
 /** 「移到…」子菜单：以完整路径平铺列出可选目标。excluded 为不可选（自身及其子孙）。 */
-function MoveMenu({ current, excluded, onPick, onCreate }: { current?: string; excluded?: Set<string>; onPick(folder: string | null): void; onCreate(): void }) {
+function MoveMenu({ kit, current, excluded, onPick, onCreate }: { kit: Kit; current?: string; excluded?: Set<string>; onPick(folder: string | null): void; onCreate(): void }) {
   const { folders } = useContext(SidebarCtx)
+  const { Item, Separator, Sub, SubTrigger, SubContent } = kit
   const items = folders.map((f) => ({ f, path: folderPath(folders, f.id) })).sort((a, b) => a.path.localeCompare(b.path, 'zh'))
   return (
-    <DropdownMenuSub>
-      <DropdownMenuSubTrigger><FolderInput className="text-muted-foreground size-4" /> 移到…</DropdownMenuSubTrigger>
-      <DropdownMenuSubContent className="max-h-80 overflow-auto">
-        <DropdownMenuItem disabled={!current} onClick={() => onPick(null)}>文档库根目录</DropdownMenuItem>
-        {items.length > 0 && <DropdownMenuSeparator />}
+    <Sub>
+      <SubTrigger><FolderInput className="text-muted-foreground size-4" /> 移到…</SubTrigger>
+      <SubContent className="max-h-80 overflow-auto">
+        <Item disabled={!current} onClick={() => onPick(null)}>文档库根目录</Item>
+        {items.length > 0 && <Separator />}
         {items.map(({ f, path }) => (
-          <DropdownMenuItem key={f.id} disabled={f.id === current || excluded?.has(f.id)} onClick={() => onPick(f.id)}>
+          <Item key={f.id} disabled={f.id === current || excluded?.has(f.id)} onClick={() => onPick(f.id)}>
             <Folder /> <span className="truncate">{path}</span>
-          </DropdownMenuItem>
+          </Item>
         ))}
-        <DropdownMenuSeparator />
-        <DropdownMenuItem onClick={onCreate}><FolderPlus /> 新建文件夹…</DropdownMenuItem>
-      </DropdownMenuSubContent>
-    </DropdownMenuSub>
+        <Separator />
+        <Item onClick={onCreate}><FolderPlus /> 新建文件夹…</Item>
+      </SubContent>
+    </Sub>
+  )
+}
+
+function DocMenuItems({ doc, kit }: { doc: DocRecord; kit: Kit }) {
+  const c = useContext(SidebarCtx)
+  const { Item, Separator } = kit
+  return (
+    <>
+      <Item onClick={() => c.onSelect(doc.id)}><FileText /> 打开</Item>
+      <Item onClick={() => c.onRename(doc)}><Pencil /> 重命名</Item>
+      <MoveMenu kit={kit} current={doc.folder} onPick={(f) => c.onMoveDoc(doc, f)} onCreate={() => c.onCreateFolder(undefined, doc)} />
+      <Item onClick={() => void window.yi.library.reveal(doc.id)}><FolderOpen /> 在访达中显示</Item>
+      <Separator />
+      <Item variant="destructive" onClick={() => c.onDelete(doc)}><Trash2 /> 移到废纸篓</Item>
+    </>
+  )
+}
+
+function FolderMenuItems({ folder, ids, kit }: { folder: FolderRecord; ids: Set<string>; kit: Kit }) {
+  const c = useContext(SidebarCtx)
+  const { Item, Separator } = kit
+  return (
+    <>
+      <Item onClick={() => c.onCreateFolder(folder.id)}><FolderPlus /> 新建子文件夹…</Item>
+      <Item onClick={() => c.onRenameFolder(folder)}><Pencil /> 重命名</Item>
+      <MoveMenu kit={kit} current={folder.parent} excluded={ids} onPick={(f) => c.onMoveFolder(folder, f)} onCreate={() => c.onCreateFolder()} />
+      <Separator />
+      <Item variant="destructive" onClick={() => c.onDeleteFolder(folder)}><Trash2 /> 删除文件夹</Item>
+    </>
   )
 }
 
@@ -78,6 +120,8 @@ function DocNode({ doc }: { doc: DocRecord }) {
   const { attributes: _a, listeners, setNodeRef, isDragging } = useDraggable({ id: 'doc:' + doc.id })
   return (
     <motion.li ref={setNodeRef} {...(listeners as object)} layout initial={{ opacity: 0, y: -6 }} animate={{ opacity: isDragging ? 0.4 : 1, y: 0 }} exit={{ opacity: 0, height: 0 }} transition={{ duration: 0.16 }} className="group/menu-item relative list-none">
+      <ContextMenu>
+      <ContextMenuTrigger asChild onContextMenu={stop}>
       <SidebarMenuItem>
         <SidebarMenuButton isActive={doc.id === c.activeId} onClick={() => c.onSelect(doc.id)} className="h-auto py-2">
           {doc.stage === 'converting' ? <Loader2 className="animate-spin" /> : doc.stage === 'queued' ? <Clock className="text-muted-foreground" /> : doc.stage === 'failed' ? <AlertCircle className="text-destructive" /> : <FileText />}
@@ -91,14 +135,13 @@ function DocNode({ doc }: { doc: DocRecord }) {
         <DropdownMenu>
           <DropdownMenuTrigger asChild><SidebarMenuAction showOnHover><MoreHorizontal /></SidebarMenuAction></DropdownMenuTrigger>
           <DropdownMenuContent side="right" align="start">
-            <DropdownMenuItem onClick={() => c.onRename(doc)}><Pencil /> 重命名</DropdownMenuItem>
-            <MoveMenu current={doc.folder} onPick={(f) => c.onMoveDoc(doc, f)} onCreate={() => c.onCreateFolder(undefined, doc)} />
-            <DropdownMenuItem onClick={() => void window.yi.library.reveal(doc.id)}><FolderOpen /> 在访达中显示</DropdownMenuItem>
-            <DropdownMenuSeparator />
-            <DropdownMenuItem variant="destructive" onClick={() => c.onDelete(doc)}><Trash2 /> 移到废纸篓</DropdownMenuItem>
+            <DocMenuItems doc={doc} kit={dropdownKit} />
           </DropdownMenuContent>
         </DropdownMenu>
       </SidebarMenuItem>
+      </ContextMenuTrigger>
+      <ContextMenuContent><DocMenuItems doc={doc} kit={contextKit} /></ContextMenuContent>
+      </ContextMenu>
     </motion.li>
   )
 }
@@ -117,24 +160,25 @@ function FolderNode({ folder }: { folder: FolderRecord }) {
   return (
     <Collapsible open={open} onOpenChange={(o) => c.setOpen(folder.id, o)} asChild>
       <SidebarMenuItem className={isDragging ? 'opacity-40' : ''}>
-        <div ref={(n) => { dropRef(n); dragRef(n) }} {...(listeners as object)} className={cn('rounded-md transition-colors', isOver && 'bg-accent ring-signal/60 ring-1')}>
-          <CollapsibleTrigger asChild>
-            <SidebarMenuButton>
-              <ChevronRight className={'transition-transform ' + (open ? 'rotate-90' : '')} />
-              {open ? <FolderOpen /> : <Folder />}
-              <span className="truncate">{folder.name}</span>
-            </SidebarMenuButton>
-          </CollapsibleTrigger>
-        </div>
+        <ContextMenu>
+          <ContextMenuTrigger asChild onContextMenu={stop}>
+            <div ref={(n) => { dropRef(n); dragRef(n) }} {...(listeners as object)} className={cn('rounded-md transition-colors', isOver && 'bg-accent ring-signal/60 ring-1')}>
+              <CollapsibleTrigger asChild>
+                <SidebarMenuButton>
+                  <ChevronRight className={'transition-transform ' + (open ? 'rotate-90' : '')} />
+                  {open ? <FolderOpen /> : <Folder />}
+                  <span className="truncate">{folder.name}</span>
+                </SidebarMenuButton>
+              </CollapsibleTrigger>
+            </div>
+          </ContextMenuTrigger>
+          <ContextMenuContent><FolderMenuItems folder={folder} ids={ids} kit={contextKit} /></ContextMenuContent>
+        </ContextMenu>
         <SidebarMenuBadge className="top-1.5 group-hover/menu-item:opacity-0">{total}</SidebarMenuBadge>
         <DropdownMenu>
           <DropdownMenuTrigger asChild><SidebarMenuAction showOnHover className="top-1.5"><MoreHorizontal /></SidebarMenuAction></DropdownMenuTrigger>
           <DropdownMenuContent side="right" align="start">
-            <DropdownMenuItem onClick={() => c.onCreateFolder(folder.id)}><FolderPlus /> 新建子文件夹…</DropdownMenuItem>
-            <DropdownMenuItem onClick={() => c.onRenameFolder(folder)}><Pencil /> 重命名</DropdownMenuItem>
-            <MoveMenu current={folder.parent} excluded={ids} onPick={(f) => c.onMoveFolder(folder, f)} onCreate={() => c.onCreateFolder()} />
-            <DropdownMenuSeparator />
-            <DropdownMenuItem variant="destructive" onClick={() => c.onDeleteFolder(folder)}><Trash2 /> 删除文件夹</DropdownMenuItem>
+            <FolderMenuItems folder={folder} ids={ids} kit={dropdownKit} />
           </DropdownMenuContent>
         </DropdownMenu>
         <CollapsibleContent>
@@ -211,6 +255,8 @@ export function AppSidebar(props: Props) {
         </SidebarHeader>
         <SidebarContent>
           <DndContext sensors={sensors} collisionDetection={collision} onDragStart={(e) => setDragging(String(e.active.id))} onDragEnd={onDragEnd} onDragCancel={() => setDragging(null)}>
+            <ContextMenu>
+            <ContextMenuTrigger asChild>
             <SidebarGroup ref={rootRef} className={cn('min-h-full transition-colors', overRoot && dragging && 'bg-accent/60')}>
               <SidebarGroupLabel>文档库 · {props.docs.length}{dragging && <span className="text-signal ml-2">拖到空白处移回根目录</span>}</SidebarGroupLabel>
               <SidebarGroupAction title="新建文件夹" onClick={() => props.onCreateFolder()}><FolderPlus /></SidebarGroupAction>
@@ -224,6 +270,14 @@ export function AppSidebar(props: Props) {
                 {q && !props.docs.some(ctx.matches) && <p className="text-muted-foreground px-2 py-6 text-center text-sm">没有匹配的文档</p>}
               </SidebarGroupContent>
             </SidebarGroup>
+            </ContextMenuTrigger>
+            <ContextMenuContent>
+              <ContextMenuItem onClick={props.onImportPdf}><Plus /> 导入 PDF</ContextMenuItem>
+              <ContextMenuItem onClick={props.onImportMarkdown}><FileDown /> 导入 Markdown</ContextMenuItem>
+              <ContextMenuSeparator />
+              <ContextMenuItem onClick={() => props.onCreateFolder()}><FolderPlus /> 新建文件夹…</ContextMenuItem>
+            </ContextMenuContent>
+            </ContextMenu>
             <DragOverlay dropAnimation={null}>
               {draggingLabel && <div className="bg-popover text-popover-foreground w-fit max-w-56 truncate rounded-md border px-3 py-1.5 text-sm shadow-md">{draggingLabel}</div>}
             </DragOverlay>

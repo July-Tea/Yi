@@ -3,6 +3,7 @@ import { AnimatePresence, motion } from 'motion/react'
 import { AlertCircle, Pencil, RefreshCw } from 'lucide-react'
 import type { DocRecord, PairRow } from '@shared/types'
 import type { Pairs } from '@/components/pair-controls'
+import { footnotesLast } from '@shared/footnotes'
 import { Markdown } from '@/components/markdown'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -49,7 +50,7 @@ function TranslationCell({ row, docId, busy, onRetranslate, onSave }: {
     if (draft.trim() && draft !== row.translation) await onSave(draft.trim())
   }
 
-  if (row.verbatim) return <Markdown docId={docId}>{row.source}</Markdown>
+  if (row.verbatim) return <Markdown fragment docId={docId}>{row.source}</Markdown>
   if (editing)
     return (
       <Textarea
@@ -67,7 +68,7 @@ function TranslationCell({ row, docId, busy, onRetranslate, onSave }: {
         <div className="space-y-2 pt-2"><Skeleton className="h-4 w-full" /><Skeleton className="h-4 w-11/12" /><Skeleton className="h-4 w-2/3" /></div>
       ) : row.translation ? (
         <motion.div key={row.translation.length} initial={{ opacity: 0.5 }} animate={{ opacity: 1 }} transition={{ duration: 0.25 }} onDoubleClick={begin}>
-          <Markdown docId={docId} className={cn(row.status === 'stale' && 'opacity-60')}>{row.translation}</Markdown>
+          <Markdown fragment docId={docId} className={cn(row.status === 'stale' && 'opacity-60')}>{row.translation}</Markdown>
         </motion.div>
       ) : (
         <p className="text-muted-foreground/50 text-sm select-none">—</p>
@@ -103,7 +104,8 @@ export function PairView({ doc, pairs, linked }: { doc: DocRecord; pairs: Pairs;
   if (!rows) return <div className="space-y-3 p-8"><Skeleton className="h-6 w-1/2" /><Skeleton className="h-4 w-full" /></div>
   if (!rows.length) return <p className="text-muted-foreground p-8 text-sm">原文是空的，没有可对照的段落。</p>
 
-  const source = (row: PairRow) => <div className="text-foreground/70"><Markdown docId={doc.id}>{row.source}</Markdown></div>
+  const source = (row: PairRow) => <div className="text-foreground/70"><Markdown fragment docId={doc.id}>{row.source}</Markdown></div>
+  const ordered = footnotesLast(rows, (r) => r.source)
   const translation = (row: PairRow) => (
     <TranslationCell row={row} docId={doc.id} busy={running} onRetranslate={() => void start([row.index])} onSave={(t) => saveRow(row.index, t)} />
   )
@@ -122,7 +124,7 @@ export function PairView({ doc, pairs, linked }: { doc: DocRecord; pairs: Pairs;
       {linked || narrow ? (
         // 联动：同一个滚动容器，段落逐行对齐，每段以虚线分隔；窄屏时原文在上、译文在下
         <div className="min-h-0 flex-1 overflow-auto">
-          {rows.map((row) => (
+          {ordered.map((row) => (
             <section key={row.index} style={narrow ? undefined : split.rows} className={cn('border-b border-dashed last:border-0', narrow ? 'flex flex-col' : 'grid')}>
               {narrow ? (
                 <>
@@ -144,7 +146,7 @@ export function PairView({ doc, pairs, linked }: { doc: DocRecord; pairs: Pairs;
         // 独立：两栏各自滚动，互不影响
         <div className="grid min-h-0 flex-1" style={split.columns}>
           <div data-col="a" className="min-h-0 overflow-auto">
-            {rows.map((row) => (
+            {ordered.map((row) => (
               <div key={row.index} className="flex pr-6">
                 <Gutter row={row} />
                 <div className="min-w-0 flex-1 py-4">{source(row)}</div>
@@ -153,7 +155,7 @@ export function PairView({ doc, pairs, linked }: { doc: DocRecord; pairs: Pairs;
             <div className="h-24" />
           </div>
           <div data-col="b" className="min-h-0 overflow-auto border-l">
-            {rows.map((row) => <div key={row.index} className="px-6 py-4">{translation(row)}</div>)}
+            {ordered.map((row) => <div key={row.index} className="px-6 py-4">{translation(row)}</div>)}
             <div className="h-24" />
           </div>
         </div>

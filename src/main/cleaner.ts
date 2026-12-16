@@ -57,7 +57,6 @@ export function groupFigures(blocks: string[]): string[] {
 export interface CleanerOptions {
   worker: ModelConf
   /** 更强的模型：小模型两次都过不了校验时接手。未配置则只用 worker。 */
-  supervisor?: ModelConf
   chunkParagraphs: number
   cacheDir?: string
   signal?: AbortSignal
@@ -68,7 +67,6 @@ export interface CleanerOptions {
 export interface CleanStats {
   chunks: number
   repaired: number
-  escalated: number
   fallback: number
   split: number
 }
@@ -78,13 +76,11 @@ const severity = (v: Verdict) => v.lost.length * 100 + v.issues.length
 
 export class MarkdownCleaner {
   private worker: Llm
-  private supervisor?: Llm
-  readonly stats: CleanStats = { chunks: 0, repaired: 0, escalated: 0, fallback: 0, split: 0 }
+  readonly stats: CleanStats = { chunks: 0, repaired: 0, fallback: 0, split: 0 }
 
   constructor(private opt: CleanerOptions) {
     const shared = { cacheDir: opt.cacheDir, signal: opt.signal }
     this.worker = new Llm(opt.worker, shared)
-    if (opt.supervisor && configured(opt.supervisor)) this.supervisor = new Llm(opt.supervisor, shared)
   }
 
   /**
@@ -110,13 +106,6 @@ export class MarkdownCleaner {
       if (verdict.ok) {
         this.stats.repaired++
         return candidates[candidates.length - 1].text
-      }
-      if (this.supervisor) {
-        verdict = await tryModel(this.supervisor, feedbackFor(verdict))
-        if (verdict.ok) {
-          this.stats.escalated++
-          return candidates[candidates.length - 1].text
-        }
       }
     } catch (e) {
       // 输出被截断 / 空回复 / 网关超时：这一块对模型来说太重。拆成两半重做；拆不动就保留这块原文，整篇继续。
@@ -151,7 +140,7 @@ export class MarkdownCleaner {
     const { chunkParagraphs } = this.opt
     if (chunkParagraphs < 1) throw new Error('每块段落数必须至少为 1')
     let paragraphs = groupFigures(splitParagraphs(raw))
-    log.info(`开始清洗：原文 ${raw.length} 字符，分得 ${paragraphs.length} 个结构块，每块上限 ${chunkParagraphs} 段，模型 ${this.opt.worker.model}${this.supervisor ? ' / 主管 ' + this.opt.supervisor!.model : ''}`)
+    log.info(`开始清洗：原文 ${raw.length} 字符，分得 ${paragraphs.length} 个结构块，每块上限 ${chunkParagraphs} 段，模型 ${this.opt.worker.model}`)
 
     // 无标签摘要与首页页脚需与标题一起编辑，而不是成为不可改的上文。
     let frontEnd = 0

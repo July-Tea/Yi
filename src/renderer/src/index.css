@@ -140,6 +140,9 @@
 .reading blockquote p::before, .reading blockquote p::after { content: none; }
 .reading blockquote { font-style: normal; font-weight: 400; }
 .reading > :first-child { margin-top: 0; }
+.reading table { display: block; overflow-x: auto; }
+.reading.footnote-def { font-size: .85em; color: var(--muted-foreground); }
+.reading .footnotes { font-size: .85em; color: var(--muted-foreground); border-top: 1px solid var(--border); margin-top: 2rem; }
 .reading > :last-child { margin-bottom: 0; }
 .reading img { margin-inline: auto; max-height: 28rem; object-fit: contain; }
 @media (prefers-reduced-motion: reduce) { * { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; } }
@@ -156,8 +159,8 @@
 .yi-editor .cm-line { padding: 0 1.5rem 0 .5rem; }
 .yi-editor .cm-selectionBackground { background: color-mix(in oklch, var(--signal) 22%, transparent) !important; }
 
-/* ── 预览与实时编辑共用的版式令牌：两边看起来一致 ── */
-.reading :not(pre) > code, .yi-live .cm-code {
+/* ── 预览、编辑、原文、对照共用的版式 ── */
+.reading :not(pre) > code {
   background: var(--muted); border-radius: .3rem; padding: .08em .35em; font-weight: 400;
   font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: .86em; color: var(--foreground);
 }
@@ -170,69 +173,10 @@
 .reading a { color: var(--foreground); text-decoration: underline; text-underline-offset: .2em; text-decoration-color: color-mix(in oklch, var(--foreground) 40%, transparent); font-weight: 400; }
 .reading hr { border-color: var(--border); margin: 1.6rem 0; }
 .reading blockquote { border-inline-start: 4px solid color-mix(in oklch, var(--foreground) 14%, transparent); padding-inline-start: 1.2rem; color: inherit; }
-.reading table, .yi-live .cm-table-editor table { width: 100%; border-collapse: collapse; font-size: .95em; margin: 0; }
-.reading th, .yi-live .cm-table-editor th { font-weight: 600; text-align: left; padding: .5rem .75rem; border-bottom: 1px solid var(--border); }
-.reading td, .yi-live .cm-table-editor td { padding: .5rem .75rem; border-bottom: 1px solid color-mix(in oklch, var(--border) 55%, transparent); }
+.reading table { width: 100%; border-collapse: collapse; font-size: .95em; margin: 0; }
+.reading th { font-weight: 600; text-align: left; padding: .5rem .75rem; border-bottom: 1px solid var(--border); }
+.reading td { padding: .5rem .75rem; border-bottom: 1px solid color-mix(in oklch, var(--border) 55%, transparent); }
 .reading :is(ul, ol) > li::marker { color: var(--muted-foreground); }
-
-/* ── 实时编辑（Obsidian 式）：以「预览」为准对齐 ── */
-.yi-live {
-  --md-heading: var(--foreground);
-  --md-bold: var(--foreground);
-  --md-italic: var(--foreground);
-  --md-link: var(--foreground);
-  --md-code-bg: var(--muted);
-}
-.yi-live .cm-content { font-family: var(--font-serif); font-size: 1rem; line-height: 1.85; padding: 2rem 0 6rem; max-width: 48rem; margin-inline: auto; }
-.yi-live .cm-line { padding: 0 2rem; }
-.yi-live .cm-line:has(> br:only-child) { height: 1.1rem; line-height: 1.1rem; }
-/* 标题 */
-.yi-live .cm-header-1 { font-size: 1.35rem; font-weight: 600; line-height: 1.35; }
-.yi-live .cm-header-2 { font-size: 1.2rem; font-weight: 600; line-height: 1.35; }
-.yi-live .cm-header-3 { font-size: 1.07rem; font-weight: 600; line-height: 1.35; }
-.yi-live .cm-header-4, .yi-live .cm-header-5, .yi-live .cm-header-6 { font-size: 1rem; font-weight: 600; }
-.yi-live .cm-heading-line { padding-top: .1rem; }
-/* 行内 */
-.yi-live .cm-link { color: var(--foreground); text-decoration: underline; text-underline-offset: .2em; text-decoration-color: color-mix(in oklch, var(--foreground) 40%, transparent); }
-.yi-live .cm-strikethrough { text-decoration: line-through; color: inherit; }
-.yi-live .cm-math-block { text-align: center; padding: 0.4rem 0; }
-.yi-live .cm-math-source { color: var(--muted-foreground); font-family: ui-monospace, monospace; font-size: 0.9em; }
-.yi-live .cm-math-inline, .yi-live .cm-math-block { cursor: text; }
-.yi-live sup, .yi-live sub { font-size: .75em; line-height: 0; }
-/* 引用：竖线 + 缩进，嵌套每层多一条 */
-.yi-live .cm-bq { --bar: color-mix(in oklch, var(--foreground) 14%, transparent); background-repeat: no-repeat; background-size: 4px 100%; }
-.yi-live .cm-bq-1 { padding-left: 3.2rem; background-image: linear-gradient(var(--bar), var(--bar)); background-position: 2rem 0; }
-.yi-live .cm-bq-2 { padding-left: 4.4rem; background-image: linear-gradient(var(--bar), var(--bar)), linear-gradient(var(--bar), var(--bar)); background-position: 2rem 0, 3.2rem 0; }
-.yi-live .cm-bq-3 { padding-left: 5.6rem; background-image: linear-gradient(var(--bar), var(--bar)), linear-gradient(var(--bar), var(--bar)), linear-gradient(var(--bar), var(--bar)); background-position: 2rem 0, 3.2rem 0, 4.4rem 0; }
-.yi-live .cm-bq-4 { padding-left: 6.8rem; }
-/* 列表 */
-.yi-live .cm-li { padding-left: calc(2rem + var(--d, 1) * 1.5rem); text-indent: -1.5rem; padding-top: .2rem; padding-bottom: .2rem; }
-.yi-live .cm-li-mark { display: inline-block; width: 1.5rem; text-indent: 0; color: var(--muted-foreground); }
-.yi-live .cm-li-bullet::before { content: ""; display: inline-block; width: .4rem; height: .4rem; margin-left: .3rem; border-radius: 50%; background: currentColor; vertical-align: .15em; }
-.yi-live .cm-li-taskline { padding-left: calc(3.5rem + (var(--d, 1) - 1) * 1.5rem + 0rem); text-indent: -3rem; }
-.yi-live .cm-li-ordered { font-variant-numeric: tabular-nums; }
-.yi-live .cm-li-task { position: relative; width: 1rem; height: 1rem; margin-right: .5rem; vertical-align: -.12em; border: 1.5px solid var(--muted-foreground); border-radius: .25rem; cursor: pointer; }
-.yi-live .cm-li-task-done { background: var(--foreground); border-color: var(--foreground); }
-.yi-live .cm-li-task-done::after { content: ""; position: absolute; left: .26rem; top: .06rem; width: .28rem; height: .55rem; border: solid var(--background); border-width: 0 2px 2px 0; transform: rotate(45deg); }
-/* 分隔线 */
-.yi-live .cm-hr { border-top: 1px solid var(--border); margin: .9rem 0; }
-/* 代码块 */
-.yi-live .cm-codeblock-widget { position: relative; background: var(--muted); border-radius: .6rem; padding: .9rem 1.1rem; margin: .4rem 2rem; font: .85rem/1.6 ui-monospace, "SF Mono", Menlo, monospace; color: var(--foreground); }
-.yi-live .cm-codeblock-widget pre, .yi-live .cm-codeblock-widget code { margin: 0; font: inherit; background: none; padding: 0; }
-.yi-live .cm-codeblock-widget [class*="hljs"] { color: inherit !important; font-weight: inherit !important; font-style: normal !important; }
-.yi-live .cm-codeblock-line { display: block; min-height: 1.6em; }
-.yi-live .cm-codeblock-line.cm-codeblock-fence { display: none; }
-.yi-live .cm-codeblock-copy { position: absolute; top: .4rem; right: .5rem; font: .7rem/1 system-ui, sans-serif; color: var(--muted-foreground); background: transparent; border: 0; opacity: 0; cursor: pointer; }
-.yi-live .cm-codeblock-widget:hover .cm-codeblock-copy { opacity: 1; }
-/* 表格 */
-.yi-live .cm-table-editor { position: relative; margin: .2rem 2rem; }
-.yi-live .cm-table-toolbar { position: absolute; top: -1.5rem; right: 0; opacity: 0; transition: opacity .15s; }
-.yi-live .cm-table-editor:hover .cm-table-toolbar { opacity: 1; }
-.yi-live .cm-table-toggle { font: .7rem/1 system-ui, sans-serif; color: var(--muted-foreground); background: transparent; border: 1px solid var(--border); border-radius: .3rem; padding: .15rem .4rem; cursor: pointer; }
-.yi-live .cm-table-cell { outline: none; }
-/* 图片 */
-.yi-live .cm-image-widget { display: block; margin-inline: auto; max-height: 28rem; }
-.yi-live .cm-image-widget img { max-height: 28rem; object-fit: contain; margin-inline: auto; display: block; }
 
 /* 光标与选区：CodeMirror 默认黑色光标在深色下不可见 */
 .yi-editor .cm-cursor, .yi-editor .cm-dropCursor { border-left: 2px solid var(--foreground) !important; margin-left: -1px; }

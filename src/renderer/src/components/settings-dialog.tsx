@@ -135,10 +135,10 @@ export function SettingsDialog({ open, onOpenChange }: { open: boolean; onOpenCh
   if (!value) return null
 
   const set = <K extends keyof Settings>(k: K, v: Settings[K]) => setValue({ ...value, [k]: v })
-  const text = (k: 'pipelineId' | 'baseUrl' | 'model' | 'supervisorBaseUrl' | 'supervisorModel', placeholder?: string) => (
+  const text = (k: 'pipelineId' | 'baseUrl' | 'model' | 'agentBaseUrl' | 'agentModel', placeholder?: string) => (
     <Input className="h-8 w-72" value={value[k]} placeholder={placeholder} onChange={(e) => set(k, e.target.value)} />
   )
-  const secret = (k: 'datalabKey' | 'apiKey' | 'supervisorKey', id: string) => (
+  const secret = (k: 'datalabKey' | 'apiKey' | 'agentKey', id: string) => (
     <Input id={id} className="h-8 w-72" type="password" autoComplete="off" placeholder="未设置" value={value[k]} onChange={(e) => set(k, e.target.value)} />
   )
   const copyDiagnostics = async () => {
@@ -194,8 +194,8 @@ export function SettingsDialog({ open, onOpenChange }: { open: boolean; onOpenCh
                       </Row>
                     </Group>
                     <Group title="转换" note="导入 PDF 后的自动处理。">
-                      <Row label="对照页面自动复核" hint="转换后让视觉模型对着 PDF 页面核对，自动补回遗漏、接上被图表切开的段落。会多花一些时间和额度。">
-                        <Switch checked={value.visionReview} onCheckedChange={(v) => set('visionReview', v)} />
+                      <Row label="Agent 复核" hint="清洗后由几个 Agent 对着 PDF 页面并行核对：补回遗漏、接上断段、整理文首、标题和脚注。会多花一些时间和额度。">
+                        <Switch checked={value.agentReview} onCheckedChange={(v) => set('agentReview', v)} />
                       </Row>
                       <Row label="自动归档到已有文件夹" hint="转换完成后按内容放进你已有的、明显合适的文件夹；不会新建文件夹，拿不准就不动。">
                         <Switch checked={value.autoFile} onCheckedChange={(v) => set('autoFile', v)} />
@@ -231,10 +231,10 @@ export function SettingsDialog({ open, onOpenChange }: { open: boolean; onOpenCh
                         <Input type="number" min={1} className="h-8 w-20 text-right tabular-nums" value={value.chunkParagraphs} onChange={(e) => set('chunkParagraphs', Number(e.target.value))} />
                       </Row>
                     </Group>
-                    <Group title="主管模型（可选）" note="更强的模型：小模型的结果没通过自检时接手重做，并负责对照 PDF 页面图片复核，需要支持图片输入。接口地址和密钥留空则沿用上面的模型；不填模型名则不启用，复核改由上面的模型承担。">
-                      <Row label="接口地址" hint="留空沿用上面的">{text('supervisorBaseUrl', value.baseUrl)}</Row>
-                      <Row label="模型">{text('supervisorModel', '例如 gpt-6.1-terra')}</Row>
-                      <Row label="API Key" htmlFor="supervisorKey" hint="留空沿用上面的">{secret('supervisorKey', 'supervisorKey')}</Row>
+                    <Group title="复核 Agent 模型" note="只用于清洗后的 Agent 复核，需要支持工具调用和图片输入。任一项留空则沿用上面的模型。">
+                      <Row label="接口地址" hint="留空沿用上面的">{text('agentBaseUrl', value.baseUrl)}</Row>
+                      <Row label="模型">{text('agentModel', '例如 gpt-6.2-sol')}</Row>
+                      <Row label="API Key" htmlFor="agentKey" hint="留空沿用上面的">{secret('agentKey', 'agentKey')}</Row>
                     </Group>
                     <p className="text-muted-foreground px-1 text-xs">密钥保存在本机用户目录（仅你可读），不会写入文档，也不会出现在日志里。</p>
                   </>

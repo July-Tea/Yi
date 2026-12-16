@@ -62,3 +62,42 @@ describe('verify', () => {
     expect(verify(zh + zh.replace('本文', '此外本文'), zh).ok).toBe(false)
   })
 })
+
+describe('verify：带图注的图片', () => {
+  const para = 'The conceptual model is shown in the figure below and it summarises the relationships among the studied variables in detail.'
+  const fill = Array.from({ length: 6 }, () => 'Another ordinary body paragraph that is long enough to count as text here.').join('\n\n')
+  const src = `${para}\n\n**FIGURE 1**\n\n![](assets/a_img.jpg)\n\nConceptual Model\n\n${fill}\n\n![](assets/logo_img.jpg)`
+  it('图注附近的图缺失会被抓到，远处的 logo 不算', () => {
+    const v = verify(src, `${para}\n\n**FIGURE 1** Conceptual Model\n\n${fill}`)
+    expect(v.issues.map((i) => i.kind)).toContain('image')
+    expect(v.images).toEqual(['assets/a_img.jpg'])
+    expect(feedbackFor(v)).toContain('![](assets/a_img.jpg)')
+  })
+  it('图还在就通过', () => {
+    const v = verify(src, `${para}\n\n![](assets/a_img.jpg)\n\n**FIGURE 1** Conceptual Model\n\n${fill}`)
+    expect(v.issues.map((i) => i.kind)).not.toContain('image')
+  })
+})
+
+describe('verify：联系方式可以删除', () => {
+  it('通讯作者与邮箱段落被删掉不算丢内容', () => {
+    const one = 'The sample was drawn from a large panel of users who posted messages during the protests, and we tracked each of them for thirty days afterwards.'
+    const body = Array.from({ length: 12 }, (_, i) => one.replace('sample', 'sample number' + i)).join('\n\n')
+    const src = `${body}\n\n\\* Corresponding author. E-mail addresses: nidan@mail.sysu.edu.cn (D. Ni), liuxin@rmbs.ruc.edu.cn (X. Liu), and a few more words here.`
+    expect(verify(src, body).ok).toBe(true)
+  })
+})
+
+describe('verify：脚注', () => {
+  const fill = Array.from({ length: 8 }, (_, i) => `Ordinary body paragraph number ${i} that is long enough to count as text for the check here.`).join('\n\n')
+  const src = `We pointed to prior work.<sup>5</sup> Then we continued with more words after it.\n\n${fill}\n\n<sup>5</sup> Although we rigorously coached the actor in keeping his voice constant.`
+  it('角标或注释缺少就被抓到', () => {
+    const v = verify(src, `We pointed to prior work. Then we continued with more words after it.\n\n${fill}\n\nAlthough we rigorously coached the actor in keeping his voice constant.`)
+    expect(v.footnotes).toEqual(['5'])
+    expect(feedbackFor(v)).toContain('[^N]')
+  })
+  it('写成 Markdown 脚注就通过', () => {
+    const v = verify(src, `We pointed to prior work.[^5] Then we continued with more words after it.\n\n${fill}\n\n[^5]: Although we rigorously coached the actor in keeping his voice constant.`)
+    expect(v.footnotes).toEqual([])
+  })
+})

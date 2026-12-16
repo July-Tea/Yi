@@ -24,10 +24,10 @@ const KEYS: Record<keyof Settings, string> = {
   chunkParagraphs: 'LLM_CHUNK_PARAGRAPHS',
   targetLanguage: 'TARGET_LANGUAGE',
   libraryDir: 'LIBRARY_DIR',
-  supervisorBaseUrl: 'SUPERVISOR_BASE_URL',
-  supervisorModel: 'SUPERVISOR_MODEL',
-  supervisorKey: 'SUPERVISOR_API_KEY',
-  visionReview: 'VISION_REVIEW',
+  agentBaseUrl: 'AGENT_BASE_URL',
+  agentModel: 'AGENT_MODEL',
+  agentKey: 'AGENT_API_KEY',
+  agentReview: 'AGENT_REVIEW',
   autoFile: 'AUTO_FILE',
   autoTranslate: 'AUTO_TRANSLATE',
   concurrency: 'CONVERT_CONCURRENCY'
@@ -53,10 +53,10 @@ const defaults = (): Settings => ({
   chunkParagraphs: 10,
   targetLanguage: '简体中文',
   libraryDir: join(app.getPath('documents'), 'Yi 文档库'),
-  supervisorBaseUrl: '',
-  supervisorModel: '',
-  supervisorKey: '',
-  visionReview: true,
+  agentBaseUrl: '',
+  agentModel: '',
+  agentKey: '',
+  agentReview: true,
   autoFile: true,
   autoTranslate: false,
   concurrency: 2
@@ -87,10 +87,10 @@ export async function getSettings(): Promise<Settings> {
     if (!value) continue
     if (field === 'chunkParagraphs') out.chunkParagraphs = Math.max(1, parseInt(value, 10) || 10)
     else if (field === 'concurrency') out.concurrency = clampConcurrency(parseInt(value, 10))
-    else if (field === 'visionReview' || field === 'autoTranslate' || field === 'autoFile') out[field] = truthy(value)
+    else if (field === 'agentReview' || field === 'autoTranslate' || field === 'autoFile') out[field] = truthy(value)
     else (out[field] as string) = value
   }
-  registerSecrets(out.apiKey, out.datalabKey, out.supervisorKey)
+  registerSecrets(out.apiKey, out.datalabKey, out.agentKey)
   return out
 }
 
@@ -99,7 +99,7 @@ const quote = (v: string | number) => '"' + String(v).replace(/\\/g, '\\\\').rep
 /** 应用内「设置」保存：写入用户目录的 .env。 */
 export async function setSettings(value: Settings): Promise<Settings> {
   const next: Settings = { ...defaults(), ...value, chunkParagraphs: Math.max(1, Math.floor(value.chunkParagraphs) || 10), concurrency: clampConcurrency(value.concurrency) }
-  registerSecrets(next.apiKey, next.datalabKey, next.supervisorKey)
+  registerSecrets(next.apiKey, next.datalabKey, next.agentKey)
   const before = await getSettings()
   const changed = (Object.keys(next) as (keyof Settings)[]).filter((k) => next[k] !== before[k])
   log.info(`保存设置，变更项：${changed.join(', ') || '无'}`) // 只记键名，不记值
@@ -114,8 +114,7 @@ export async function setSettings(value: Settings): Promise<Settings> {
   return next
 }
 
-/** 主管模型配置：接口地址、密钥留空时沿用主模型；没填模型名则视为未配置。 */
-export function supervisorOf(s: Settings): ModelConf | undefined {
-  if (!s.supervisorModel.trim()) return undefined
-  return { model: s.supervisorModel.trim(), baseUrl: s.supervisorBaseUrl.trim() || s.baseUrl, apiKey: s.supervisorKey.trim() || s.apiKey }
+/** 复核 Agent 用的模型：需支持工具调用和图片输入；各项留空则沿用主模型。 */
+export function agentOf(s: Settings): ModelConf {
+  return { model: s.agentModel.trim() || s.model, baseUrl: s.agentBaseUrl.trim() || s.baseUrl, apiKey: s.agentKey.trim() || s.apiKey }
 }

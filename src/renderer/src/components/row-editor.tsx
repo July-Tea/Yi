@@ -4,6 +4,7 @@ import { EditorView } from '@codemirror/view'
 import { Prec } from '@codemirror/state'
 import { markdown } from '@codemirror/lang-markdown'
 import { languages } from '@codemirror/language-data'
+import { footnotesLast } from '@shared/footnotes'
 import { splitParagraphs } from '@shared/paragraphs'
 import { Markdown } from '@/components/markdown'
 import { sourceHighlight } from '@/lib/source-theme'
@@ -14,7 +15,7 @@ import { columnSelect, SplitHandle, useSplit } from '@/components/split'
 const NARROW = 720
 
 const Preview = memo(function Preview({ docId, text }: { docId: string; text: string }) {
-  return <Markdown docId={docId}>{text}</Markdown>
+  return <Markdown fragment docId={docId}>{text}</Markdown>
 })
 
 /** 段号 + 小圆点（正在编辑的段落亮起强调色）。 */
@@ -108,7 +109,8 @@ type Step = { blocks: string[]; active: Cursor }
 export type History = { undo: Step[]; redo: Step[]; text: string | null; typing: { row: number; at: number } | null }
 export const newHistory = (): History => ({ undo: [], redo: [], text: null, typing: null })
 
-export function RowEditor({ docId, text, onChange, linked, history }: { docId: string; text: string; onChange(v: string): void; linked: boolean; history: History }) {
+/** inline：单栏阅读版式（原文页用），渲染结果即正文，点哪段哪段变成源码。 */
+export function RowEditor({ docId, text, onChange, linked, history, inline }: { docId: string; text: string; onChange(v: string): void; linked: boolean; history: History; inline?: boolean }) {
   const [blocks, setBlocks] = useState<string[]>(() => splitParagraphs(text))
   const [active, setActive] = useState<{ index: number; caret: number } | null>(null)
   const emitted = useRef(text)
@@ -202,8 +204,10 @@ export function RowEditor({ docId, text, onChange, linked, history }: { docId: s
 
   const move = (dir: -1 | 1) => {
     if (!active) return
-    const j = active.index + dir
-    if (j < 0 || j >= blocks.length) return
+    const order = blocks.map((_, i) => i)
+    const shown = inline ? footnotesLast(order, (i) => blocks[i]) : order
+    const j = shown[shown.indexOf(active.index) + dir]
+    if (j === undefined) return
     activate(j, dir === 1 ? 0 : -1)
     requestAnimationFrame(() => wrap.current?.querySelector(`[data-src="${j}"]`)?.scrollIntoView({ block: 'nearest' }))
   }
@@ -226,8 +230,15 @@ export function RowEditor({ docId, text, onChange, linked, history }: { docId: s
     emit(next)
     setActive(merged.trim() ? { index: from.row, caret: from.off + insert.length } : null)
   }
-  const blocksRef = useRef({ blocks, active, textOf, replaceSpan, activate, travel })
-  blocksRef.current = { blocks, active, textOf, replaceSpan, activate, travel }
+  /** 结束编辑，回到渲染结果。 */
+  const close = () => {
+    if (!active) return
+    const r = settle(blocks, active.index)
+    if (r.list !== blocks) { setBlocks(r.list); emit(r.list) }
+    setActive(null)
+  }
+  const blocksRef = useRef({ blocks, active, textOf, replaceSpan, activate, travel, close })
+  blocksRef.current = { blocks, active, textOf, replaceSpan, activate, travel, close }
   useEffect(() => {
     const inRows = (t: EventTarget | null) => t instanceof Node && !!wrap.current?.contains(t)
     const inEditor = () => !!document.activeElement?.closest('.yi-row-cm')
@@ -242,7 +253,8 @@ export function RowEditor({ docId, text, onChange, linked, history }: { docId: s
         return
       }
       // ⌘A：选中全部段落的源码（先结束正在编辑的段）
-      if (mod && !e.shiftKey && e.key.toLowerCase() === 'a' && (inRows(e.target) || inRows(document.activeElement) || document.activeElement === document.body)) {
+      if (e.key === 'Escape' && inline && c.active && inEditor()) { c.close(); return }
+      if (mod && !inline && !e.shiftKey && e.key.toLowerCase() === 'a' && (inRows(e.target) || inRows(document.activeElement) || document.activeElement === document.body)) {
         if (document.activeElement instanceof HTMLInputElement || document.activeElement instanceof HTMLTextAreaElement) return
         e.preventDefault()
         if (c.active) { const r = settle(c.blocks, c.active.index); if (r.list !== c.blocks) { setBlocks(r.list); emit(r.list) } setActive(null) }
@@ -327,6 +339,29 @@ export function RowEditor({ docId, text, onChange, linked, history }: { docId: s
 
   const lazy = '[content-visibility:auto] [contain-intrinsic-size:auto_6rem]'
   const rowCls = 'border-b border-dashed last:border-0 ' + lazy // 对齐模式：每段以虚线分隔；独立滚动时没有对齐关系，不画横线
+  if (inline)
+    return (
+      <div ref={wrap} className="yi-inline h-full overflow-auto" onClick={(e) => { if (e.target === e.currentTarget) close() }}>
+        <div className="mx-auto max-w-3xl px-6 py-6">
+          {footnotesLast(blocks.map((b, i) => ({ b, i })), (x) => x.b).map(({ b, i }) => (
+            <div
+              key={i}
+              data-src={i}
+              data-block={i}
+              className={cn('cursor-text rounded-md px-2 py-2', lazy, active?.index === i && 'bg-muted/50 [content-visibility:visible]')}
+              onClick={(e) => {
+                if (active?.index === i || (e.target as HTMLElement).closest('a') || window.getSelection()?.isCollapsed === false) return
+                activate(i, -1)
+              }}
+            >
+              {active?.index === i ? source(b, i) : <Preview docId={docId} text={b} />}
+            </div>
+          ))}
+          <div className="h-24" />
+        </div>
+      </div>
+    )
+
   return (
     <div ref={wrap} className="relative h-full" {...columnSelect}>
       {!narrow && <SplitHandle split={split} />}

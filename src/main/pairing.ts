@@ -106,6 +106,8 @@ export function validateTranslation(source: string, translation: string, languag
   if (!translation.trim()) return '译文为空'
   const sh = /^(#{1,6})\s/.exec(source)
   if (sh && !new RegExp('^#{' + sh[1].length + '}\\s').test(translation)) return '标题级别被改动'
+  const refsOf = (t: string) => [...t.matchAll(/\[\^[^\]\s]+\]/g)].map((m) => m[0]).sort()
+  if (!same(refsOf(source), refsOf(translation))) return '脚注标记被改动'
   const headLines = (t: string) => t.split('\n').filter((l) => /^#{1,6}\s/.test(l)).length
   if (!source.trimStart().startsWith('```') && headLines(source) !== headLines(translation)) return '标题数量被改动'
   if (!same(imagesOf(source), imagesOf(translation))) return '图片路径被改动'
@@ -127,7 +129,7 @@ export function validateTranslation(source: string, translation: string, languag
     if (/中文|汉语|Chinese/i.test(language) ? !/[\u4e00-\u9fff]/.test(translation) : flat(source) === flat(translation)) return '译文不是目标语言，没有翻译'
   }
   // 模型把提示词内容当译文返回（如「我打不开这个链接……source_markdown」）。
-  const leak = /source_markdown|retry_note|<\/?system-reminder>|the (?:entire )?user message|I can['’]t (?:access|open)|I['’]m treating|not the Markdown text/i
+  const leak = /source_markdown|retry_note|translated_markdown|<\/?system-reminder>|the (?:entire )?user message|I can['’]t (?:access|open)|I['’]m treating|not the Markdown text|Thinking about this|the instruction is to translate|The output has to be|^```json/im
   if (leak.test(translation) && !leak.test(source)) return '译文里混入了模型自述或提示词内容'
   // 译文里并排保留了英文原文：原文里连续 10 个词（其中至少 6 个小写开头的普通英文词）在译文里原样出现，
   // 且这样被原样保留的普通英文词超过一半。参考文献标题、问卷题项、表里的英文名只占一小部分，不算。

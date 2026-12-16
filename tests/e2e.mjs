@@ -9,7 +9,7 @@ import assert from 'node:assert/strict'
 const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64')
 const raw = '# Test Paper\n\nDOI: 10.1/x\n\n# Abstract\n\nHello $x^2$.\n\n![f](_p1.png)\n\nFigure 1. A figure.\n'
 const json = (res, body, code = 200) => (res.writeHead(code, { 'content-type': 'application/json' }), res.end(JSON.stringify(body)))
-let polls = 0, llmCalls = 0, translateCalls = 0, visionCalls = 0, titleCalls = 0, visionImages = 0, filingCalls = 0
+let polls = 0, llmCalls = 0, translateCalls = 0, agentCalls = 0, agentTools = [], titleCalls = 0, visionImages = 0, filingCalls = 0
 const server = http.createServer((req, res) => {
   let body = ''
   req.on('data', (c) => (body += c))
@@ -19,13 +19,26 @@ const server = http.createServer((req, res) => {
     if (req.url.includes('/executions/')) return json(res, { execution_id: 'pex_1', status: ++polls < 2 ? 'running' : 'completed', steps: [] })
     if (req.url.endsWith('/chat/completions')) {
       const msgs = JSON.parse(body).messages
+      // 复核 Agent（流式 + 工具）：第一轮看页面并校验，第二轮收尾。
+      if (JSON.parse(body).tools) {
+        agentCalls++
+        agentTools = JSON.parse(body).tools.map((t) => t.function.name)
+        const answered = msgs.filter((m) => m.role === 'tool').length
+        visionImages += msgs.flatMap((m) => (Array.isArray(m.content) ? m.content : [])).filter((p) => p.type === 'image_url' && /^data:image\/jpeg;base64,/.test(p.image_url.url)).length
+        const call = (i, name, args) => ({ index: i, id: 'call_' + name, type: 'function', function: { name, arguments: JSON.stringify(args) } })
+        const delta = answered ? { content: '复核完成' } : { tool_calls: [call(0, 'view_page', { n: 1 }), call(1, 'check', {})] }
+        res.writeHead(200, { 'content-type': 'text/event-stream' })
+        const send = (choice) => res.write(`data: ${JSON.stringify({ id: 'x', object: 'chat.completion.chunk', created: 0, model: 'm', choices: [{ index: 0, ...choice }] })}\n\n`)
+        send({ delta: { role: 'assistant', ...delta }, finish_reason: null })
+        send({ delta: {}, finish_reason: answered ? 'stop' : 'tool_calls' })
+        return res.end('data: [DONE]\n\n')
+      }
       if (msgs[0].content.startsWith('将用户提供')) {
         translateCalls++
         const src = JSON.parse(msgs[1].content).source_markdown
         return json(res, { id: 'x', object: 'chat.completion', created: 0, model: 'm', choices: [{ index: 0, finish_reason: 'stop', message: { role: 'assistant', content: src.replace(/\$([^$\n]+)\$/g, '\\($1\\)') + ' 〔译〕' } }] })
       }
       const reply = (content) => json(res, { id: 'x', object: 'chat.completion', created: 0, model: 'm', choices: [{ index: 0, finish_reason: 'stop', message: { role: 'assistant', content } }] })
-      if (Array.isArray(msgs[1].content)) { visionCalls++; visionImages += msgs[1].content.filter((p) => p.type === 'image_url' && /^data:image\/jpeg;base64,/.test(p.image_url.url)).length; return reply('{"ops":[]}') }
       if (msgs[0].content.startsWith('你从学术文档')) { titleCalls++; return reply('```json\n{"title":"Test Paper","authors":[],"year":null,"venue":"","doi":""}\n```') }
       if (msgs[0].content.startsWith('你是文献管理员')) { filingCalls++; return reply(JSON.stringify({ folder: /^(\S+)\t/m.exec(msgs[1].content)?.[1] ?? null })) }
       llmCalls++
@@ -55,6 +68,14 @@ await page.waitForSelector('text=把 PDF 拖到这里')
 const id = await page.evaluate((p) => window.yi.convert.start(p), join(data, 'in.pdf'))
 await page.waitForSelector('[data-sidebar="menu-button"]:has-text("Test Paper")', { timeout: 30000 })
 await page.click('[data-sidebar="menu-button"]:has-text("Test Paper")')
+// 右键菜单：文档行弹出文档菜单，且只弹一个（不连带空白处菜单）
+await page.click('[data-sidebar="menu-button"]:has-text("Test Paper")', { button: 'right' })
+await page.waitForSelector('[data-slot="context-menu-content"]')
+assert.equal(await page.locator('[data-slot="context-menu-content"]').count(), 1, '右键只应弹出一个菜单')
+const ctxText = await page.locator('[data-slot="context-menu-content"]').innerText()
+assert.ok(ctxText.includes('重命名') && ctxText.includes('在访达中显示') && ctxText.includes('移到废纸篓'), '文档右键菜单项')
+await page.keyboard.press('Escape')
+await page.waitForSelector('[data-slot="context-menu-content"]', { state: 'detached' })
 await page.waitForSelector('role=tab[name="编辑"]')
 // ── 原文页（PDF 转来的文档）：页签在最左；左 PDF、右文本；无翻译/联动按钮；⌘E 在编辑与阅读间切换 ──
 assert.equal(await page.locator('role=tab').first().textContent(), '原文')
@@ -74,21 +95,27 @@ assert(parseInt(zoomed) > 150, '停手后倍率应提交：' + zoomed)
 assert((await cw()) > w0 * 1.5, '提交后页面保持放大')
 await page.click('button[aria-label="适合宽度"] >> nth=0'); await page.waitForTimeout(300)
 assert(Math.abs((await cw()) - w0) < 4, '点百分比应回到适合宽度')
-await page.waitForSelector('.cm-content')
+await page.waitForSelector('.yi-inline [data-block]')
 assert.equal(await page.locator('button[aria-label="联动滚动"]').count(), 0)
 assert.equal(await page.locator('button[aria-label="翻译全文"]').count(), 0)
 await page.waitForTimeout(1500)
 await page.screenshot({ path: join(data, 'source.png') })
-// 实时编辑：默认渲染（公式被渲染成 KaTeX，源码里的 $ 不再显示）；⌘E 切到纯源码
-await page.waitForSelector('.yi-live .katex')
-assert(!(await page.locator('.yi-live .cm-content').innerText()).includes('$x^2$'), '实时模式下公式应被渲染')
+// 阅读版式：与预览同一套渲染（公式、图片都渲染出来）；点一段才显示源码，Esc 返回；⌘E 切到纯源码
+await page.waitForSelector('.yi-inline .katex')
+assert(!(await page.locator('.yi-inline').innerText()).includes('$x^2$'), '公式应被渲染')
+await page.waitForFunction(() => { const i = document.querySelector('.yi-inline img'); return i && i.complete && i.naturalWidth > 0 })
+await page.locator('.yi-inline [data-block]').filter({ hasText: 'Hello' }).click()
+await page.waitForSelector('.yi-inline .yi-row-cm .cm-content')
+assert((await page.locator('.yi-inline .yi-row-cm .cm-content').innerText()).includes('$x^2$'), '编辑中的段落显示源码')
+await page.keyboard.press('Escape')
+await page.waitForSelector('.yi-inline .yi-row-cm', { state: 'detached' })
 await page.keyboard.press('Meta+e')
-await page.waitForSelector('button[aria-label="切换到实时编辑"]')
-assert.equal(await page.locator('.yi-live').count(), 0)
+await page.waitForSelector('button[aria-label="切换到阅读版式"]')
+assert.equal(await page.locator('.yi-inline').count(), 0)
 assert((await page.locator('.cm-content').innerText()).includes('$x^2$'), '源码模式应显示 $x^2$')
 await page.screenshot({ path: join(data, 'source-raw.png') })
 await page.keyboard.press('Meta+e')
-await page.waitForSelector('.yi-live')
+await page.waitForSelector('.yi-inline')
 await page.click('role=tab[name="编辑"]')
 await page.waitForSelector('.yi-row-src')
 const folder = join(lib, id)
@@ -103,11 +130,13 @@ assert.match(cleaned, /^# Test Paper/)
 assert.match(cleaned, /> DOI: 10\.1\/x/) // 前置元信息引用化（finalize_layout）
 assert(llmCalls >= 1)
 // Agent：视觉复核真的用隐藏窗口把页面渲染成图片发给了模型，命名走了模型，过程报告不含正文
-assert(visionCalls >= 1 && visionImages >= 1, `视觉复核应发出带图片的请求：calls=${visionCalls} images=${visionImages}`)
+assert(agentCalls >= 4 && visionImages >= 1, `复核 Agent 应看过页面图片：calls=${agentCalls} images=${visionImages}`)
+assert.deepEqual(agentTools, ['read', 'edit', 'find_page', 'view_page', 'check'], 'Agent 只应有这几个工具（没有 bash）')
 assert(titleCalls >= 1, '应调用模型命名')
 assert(files.includes('review.json'))
 const review = JSON.parse(readFileSync(join(folder, 'review.json'), 'utf8'))
-assert(review.vision.windows >= 1 && review.final.ok === true && review.cleaner.fallback === 0, JSON.stringify(review))
+assert(review.review.length === 2 && review.review.every((a) => a.accepted && a.toolCalls.view_page === 1 && a.toolCalls.check === 1) && review.final.ok === true && review.cleaner.fallback === 0, JSON.stringify(review))
+assert(!existsSync(join(folder, '.agent')), '复核工作目录应清掉')
 assert(!JSON.stringify(review).includes('Hello'), 'review.json 不应含文档正文')
 assert.equal(app.windows().length, 1, '复核用的隐藏窗口应在完成后关闭')
 
@@ -320,7 +349,7 @@ assert.equal(await page.locator('role=tab[name="服务"]').getAttribute('data-st
 await page.screenshot({ path: join(data, 'settings-about.png') })
 await page.click('role=tab[name="通用"]'); await page.click('role=radio[name="跟随系统"]')
 await page.keyboard.press('Escape')
-// ── 预览与实时编辑的版式对照（人工看图用；同时断言引用等块级元素两边都有样式）──
+// ── 预览与原文页的版式对照（人工看图用；同时断言引用等块级元素两边都有样式）──
 await page.evaluate(([i, t]) => window.yi.library.write(i, 'in_cleaned.md', t), [id, readFileSync(new URL('./fixtures/elements.md', import.meta.url), 'utf8')])
 await page.reload()
 await page.click('[data-sidebar="menu-button"]:has-text("改名后")')
@@ -328,14 +357,9 @@ await page.click('role=tab[name="预览"]'); await page.waitForTimeout(800)
 await page.screenshot({ path: join(data, 'cmp-preview.png') })
 await page.evaluate(() => { const b = document.querySelector('.reading').parentElement.parentElement; b.scrollTo(0, b.scrollHeight) }); await page.waitForTimeout(400)
 await page.screenshot({ path: join(data, 'cmp-preview-bottom.png') })
-await page.click('role=tab[name="原文"]'); await page.waitForSelector('.yi-live .cm-content')
+await page.click('role=tab[name="原文"]'); await page.waitForSelector('.yi-inline [data-block]')
 await page.waitForTimeout(800)
-await page.locator('.yi-live .cm-content').click()
-await page.keyboard.press('Meta+ArrowDown'); await page.waitForTimeout(800)
-await page.screenshot({ path: join(data, 'cmp-live.png') })
-await page.keyboard.press('Meta+ArrowUp'); await page.keyboard.press('Meta+ArrowDown'); await page.evaluate(() => document.querySelector('.yi-live .cm-scroller').scrollTo(0, 0)); await page.waitForTimeout(500)
-await page.screenshot({ path: join(data, 'cmp-live-top.png') })
-if (process.env.DUMP) console.log('DUMP', JSON.stringify(await page.evaluate(() => [...document.querySelectorAll('.yi-live .cm-line, .yi-live .cm-widgetBuffer, .yi-live [class*=cm-table], .yi-live [class*=cm-codeblock]')].slice(0, 80).map((e) => e.tagName + '.' + e.className + ' :: ' + e.innerHTML.slice(0, 160))), null, 0))
+await page.screenshot({ path: join(data, 'cmp-inline.png') })
 // ── 逐段编辑（长文档）：行对齐、就地编辑、键盘跨段、独立滚动、窄屏 ──
 {
   const long = Array.from({ length: 60 }, (_, i) => `## 第 ${i + 1} 节\n\n这是第 ${i + 1} 节的正文，用来撑出滚动高度。这是第 ${i + 1} 节的正文，用来撑出滚动高度。这是第 ${i + 1} 节的正文。\n\n- 要点 ${i + 1}\n- 要点 ${i + 1}b\n`).join('\n')
@@ -417,7 +441,7 @@ if (process.env.DUMP) console.log('DUMP', JSON.stringify(await page.evaluate(() 
     const bgOf = (el) => { for (let e = el; e; e = e.parentElement) { const bg = getComputedStyle(e).backgroundColor; const v = toRgb(bg); if (!/transparent|rgba\(0, 0, 0, 0\)/.test(bg)) return v } return toRgb(getComputedStyle(document.body).backgroundColor) }
     const out = {}
     const probe = (name, sel) => { const el = document.querySelector(sel); if (!el) return; const col = toRgb(getComputedStyle(el).color); out[name] = `text=${col} bg=${bgOf(el)} contrast=${cr(col, bgOf(el))}` }
-    probe('reading p', '.reading p'); probe('reading li', '.reading li'); probe('live line', '.yi-live .cm-line'); probe('src line', '.cm-content .cm-line')
+    probe('reading p', '.reading p'); probe('reading li', '.reading li'); probe('src line', '.cm-content .cm-line')
     const cur = document.querySelector('.cm-cursor'); if (cur) { const col = toRgb(getComputedStyle(cur).borderLeftColor); const host = cur.closest('.cm-editor'); out.cursor = `col=${col} contrast=${cr(col, bgOf(host))} w=${getComputedStyle(cur).borderLeftWidth}` }
     return out
   })
@@ -426,7 +450,7 @@ if (process.env.DUMP) console.log('DUMP', JSON.stringify(await page.evaluate(() 
     for (const tab of ['预览', '编辑', '原文']) {
       await page.click(`role=tab[name="${tab}"]`); await page.waitForTimeout(700)
       if (tab === '编辑') { await page.locator('.yi-row-src').nth(1).click(); await page.waitForSelector('.yi-row-cm .cm-content') }
-      else if (tab === '原文') { await page.locator('.cm-content').last().click() }
+      else if (tab === '原文') { await page.locator('.yi-inline [data-block]').nth(1).click(); await page.waitForSelector('.yi-inline .yi-row-cm') }
       await page.waitForTimeout(300)
       console.log('COLOR', scheme, tab, JSON.stringify(await rgb(page)))
       await page.screenshot({ path: join(data, `chk-${scheme}-${tab}.png`) })

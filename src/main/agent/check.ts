@@ -1,0 +1,115 @@
+/**
+ * 复核 Agent 的裁判：纯函数，不调用模型。
+ *  - gate：改动能不能收。Agent 可以挪位置、删重复、从原始提取稿补回内容，但不能丢正文、不能编内容；
+ *  - formatProblems：离用户要的样子还差什么（单个引用块、脚注成对、没有联系方式……）。
+ * 两者的结果既给 Agent 的 check 工具看，也决定最后是否退回改前版本。
+ */
+import { splitParagraphs } from '@shared/paragraphs'
+import { tokens, verify } from '../verify'
+
+const imagesOf = (md: string) => [...md.matchAll(/!\[[^\]]*\]\(([^)\s]+)\)/g)].map((m) => m[1])
+const isContact = (p: string) => /corresponding author|e-?mail address|correspondence (?:to|should)|通讯作者|通讯地址/i.test(p) && tokens(p).length < 60
+const excerpt = (p: string) => (p.length > 160 ? p.slice(0, 160) + '…' : p).replace(/\n/g, ' ')
+
+/**
+ * before：改之前；after：改之后；raw：原始提取稿（允许从中找回内容）。
+ * 返回空数组表示可以接受。
+ */
+export function gate(before: string, after: string, raw: string): string[] {
+  const problems: string[] = []
+  const paras = splitParagraphs(after).map((p) => new Set(tokens(p)))
+  // 相邻三段一组：段落被拆开或合并都能对上。
+  const windows = paras.map((_, i) => new Set([...paras[i], ...(paras[i + 1] ?? []), ...(paras[i + 2] ?? [])]))
+  const lost = splitParagraphs(before).filter((p) => {
+    if (isContact(p) || p.startsWith('!')) return false
+    const t = tokens(p)
+    if (t.length < 12) return false
+    return !windows.some((w) => t.filter((x) => w.has(x)).length / t.length >= 0.7)
+  })
+  if (lost.length) problems.push(`丢了 ${lost.length} 段正文：${lost.slice(0, 3).map(excerpt).join(' ｜ ')}`)
+
+  const known = new Set([...tokens(before), ...tokens(raw)])
+  const beforeSet = new Set(tokens(before))
+  const afterTokens = tokens(after)
+  const afterSet = new Set(afterTokens)
+  const gone = [...beforeSet].filter((t) => !afterSet.has(t)).length
+  if (gone > Math.max(12, beforeSet.size * 0.03)) problems.push(`有 ${gone} 个词从文中消失`)
+
+  // 中文是元信息标签（作者、单位……），不算编造。
+  const invented = [...afterSet].filter((t) => !known.has(t) && !/\p{Script=Han}/u.test(t))
+  const numbers = invented.filter((t) => /^\d+$/.test(t) && t.length > 1)
+  if (numbers.length) problems.push(`出现原文没有的数字：${numbers.slice(0, 5).join('、')}`)
+  if (invented.length > Math.max(8, afterSet.size * 0.02)) problems.push(`出现 ${invented.length} 个原文没有的词：${invented.slice(0, 8).join(' ')}`)
+  if (afterTokens.length > tokens(before).length * 1.25 + 30) problems.push('篇幅明显变长，可能有重复内容')
+
+  const kept = new Set(imagesOf(after))
+  const dropped = imagesOf(before).filter((u) => !kept.has(u))
+  if (dropped.length) problems.push(`图片被删掉：${dropped.slice(0, 5).join(' ')}`)
+  const table = verify(before, after).issues.find((i) => i.kind === 'table')
+  if (table) problems.push(table.detail)
+  return problems
+}
+
+/** 文首：第一个正文标题之前。 */
+export function frontOf(md: string): string {
+  const m = /^#{1,3}[ \t]+(?:\d+(?:\.\d+)*[.)]?[ \t]*|[IVX]+[.)][ \t]*)?(?:Introduction|引言|Background|Literature Review|Theory|Overview)\b/im.exec(md)
+  return m ? md.slice(0, m.index) : md.slice(0, 4000)
+}
+
+export function quoteRuns(md: string): number {
+  let runs = 0
+  let inside = false
+  for (const l of md.split('\n')) {
+    if (/^\s*>/.test(l)) {
+      if (!inside) runs++
+      inside = true
+    } else if (l.trim()) inside = false
+  }
+  return runs
+}
+
+/** 全篇的格式要求与缺失内容（对照原始提取稿）。 */
+export function formatProblems(md: string, raw: string): string[] {
+  const problems: string[] = []
+  const front = frontOf(md)
+  if (!/^#[ \t]+\S/.test(md.trimStart())) problems.push('文档没有以一级标题（论文标题）开头')
+  if (quoteRuns(front) > 1) problems.push(`文首有 ${quoteRuns(front)} 个引用块，只能有 1 个`)
+  const headings = (rx: RegExp) => md.split('\n').filter((l) => rx.test(l)).length
+  if (headings(/^#{1,6}[ \t]+(?:Abstract|摘要)\s*$/i) > 1) problems.push('摘要出现多次，只保留一份')
+  if (headings(/^#{1,6}[ \t]+(?:Keywords?|关键词)\s*$/i) > 1) problems.push('关键词出现多次，只保留一份')
+  const contacts = splitParagraphs(md).filter(isContact).length + front.split('\n').filter((l) => /[\w.+-]+@[\w-]+\.\w+/.test(l)).length
+  if (contacts) problems.push(`还有 ${contacts} 处通讯作者/邮箱信息，应删除`)
+
+  const defs = new Set([...md.matchAll(/^\[\^([^\]\s]+)\]:/gm)].map((m) => m[1]))
+  const refs = new Set([...md.matchAll(/\[\^([^\]\s]+)\](?!:)/g)].map((m) => m[1]))
+  const unmatched = [...[...refs].filter((n) => !defs.has(n)), ...[...defs].filter((n) => !refs.has(n))]
+  if (unmatched.length) problems.push(`脚注 ${unmatched.join('、')} 的角标和注释没有配对`)
+  const loose = md.split('\n').filter((l) => /^<sup>\d{1,3}<\/sup>[ \t]+\S/.test(l)).length
+  if (loose) problems.push(`还有 ${loose} 段页底注释没写成 [^n] 脚注`)
+
+  const source = verify(raw, md)
+  if (source.images?.length) problems.push(`原稿里这些插图缺失：${source.images.map((u) => `![](${u})`).join(' ')}`)
+  if (source.lost.length) problems.push(`原稿里这些段落在文中找不到：${source.lost.slice(0, 3).map(excerpt).join(' ｜ ')}`)
+  return problems
+}
+
+/** 按标题把全文切成几份交给并行的 Agent；各份拼起来与原文逐字相同。 */
+export function splitParts(md: string, target = 14000): string[] {
+  const units = md.split(/(?<=\n\n)(?=#{1,3}[ \t])/)
+  const parts: string[] = []
+  let current = ''
+  const push = (unit: string) => {
+    if (current && current.length + unit.length > target) {
+      parts.push(current)
+      current = ''
+    }
+    current += unit
+  }
+  for (const u of units) {
+    // 单个章节过长时按段落继续切。
+    if (u.length > target * 1.5) u.split(/(?<=\n\n)/).forEach(push)
+    else push(u)
+  }
+  if (current) parts.push(current)
+  return parts
+}

@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-// 用脚本化的假模型替换真实客户端：每次 chat 按调用方（worker/supervisor）取出下一条回复。
-const script = vi.hoisted(() => ({ worker: [] as (string | Error)[], supervisor: [] as (string | Error)[], calls: [] as { who: string; user: string }[] }))
+// 用脚本化的假模型替换真实客户端：每次 chat 按调用方取出下一条回复。
+const script = vi.hoisted(() => ({ worker: [] as (string | Error)[], calls: [] as { who: string; user: string }[] }))
 vi.mock('../src/main/llm', async (orig) => {
   const actual = await orig<typeof import('../src/main/llm')>()
   class FakeLlm {
@@ -28,16 +28,14 @@ const P = [
 ]
 const raw = P.join('\n\n')
 const echo = (user: string) => user.split('CURRENT CHUNK (output this only):\n')[1].split('\n\nVERIFIER FEEDBACK')[0]
-const make = (supervisor = false) =>
+const make = () =>
   new MarkdownCleaner({
     worker: { model: 'worker', baseUrl: 'http://x', apiKey: 'k' },
-    supervisor: supervisor ? { model: 'supervisor', baseUrl: 'http://x', apiKey: 'k' } : undefined,
     chunkParagraphs: 10
   })
 
 beforeEach(() => {
   script.worker = []
-  script.supervisor = []
   script.calls = []
 })
 
@@ -47,7 +45,7 @@ describe('清洗 Agent：自检与修复回路', () => {
     const c = make()
     expect(await c.organize(raw)).toContain('Activation times')
     expect(script.calls).toHaveLength(1)
-    expect(c.stats).toMatchObject({ chunks: 1, repaired: 0, escalated: 0, fallback: 0 })
+    expect(c.stats).toMatchObject({ chunks: 1, repaired: 0, fallback: 0 })
   })
 
   it('丢了一段：带着缺失内容的反馈让小模型重做', async () => {
@@ -61,21 +59,10 @@ describe('清洗 Agent：自检与修复回路', () => {
     expect(c.stats.repaired).toBe(1)
   })
 
-  it('小模型两次都丢：交给主管模型', async () => {
-    const lossy = [P[0], P[2]].join('\n\n')
-    script.worker = [lossy, lossy]
-    script.supervisor = [raw]
-    const c = make(true)
-    expect(await c.organize(raw)).toContain('Activation times')
-    expect(c.stats.escalated).toBe(1)
-    expect(script.calls.map((x) => x.who)).toEqual(['worker', 'worker', 'supervisor'])
-  })
-
   it('全都救不回来：保留原文，绝不静默丢内容', async () => {
     const lossy = [P[0], P[2]].join('\n\n')
     script.worker = [lossy, lossy]
-    script.supervisor = [lossy]
-    const c = make(true)
+    const c = make()
     const out = await c.organize(raw)
     expect(out).toContain('Activation times')
     expect(c.stats.fallback).toBe(1)

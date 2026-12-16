@@ -8,7 +8,6 @@ import { Check, FileCode2, Loader2, PencilLine } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { Markdown } from '@/components/markdown'
-import { LiveEditor } from '@/components/live-editor'
 import { RowEditor, newHistory } from '@/components/row-editor'
 import { PdfViewer } from '@/components/pdf-viewer'
 import { PairView } from '@/components/pair-view'
@@ -30,7 +29,7 @@ export function DocumentView({ doc }: { doc: DocRecord }) {
     const saved = localStorage.getItem('yi.mode')
     return saved === 'preview' || saved === 'source' ? saved : 'edit'
   })
-  // 原文页右侧：默认实时编辑（类似 Obsidian Live Preview），可切到纯源码
+  // 原文页右侧：默认渲染后的阅读版式（点哪段改哪段），可切到纯源码
   const [sourceMode, setSourceMode] = useState(() => localStorage.getItem('yi.sourceMode') === 'true')
   useEffect(() => localStorage.setItem('yi.sourceMode', String(sourceMode)), [sourceMode])
   const previewRef = useRef<HTMLDivElement>(null)
@@ -151,11 +150,11 @@ export function DocumentView({ doc }: { doc: DocRecord }) {
         {mode === 'source' ? (
           <Tooltip>
             <TooltipTrigger asChild>
-              <Button size="icon" variant="outline" className="ml-auto size-8" aria-label={sourceMode ? '切换到实时编辑' : '切换到源码模式'} onClick={() => setSourceMode((r) => !r)}>
+              <Button size="icon" variant="outline" className="ml-auto size-8" aria-label={sourceMode ? '切换到阅读版式' : '切换到源码模式'} onClick={() => setSourceMode((r) => !r)}>
                 {sourceMode ? <PencilLine /> : <FileCode2 />}
               </Button>
             </TooltipTrigger>
-            <TooltipContent>{sourceMode ? '实时编辑（⌘E）' : '源码模式（⌘E）'}</TooltipContent>
+            <TooltipContent>{sourceMode ? '阅读版式（⌘E）' : '源码模式（⌘E）'}</TooltipContent>
           </Tooltip>
         ) : (
         <PairControls pairs={pairsView} mode={mode} linked={linked} onLinkedChange={setLinked} onStarted={() => setMode('pair')} />
@@ -173,7 +172,7 @@ export function DocumentView({ doc }: { doc: DocRecord }) {
             </ResizablePanel>
             <ResizableHandle withHandle />
             <ResizablePanel id="text" defaultSize="50%" minSize="25%">
-              {sourceMode ? <div className="h-full overflow-auto">{editor}</div> : <div className="h-full overflow-auto"><LiveEditor docId={doc.id} value={text ?? ''} onChange={onChange} /></div>}
+              {sourceMode ? <div className="h-full overflow-auto">{editor}</div> : <RowEditor inline docId={doc.id} text={text} onChange={onChange} linked={linked} history={history.current} />}
             </ResizablePanel>
           </ResizablePanelGroup>
         ) : mode === 'edit' ? (

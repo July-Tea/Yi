@@ -6,6 +6,7 @@ import rehypeKatex from 'rehype-katex'
 import rehypeRaw from 'rehype-raw'
 import rehypeSanitize, { defaultSchema } from 'rehype-sanitize'
 import type { Root } from 'hast'
+import { isFootnoteBlock, renderableFragment } from '@shared/footnotes'
 import { cn } from '@/lib/utils'
 
 const isRelative = (u: string) => !/^[a-z][a-z0-9+.-]*:/i.test(u) && !u.startsWith('//') && !u.startsWith('#')
@@ -13,6 +14,8 @@ const isRelative = (u: string) => !/^[a-z][a-z0-9+.-]*:/i.test(u) && !u.startsWi
 // 允许文档里的行内 HTML（sup、br、表格、img 等），但过滤脚本与事件属性；保留 remark-math 产生的 class 供 KaTeX 使用。
 const schema = {
   ...defaultSchema,
+  // 脚注的 id 已由解析器加过前缀，这里再加一次会让角标跳转失效
+  clobber: ['name'],
   attributes: {
     ...defaultSchema.attributes,
     code: [['className', /^language-./, 'math-inline', 'math-display']],
@@ -32,11 +35,12 @@ function rehypeLines() {
 }
 
 /** 带公式、表格与本地图片（yi-asset 协议）的 Markdown 渲染。 */
-export function Markdown({ docId, children, className }: { docId: string; children: string; className?: string }) {
+export function Markdown({ docId, children, className, fragment }: { docId: string; children: string; className?: string; fragment?: boolean }) {
   return (
-    <div className={cn('reading prose prose-neutral dark:prose-invert max-w-none', className)}>
+    <div className={cn('reading prose prose-neutral dark:prose-invert max-w-none', fragment && isFootnoteBlock(children) && 'footnote-def', className)}>
       <ReactMarkdown
         remarkPlugins={[remarkGfm, remarkMath, remarkBreaks]}
+        remarkRehypeOptions={{ footnoteLabel: '注释', footnoteLabelProperties: {} }}
         rehypePlugins={[rehypeRaw, [rehypeSanitize, schema], rehypeLines, rehypeKatex]}
         urlTransform={(url, key) =>
           key === 'src' && isRelative(url)
@@ -44,7 +48,7 @@ export function Markdown({ docId, children, className }: { docId: string; childr
             : url
         }
       >
-        {children}
+        {fragment ? renderableFragment(children) : children}
       </ReactMarkdown>
     </div>
   )

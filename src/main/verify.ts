@@ -6,7 +6,7 @@
  * 所以合法的版式整理（合并断段、表格重排、清除抽取噪声）不会被误判。
  */
 
-export type IssueKind = 'lost' | 'coverage' | 'numbers' | 'added' | 'duplicated' | 'table'
+export type IssueKind = 'lost' | 'coverage' | 'numbers' | 'added' | 'duplicated' | 'table' | 'image' | 'footnote'
 
 export interface Issue {
   kind: IssueKind
@@ -18,6 +18,10 @@ export interface Verdict {
   issues: Issue[]
   /** 原文中疑似被丢掉的段落（用于给模型的修复反馈；不写入日志） */
   lost: string[]
+  /** 带图注的图片里，在输出中缺失的图片链接（用于给模型的修复反馈） */
+  images?: string[]
+  /** 原文脚注角标（如 5）在输出中缺少 [^5] 角标或 [^5]: 注释 */
+  footnotes?: string[]
 }
 
 /** 去掉不属于「正文词」的标记，保留词本身。 */
@@ -79,6 +83,8 @@ export function verify(source: string, cleaned: string, opt: VerifyOptions = {})
   for (const para of source.split(/\n[ \t]*\n/)) {
     const trimmed = para.trim()
     if (!trimmed || /^!\[[^\]]*\]\([^)]*\)$/.test(trimmed) || trimmed.startsWith('|') || /^<table/i.test(trimmed)) continue
+    // 通讯作者、邮箱这类联系方式按规则本来就要删除，不算丢内容。
+    if (/corresponding author|e-?mail address|correspondence (?:to|should)|通讯作者|通讯地址/i.test(trimmed) && tokens(trimmed).length < 60) continue
     const toks = tokens(trimmed)
     if (toks.length < 12) continue
     if (!SENTENCE_END.test(trimmed) && toks.length < 25) continue // 图内 OCR 碎片之类，不算正文
@@ -121,7 +127,30 @@ export function verify(source: string, cleaned: string, opt: VerifyOptions = {})
   const orows = tableRows(cleaned)
   if (sr >= 3 && orows < sr * 0.75) issues.push({ kind: 'table', detail: `表格行数 ${sr} → ${orows}` })
 
-  return { ok: issues.length === 0, issues, lost }
+  // 6) 带图注的图片不能丢：图注（Figure N / 图 N）前后 4 个段落内的图片，必须还在输出里。
+  const blocks = source.split(/\n[ \t]*\n/).map((b) => b.trim())
+  const imgOf = (b: string) => [...b.matchAll(/!\[[^\]]*\]\(([^)\s]+)\)/g)].map((m) => m[1])
+  const isCaption = (b: string) => /^(?:\*\*|#{1,6}\s*)?\s*(?:Figure|Fig\.?|图)\s*\d/i.test(b)
+  const wanted = new Set<string>()
+  blocks.forEach((b, i) => {
+    if (!isCaption(b)) return
+    for (let j = Math.max(0, i - 4); j <= Math.min(blocks.length - 1, i + 4); j++) imgOf(blocks[j]).forEach((u) => wanted.add(u))
+  })
+  // 正文里紧挨着一行短说明文字（无句末标点、12 词以内）的图片，也是带说明的插图；文首前 6 段的 logo、图标不算。
+  const shortCaption = (b: string) => !!b && !b.startsWith('!') && !/[.!?。]$/.test(b) && b.split(/\s+/).length <= 12
+  blocks.forEach((b, i) => {
+    if (i < 6 || !/^!\[[^\]]*\]\([^)\s]+\)$/.test(b)) return
+    if (shortCaption(blocks[i + 1] ?? '') || shortCaption(blocks[i - 1] ?? '')) imgOf(b).forEach((u) => wanted.add(u))
+  })
+  const images = [...wanted].filter((u) => !cleaned.includes(u))
+  if (images.length) issues.push({ kind: 'image', detail: `${images.length} 张带图注的图片在输出中缺失` })
+
+  // 7) 脚注：原文里「角标 + 页底注释」成对出现的编号，输出必须写成 [^N] 与 [^N]:，一个都不能少。
+  const bodies = new Set([...source.matchAll(/^<sup>(\d{1,2})<\/sup>[ \t]+\S/gm)].map((m) => m[1]))
+  const footnotes = [...bodies].filter((n) => new RegExp('[^\\n]\\S<sup>' + n + '</sup>').test(source) && !(cleaned.includes('[^' + n + ']') && cleaned.includes('[^' + n + ']:')))
+  if (footnotes.length) issues.push({ kind: 'footnote', detail: `脚注 ${footnotes.join('、')} 缺少 [^N] 角标或 [^N]: 注释` })
+
+  return { ok: issues.length === 0, issues, lost, images, footnotes }
 }
 
 /** 给模型看的修复反馈（含原文片段，只发给模型，不进日志）。 */
@@ -132,6 +161,12 @@ export function feedbackFor(verdict: Verdict): string {
     lines.push('下列原文段落在你的输出里缺失或严重残缺，请完整保留（可以调整位置和格式，但不能省略任何文字）：')
     verdict.lost.slice(0, 6).forEach((p, i) => lines.push(`[${i + 1}] ${p}`))
   }
+  if (verdict.images?.length) {
+    lines.push('下列图片在你的输出里缺失，它们是带图注的正文插图，必须原样保留（紧邻对应的图注）：')
+    verdict.images.slice(0, 6).forEach((u) => lines.push(`![](${u})`))
+  }
+  if (verdict.footnotes?.length)
+    lines.push(`脚注 ${verdict.footnotes.join('、')}：正文角标写成 [^N]，页底注释写成单独一段 [^N]: 注释内容，编号不变、文字完整。`)
   lines.push('请重新输出 CURRENT CHUNK 的完整清洗结果，不要省略、不要概括、不要重复 CONTEXT。')
   return lines.join('\n')
 }
