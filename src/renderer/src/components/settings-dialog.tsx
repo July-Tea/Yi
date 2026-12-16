@@ -1,12 +1,12 @@
 import { useEffect, useMemo, useState, type CSSProperties, type ReactNode } from 'react'
 import { useTheme } from 'next-themes'
 import { toast } from 'sonner'
-import { Check, Info, SlidersHorizontal, Waypoints } from 'lucide-react'
+import { Check, Info, SlidersHorizontal, Waypoints, X } from 'lucide-react'
 import type { AppInfo, Settings } from '@shared/types'
 import logo from '../../../../logo/logo.svg'
 import { cn } from '@/lib/utils'
 import { Button } from '@/components/ui/button'
-import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog'
+import { Dialog, DialogContent, DialogDescription, DialogTitle, DialogClose } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { ScrollArea } from '@/components/ui/scroll-area'
@@ -164,7 +164,7 @@ export function SettingsDialog({ open, onOpenChange }: { open: boolean; onOpenCh
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="h-[36rem] grid-rows-[minmax(0,1fr)] gap-0 overflow-hidden p-0 sm:max-w-[52rem]" aria-describedby={undefined}>
+      <DialogContent showCloseButton={false} className="h-[36rem] grid-rows-[minmax(0,1fr)] gap-0 overflow-hidden p-0 sm:max-w-[52rem]" aria-describedby={undefined}>
         <DialogTitle className="sr-only">设置</DialogTitle>
         <DialogDescription className="sr-only">外观、翻译、文档库、服务密钥与关于</DialogDescription>
         <Tabs value={section} onValueChange={(v) => setSection(v as Section)} orientation="vertical" className="h-full min-h-0 gap-0">
@@ -177,11 +177,17 @@ export function SettingsDialog({ open, onOpenChange }: { open: boolean; onOpenCh
           </TabsList>
 
           <div className="flex h-full min-h-0 min-w-0 flex-1 flex-col">
+            {/* 固定标题栏：关闭按钮不再浮在滚动内容上；高度让标题与左侧「设置」对齐 */}
+            <header className="flex items-center justify-between border-b px-8 pt-6 pb-3">
+              <h3 className="text-base font-semibold">{{ general: '通用', services: '服务', about: '关于' }[section]}</h3>
+              <DialogClose asChild>
+                <Button variant="ghost" size="icon" className="text-muted-foreground hover:text-foreground -my-1 -mr-2 size-8" aria-label="关闭设置" title="关闭（Esc）"><X /></Button>
+              </DialogClose>
+            </header>
             <ScrollArea className="min-h-0 flex-1">
-              <div className="grid gap-7 px-8 pt-7 pb-8">
+              <div className="grid gap-7 px-8 pt-6 pb-8">
                 {section === 'general' && (
                   <>
-                    <h3 className="text-lg font-semibold">通用</h3>
                     <Group title="外观" note="立即生效，无需保存。">
                       <ThemePicker value={theme ?? 'system'} onChange={setTheme} />
                     </Group>
@@ -218,7 +224,6 @@ export function SettingsDialog({ open, onOpenChange }: { open: boolean; onOpenCh
 
                 {section === 'services' && (
                   <>
-                    <h3 className="text-lg font-semibold">服务</h3>
                     <Group title="PDF 提取" note="使用 Datalab 把 PDF 提取为 Markdown。">
                       <Row label="API Key" htmlFor="datalabKey">{secret('datalabKey', 'datalabKey')}</Row>
                       <Row label="Pipeline ID" hint="形如 pl_xxxxxxxx">{text('pipelineId', 'pl_…')}</Row>

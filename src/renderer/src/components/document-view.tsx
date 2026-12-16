@@ -5,6 +5,7 @@ import { markdown } from '@codemirror/lang-markdown'
 import { languages } from '@codemirror/language-data'
 import { sourceHighlight } from '@/lib/source-theme'
 import { Check, FileCode2, Loader2, PencilLine } from 'lucide-react'
+import { FindBar } from '@/components/find-bar'
 import { Button } from '@/components/ui/button'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { Markdown } from '@/components/markdown'
@@ -33,6 +34,19 @@ export function DocumentView({ doc }: { doc: DocRecord }) {
   const [sourceMode, setSourceMode] = useState(() => localStorage.getItem('yi.sourceMode') === 'true')
   useEffect(() => localStorage.setItem('yi.sourceMode', String(sourceMode)), [sourceMode])
   const previewRef = useRef<HTMLDivElement>(null)
+  // 文档内查找：0 为关闭；每按一次 ⌘F 加一，让输入框重新全选
+  const [find, setFind] = useState(0)
+  const content = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (!(e.metaKey || e.ctrlKey) || e.shiftKey || e.key.toLowerCase() !== 'f') return
+      e.preventDefault()
+      e.stopPropagation() // 不让编辑器弹出它自带的查找框
+      setFind((n) => n + 1)
+    }
+    window.addEventListener('keydown', onKey, true)
+    return () => window.removeEventListener('keydown', onKey, true)
+  }, [])
   const [save, setSave] = useState<SaveState>('saved')
   const [linked, setLinked] = useState(() => localStorage.getItem('yi.linked') !== 'false')
   useEffect(() => localStorage.setItem('yi.linked', String(linked)), [linked])
@@ -160,7 +174,9 @@ export function DocumentView({ doc }: { doc: DocRecord }) {
         <PairControls pairs={pairsView} mode={mode} linked={linked} onLinkedChange={setLinked} onStarted={() => setMode('pair')} />
         )}
       </div>
-      <div className="min-h-0 flex-1">
+      <div className="relative min-h-0 flex-1">
+        {find > 0 && <FindBar root={content} focusKey={find} onClose={() => setFind(0)} />}
+        <div ref={content} className="h-full">
         {mode === 'pair' ? (
           <PairView doc={doc} pairs={pairsView} linked={linked} />
         ) : text === null ? (
@@ -180,6 +196,7 @@ export function DocumentView({ doc }: { doc: DocRecord }) {
         ) : (
           preview
         )}
+        </div>
       </div>
     </div>
   )

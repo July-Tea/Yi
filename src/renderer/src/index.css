@@ -202,8 +202,15 @@
 .yi-row-cm .cm-line { padding: 0; }
 .yi-row-cm .cm-content { caret-color: var(--foreground); }
 
-/* 全局隐藏滚动条（仍可用滚轮/触控板/键盘滚动） */
+/* 关掉系统原生滚动条；看得见的滚动条由 components/scrollbars.tsx 悬浮绘制 */
 * { scrollbar-width: none; }
+.yi-scrollbar {
+  position: fixed; z-index: 100; display: none; pointer-events: auto; touch-action: none; border-radius: 999px;
+  background: color-mix(in oklch, var(--foreground) 22%, transparent);
+}
+.yi-scrollbar:hover, .yi-scrollbar[data-active] { background: color-mix(in oklch, var(--foreground) 42%, transparent); }
+::highlight(yi-find) { background-color: color-mix(in oklch, var(--warn) 35%, transparent); }
+::highlight(yi-find-now) { background-color: var(--warn); color: var(--background); }
 /* 不显示键盘聚焦框（编辑器的光标不受影响） */
 *:focus, *:focus-visible, .cm-editor.cm-focused { outline: none !important; }
 /* 双栏拖选：只选按下鼠标的那一栏 */
