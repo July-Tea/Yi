@@ -10,11 +10,12 @@
     "build": "npm run typecheck && electron-vite build",
     "typecheck": "tsc --noEmit -p tsconfig.node.json && tsc --noEmit -p tsconfig.web.json",
     "test": "vitest run",
-    "test:e2e": "npm run build && node tests/e2e.mjs",
+    "test:e2e": "npm run build && node tests/e2e.mjs && node tests/e2e-selection.mjs",
     "pack": "npm run build && electron-builder --mac --dir --publish never",
     "deploy": "node scripts/deploy.mjs"
   },
   "devDependencies": {
+    "@codemirror/commands": "^6.11.2",
     "@codemirror/lang-markdown": "^6.5.3",
     "@codemirror/language": "^6.13.1",
     "@codemirror/language-data": "^6.5.2",

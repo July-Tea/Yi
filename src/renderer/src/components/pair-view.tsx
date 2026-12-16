@@ -13,6 +13,7 @@ import { Textarea } from '@/components/ui/textarea'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { cn } from '@/lib/utils'
 import { columnSelect, SplitHandle, useSplit } from '@/components/split'
+import { documentOwnsKeys, isSelectAll } from '@/lib/keys'
 
 function RowAction({ label, onClick, children }: { label: string; onClick(): void; children: React.ReactNode }) {
   return (
@@ -39,8 +40,8 @@ function Gutter({ row }: { row: PairRow }) {
   )
 }
 
-function TranslationCell({ row, docId, busy, onRetranslate, onSave }: {
-  row: PairRow; docId: string; busy: boolean; onRetranslate(): void; onSave(text: string): Promise<void>
+function TranslationCell({ row, docId, busy, asSource, onRetranslate, onSave }: {
+  row: PairRow; docId: string; busy: boolean; asSource: boolean; onRetranslate(): void; onSave(text: string): Promise<void>
 }) {
   const [editing, setEditing] = useState(false)
   const [draft, setDraft] = useState('')
@@ -62,6 +63,8 @@ function TranslationCell({ row, docId, busy, onRetranslate, onSave }: {
         className="reading min-h-32 resize-y bg-card"
       />
     )
+  // 查找替换停在这一段：显示译文源码，匹配处才对得准
+  if (asSource && row.translation) return <pre data-pre={row.index} className="yi-row-src">{row.translation}</pre>
   return (
     <div className="group/cell relative">
       {row.status === 'running' && !row.translation ? (
@@ -73,8 +76,8 @@ function TranslationCell({ row, docId, busy, onRetranslate, onSave }: {
       ) : (
         <p className="text-muted-foreground/50 text-sm select-none">—</p>
       )}
-      {row.status === 'failed' && <p className="text-destructive mt-2 flex items-center gap-1.5 text-sm"><AlertCircle className="size-4 shrink-0" />{row.error}</p>}
-      {row.status === 'stale' && <Badge variant="outline" className="border-warn/40 text-warn mt-2 font-normal">原文已改</Badge>}
+      {row.status === 'failed' && <p className="text-destructive mt-2 flex items-center gap-1.5 text-sm select-none"><AlertCircle className="size-4 shrink-0" />{row.error}</p>}
+      {row.status === 'stale' && <Badge variant="outline" className="border-warn/40 text-warn mt-2 font-normal select-none">原文已改</Badge>}
       {!busy && (
         <div className="bg-background/90 absolute -top-2 right-0 flex rounded-md border opacity-0 backdrop-blur transition-opacity group-hover/cell:opacity-100 focus-within:opacity-100">
           <RowAction label={row.translation ? '重新翻译此段' : '翻译此段'} onClick={onRetranslate}><RefreshCw className="size-3.5" /></RowAction>
@@ -88,7 +91,7 @@ function TranslationCell({ row, docId, busy, onRetranslate, onSave }: {
 /** 窄于此宽度时，每段上下排列（原文在上、译文在下），不再左右并排。 */
 const NARROW = 720
 
-export function PairView({ doc, pairs, linked }: { doc: DocRecord; pairs: Pairs; linked: boolean }) {
+export function PairView({ doc, pairs, linked, reveal }: { doc: DocRecord; pairs: Pairs; linked: boolean; reveal: { row: number } | null }) {
   const { rows, running, stats, start, saveRow } = pairs
   const wrap = useRef<HTMLDivElement>(null)
   const [width, setWidth] = useState(1000)
@@ -101,13 +104,33 @@ export function PairView({ doc, pairs, linked }: { doc: DocRecord; pairs: Pairs;
   }, [rows === null])
   const narrow = width < NARROW
   const split = useSplit()
+  // ⌘A：选最后点过的那一栏（没点过就是译文栏），另一栏不参与复制
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const root = wrap.current
+      if (!root || !isSelectAll(e) || !documentOwnsKeys()) return
+      e.preventDefault()
+      const col = (root.dataset.selecting ??= 'b')
+      const cells = root.querySelectorAll(`[data-col="${col}"]`)
+      if (!cells.length) return
+      const range = document.createRange()
+      range.setStart(cells[0], 0)
+      range.setEnd(cells[cells.length - 1], cells[cells.length - 1].childNodes.length)
+      window.getSelection()?.removeAllRanges()
+      window.getSelection()?.addRange(range)
+    }
+    window.addEventListener('keydown', onKey, true)
+    return () => window.removeEventListener('keydown', onKey, true)
+  }, [])
   if (!rows) return <div className="space-y-3 p-8"><Skeleton className="h-6 w-1/2" /><Skeleton className="h-4 w-full" /></div>
   if (!rows.length) return <p className="text-muted-foreground p-8 text-sm">原文是空的，没有可对照的段落。</p>
 
   const source = (row: PairRow) => <div className="text-foreground/70"><Markdown fragment docId={doc.id}>{row.source}</Markdown></div>
   const ordered = footnotesLast(rows, (r) => r.source)
   const translation = (row: PairRow) => (
-    <TranslationCell row={row} docId={doc.id} busy={running} onRetranslate={() => void start([row.index])} onSave={(t) => saveRow(row.index, t)} />
+    <div data-unit={row.index}>
+      <TranslationCell row={row} docId={doc.id} busy={running} asSource={reveal?.row === row.index} onRetranslate={() => void start([row.index])} onSave={(t) => saveRow(row.index, t)} />
+    </div>
   )
 
   return (

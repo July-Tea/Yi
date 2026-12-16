@@ -4,9 +4,11 @@ import { EditorView } from '@codemirror/view'
 import { Prec } from '@codemirror/state'
 import { markdown } from '@codemirror/lang-markdown'
 import { languages } from '@codemirror/language-data'
-import { footnotesLast, isFootnoteBlock } from '@shared/footnotes'
+import { footnotesLast } from '@shared/footnotes'
 import { splitParagraphs } from '@shared/paragraphs'
-import { sourceOffset } from '@shared/source-offset'
+import { joinBlocks, mergeUp, replaceSelection, settleRow, orderedRange, type Point, type Sel } from '@shared/rows'
+import { useRowSelection } from '@/components/row-selection'
+import { documentOwnsKeys, isSelectAll } from '@/lib/keys'
 import { Markdown } from '@/components/markdown'
 import { sourceHighlight } from '@/lib/source-theme'
 import { cn } from '@/lib/utils'
@@ -29,10 +31,17 @@ function Gutter({ index, active }: { index: number; active: boolean }) {
   )
 }
 
+/** 段落边上的按键要跨段处理。 */
+interface Edges {
+  nav(dir: -1 | 1): void
+  merge(dir: -1 | 1): void
+  extend(anchor: number, head: number, move: { key: string; alt: boolean; meta: boolean }): void
+}
+
 /** 正在编辑的那一段：真正的 CodeMirror，其余段落是同样排版的纯文本，点一下才切换。 */
-function ActiveCell({ value, caret, onChange, onNav }: { value: string; caret: number; onChange(v: string, caretBefore: number): void; onNav(dir: -1 | 1): void }) {
-  const nav = useRef(onNav)
-  nav.current = onNav
+function ActiveCell({ value, caret, viewRef, onChange, edges }: { value: string; caret: number; viewRef: React.RefObject<EditorView | null>; onChange(v: string, caretBefore: number): void; edges: Edges }) {
+  const outer = useRef(edges)
+  outer.current = edges
   const extensions = useMemo(
     () => [
       markdown({ codeLanguages: languages }),
@@ -40,17 +49,37 @@ function ActiveCell({ value, caret, onChange, onNav }: { value: string; caret: n
       sourceHighlight,
       Prec.highest(EditorView.domEventHandlers({
         keydown: (e, view) => {
-          if (e.metaKey || e.ctrlKey || e.altKey || e.shiftKey || (e.key !== 'ArrowUp' && e.key !== 'ArrowDown')) return false
+          if (e.isComposing) return false
+          const meta = e.metaKey || e.ctrlKey
           const sel = view.state.selection.main
-          if (!sel.empty) return false
+          const length = view.state.doc.length
+          if ((e.key === 'Backspace' || e.key === 'Delete') && sel.empty) {
+            const dir = e.key === 'Backspace' ? -1 : 1
+            if (sel.head !== (dir < 0 ? 0 : length)) return false
+            e.preventDefault()
+            outer.current.merge(dir)
+            return true
+          }
+          if (!/^Arrow(Up|Down|Left|Right)$/.test(e.key)) return false
+          const dir = e.key === 'ArrowUp' || e.key === 'ArrowLeft' ? -1 : 1
+          const upDown = e.key === 'ArrowUp' || e.key === 'ArrowDown'
           // 光标在本段第一/最后一个视觉行（自动换行也算）时，↑↓ 才跨段
-          const here = view.coordsAtPos(sel.head)
-          const first = view.coordsAtPos(0)
-          const last = view.coordsAtPos(view.state.doc.length)
-          if (!here || !first || !last) return false
-          if (e.key === 'ArrowUp' && here.top <= first.top + 2) { e.preventDefault(); nav.current(-1); return true }
-          if (e.key === 'ArrowDown' && here.top >= last.top - 2) { e.preventDefault(); nav.current(1); return true }
-          return false
+          const onEdgeLine = () => {
+            const here = view.coordsAtPos(sel.head)
+            const edge = view.coordsAtPos(dir < 0 ? 0 : length)
+            return !!here && !!edge && (dir < 0 ? here.top <= edge.top + 2 : here.top >= edge.top - 2)
+          }
+          const atEnd = sel.head === (dir < 0 ? 0 : length)
+          if (e.shiftKey) {
+            if (!(upDown ? meta || onEdgeLine() : !meta && atEnd)) return false
+            e.preventDefault()
+            outer.current.extend(sel.anchor, sel.head, { key: e.key, alt: e.altKey, meta })
+            return true
+          }
+          if (meta || e.altKey || !sel.empty || !(upDown ? onEdgeLine() : atEnd)) return false
+          e.preventDefault()
+          outer.current.nav(dir)
+          return true
         }
       }))
     ],
@@ -65,7 +94,10 @@ function ActiveCell({ value, caret, onChange, onNav }: { value: string; caret: n
       className="yi-editor yi-row-cm"
       extensions={extensions}
       onChange={(v, update) => onChange(v, update.startState.selection.main.head)}
-      onCreateEditor={(v) => v.dispatch({ selection: { anchor: Math.min(caret < 0 ? v.state.doc.length : caret, v.state.doc.length) } })}
+      onCreateEditor={(v) => {
+        viewRef.current = v
+        v.dispatch({ selection: { anchor: Math.min(caret < 0 ? v.state.doc.length : caret, v.state.doc.length) } })
+      }}
     />
   )
 }
@@ -82,46 +114,6 @@ function caretFromPoint(target: HTMLElement, x: number, y: number): number {
   return node && target.contains(node) ? offset : -1
 }
 
-type Point = { row: number; off: number }
-type Span = { from: Point; to: Point }
-
-/** DOM 边界点 → （第几段，段内字符偏移）；不在源码段落里则返回 null。 */
-function boundary(node: Node, offset: number): Point | null {
-  const el = node.nodeType === Node.TEXT_NODE ? node.parentElement : (node as Element)
-  const pre = el?.closest<HTMLElement>('[data-pre]')
-  if (!pre) return null
-  const len = pre.textContent?.length ?? 0
-  return { row: Number(pre.dataset.pre), off: node.nodeType === Node.TEXT_NODE ? offset : offset > 0 ? len : 0 }
-}
-
-/** 当前浏览器选区（非空、且两端都在源码段落里）对应的跨段范围。 */
-function selectedSpan(): Span | null {
-  const sel = window.getSelection()
-  if (!sel || sel.isCollapsed || !sel.rangeCount) return null
-  const r = sel.getRangeAt(0)
-  const a = boundary(r.startContainer, r.startOffset)
-  const b = boundary(r.endContainer, r.endOffset)
-  return a && b ? { from: a, to: b } : null
-}
-
-/** 阅读版式里的 DOM 边界点 → （第几段，源码偏移）。 */
-function renderedPoint(blocks: string[], node: Node, offset: number, edge: 'start' | 'end'): Point | null {
-  const exact = boundary(node, offset)
-  if (exact) return exact
-  const el = (node.nodeType === Node.TEXT_NODE ? node.parentElement : (node as Element))?.closest<HTMLElement>('[data-block]')
-  if (!el) return null
-  const row = Number(el.dataset.block)
-  const visible = (set: (r: Range) => void) => {
-    const r = document.createRange()
-    r.selectNodeContents(el)
-    set(r)
-    const part = r.cloneContents()
-    part.querySelectorAll('.katex').forEach((k) => k.remove())
-    return part.textContent ?? ''
-  }
-  return { row, off: sourceOffset(blocks[row], visible((r) => r.setEnd(node, offset)), visible((r) => r.setStart(node, offset)), edge) }
-}
-
 type Cursor = { index: number; caret: number } | null
 type Step = { blocks: string[]; active: Cursor }
 /** 整篇文档的撤销历史（跨段落）；text 是历史对应的最新内容，对不上说明被别处改过。 */
@@ -129,13 +121,14 @@ export type History = { undo: Step[]; redo: Step[]; text: string | null; typing:
 export const newHistory = (): History => ({ undo: [], redo: [], text: null, typing: null })
 
 /** inline：单栏阅读版式（原文页用），渲染结果即正文，点哪段哪段变成源码。 */
-export function RowEditor({ docId, text, onChange, linked, history, inline }: { docId: string; text: string; onChange(v: string): void; linked: boolean; history: History; inline?: boolean }) {
+export function RowEditor({ docId, text, onChange, linked, history, inline, reveal }: { docId: string; text: string; onChange(v: string): void; linked: boolean; history: History; inline?: boolean; reveal?: { row: number } | null }) {
   const [blocks, setBlocks] = useState<string[]>(() => splitParagraphs(text))
   const [active, setActive] = useState<{ index: number; caret: number } | null>(null)
   const emitted = useRef(text)
   const wrap = useRef<HTMLDivElement>(null)
-  // 阅读版式里跨段拖选时，选中的几段临时显示源码
-  const [span, setSpan] = useState<Span | null>(null)
+  const [wrapEl, setWrapEl] = useState<HTMLDivElement | null>(null) // 空文档开始写之后会换一个容器
+  const attach = useCallback((el: HTMLDivElement | null) => { wrap.current = el; setWrapEl(el) }, [])
+  const view = useRef<EditorView | null>(null)
   const previewCol = useRef<HTMLDivElement>(null)
   const [width, setWidth] = useState(1000)
   const [generation, setGeneration] = useState(0) // 撤销/重做后重建编辑器
@@ -151,20 +144,21 @@ export function RowEditor({ docId, text, onChange, linked, history, inline }: { 
     emitted.current = text
     setBlocks(splitParagraphs(text))
     setActive(null)
+    selection.clear()
   }, [text])
   useEffect(() => {
-    const el = wrap.current
+    const el = wrapEl
     if (!el) return
     const ro = new ResizeObserver(([e]) => setWidth(e.contentRect.width))
     ro.observe(el)
     return () => ro.disconnect()
-  }, [])
+  }, [wrapEl])
   const narrow = width < NARROW
   const aligned = linked || narrow
   const split = useSplit()
 
   const emit = useCallback((next: string[]) => {
-    const full = next.length ? next.join('\n\n') + '\n' : ''
+    const full = joinBlocks(next)
     emitted.current = full
     history.text = full
     onChange(full)
@@ -186,7 +180,7 @@ export function RowEditor({ docId, text, onChange, linked, history, inline }: { 
     ;(back ? history.redo : history.undo).push({ blocks, active })
     history.typing = null
     window.getSelection()?.removeAllRanges()
-    setSpan(null)
+    selection.clear()
     setBlocks(step.blocks)
     setActive(step.active && step.active.index < step.blocks.length ? step.active : null)
     setGeneration((g) => g + 1)
@@ -201,210 +195,108 @@ export function RowEditor({ docId, text, onChange, linked, history, inline }: { 
     emit(next)
   }
 
-  /** 离开某段时整理：空段删除，段内的空行拆成新的段落。返回整理后的段落与行号偏移。 */
-  const settle = (list: string[], i: number): { list: string[]; shift: (j: number) => number } => {
-    const parts = splitParagraphs(list[i] ?? '')
-    if (parts.length === 1 && parts[0] === list[i]) return { list, shift: (j) => j }
-    const next = [...list.slice(0, i), ...parts, ...list.slice(i + 1)]
-    const delta = parts.length - 1
-    return { list: next, shift: (j) => (j > i ? j + delta : j) }
+  const shownOrder = (list: string[]) => {
+    const all = list.map((_, i) => i)
+    return inline ? footnotesLast(all, (i) => list[i]) : all
+  }
+  const order = shownOrder(blocks)
+
+  /** 结束段内编辑并整理（空段删除，段内空行拆段）。 */
+  const finishEditing = () => {
+    if (!active) return { blocks, order, map: (p: Point) => p }
+    const r = settleRow(blocks, active.index)
+    if (r.blocks !== blocks) { setBlocks(r.blocks); emit(r.blocks) }
+    setActive(null)
+    return { blocks: r.blocks, order: shownOrder(r.blocks), map: r.map }
   }
 
   const activate = (j: number, caret: number) => {
     if (active?.index === j) return
-    let list = blocks
-    let target = j
-    if (active) {
-      const r = settle(blocks, active.index)
-      list = r.list
-      target = r.shift(j)
-      if (list !== blocks) { setBlocks(list); emit(list) }
+    selection.clear()
+    let target: Point = { row: j, off: caret }
+    if (active) target = finishEditing().map({ row: j, off: Math.max(0, caret) })
+    setActive({ index: target.row, caret: caret < 0 ? caret : target.off })
+    if (!aligned) requestAnimationFrame(() => previewCol.current?.querySelector(`[data-row="${target.row}"]`)?.scrollIntoView({ block: 'start', behavior: 'smooth' }))
+  }
+  const scrollToRow = (j: number) => requestAnimationFrame(() => wrap.current?.querySelector(`[data-src="${j}"]`)?.scrollIntoView({ block: 'nearest' }))
+
+  /** 结构性改动（跨段删改、合并）之后：记历史、写回、光标落在指定处。 */
+  const restructure = (next: string[], caret: Point, before: Cursor) => {
+    if (next !== blocks) {
+      record(before)
+      setBlocks(next)
+      emit(next)
     }
-    setActive({ index: target, caret })
-    if (!aligned) requestAnimationFrame(() => previewCol.current?.querySelector(`[data-row="${target}"]`)?.scrollIntoView({ block: 'start', behavior: 'smooth' }))
+    setActive({ index: caret.row, caret: caret.off })
+    setGeneration((g) => g + 1)
+    scrollToRow(caret.row)
   }
 
-  const move = (dir: -1 | 1) => {
-    if (!active) return
-    const order = blocks.map((_, i) => i)
-    const shown = inline ? footnotesLast(order, (i) => blocks[i]) : order
-    const j = shown[shown.indexOf(active.index) + dir]
-    if (j === undefined) return
-    activate(j, dir === 1 ? 0 : -1)
-    requestAnimationFrame(() => wrap.current?.querySelector(`[data-src="${j}"]`)?.scrollIntoView({ block: 'nearest' }))
+  const selection = useRowSelection({
+    wrap, blocks, order,
+    editing: () => {
+      if (!active) return null
+      const at = view.current?.state.selection.main.anchor ?? blocks[active.index].length
+      return { row: active.index, off: at }
+    },
+    finishEditing,
+    edit: (at) => { activate(at.row, at.off); scrollToRow(at.row) },
+    replace: (sel: Sel, insert) => {
+      const from = sel.anchor.row
+      const r = replaceSelection(blocks, order, sel, insert)
+      restructure(r.blocks, r.caret, { index: from, caret: sel.anchor.off })
+    }
+  })
+
+  const edges: Edges = {
+    nav(dir) {
+      if (!active) return
+      const j = order[order.indexOf(active.index) + dir]
+      if (j === undefined) return
+      activate(j, dir === 1 ? 0 : -1)
+      scrollToRow(j)
+    },
+    merge(dir) {
+      if (!active) return
+      const row = dir < 0 ? active.index : order[order.indexOf(active.index) + 1]
+      if (row === undefined) return
+      const r = mergeUp(blocks, order, row)
+      if (r) restructure(r.blocks, r.caret, { index: active.index, caret: dir < 0 ? 0 : blocks[active.index].length })
+    },
+    extend(anchor, head, move) {
+      if (active) selection.extendFromEditor({ row: active.index, off: anchor }, { row: active.index, off: head }, move)
+    }
   }
 
-  // ── 跨段选择：未激活的段落是普通文本，可以像网页一样拖选多段；复制/剪切/删除/替换由这里接管 ──
-  const unseen = (b: string) => !!inline && isFootnoteBlock(b) && !isFootnoteBlock(blocks[span?.to.row ?? 0] ?? '')
-  const textOf = (sp: Span) => {
-    const { from, to } = sp
-    if (from.row === to.row) return blocks[from.row].slice(from.off, to.off)
-    return [blocks[from.row].slice(from.off), ...blocks.slice(from.row + 1, to.row).filter((b) => !unseen(b)), blocks[to.row].slice(0, to.off)].join('\n\n')
-  }
-  /** 用 insert 替换选中范围，合并成一段后在插入内容之后放光标。 */
-  const replaceSpan = (sp: Span, insert: string) => {
-    const { from, to } = sp
-    const merged = blocks[from.row].slice(0, from.off) + insert + blocks[to.row].slice(to.off)
-    const next = [...blocks.slice(0, from.row), merged, ...blocks.slice(from.row + 1, to.row).filter(unseen), ...blocks.slice(to.row + 1)]
-    record({ index: from.row, caret: from.off })
-    window.getSelection()?.removeAllRanges()
-    if (!merged.trim()) next.splice(from.row, 1)
-    setSpan(null)
-    setBlocks(next)
-    emit(next)
-    setActive(merged.trim() ? { index: from.row, caret: from.off + insert.length } : null)
-  }
   /** 结束编辑，回到渲染结果。 */
-  const close = () => {
-    if (!active) return
-    const r = settle(blocks, active.index)
-    if (r.list !== blocks) { setBlocks(r.list); emit(r.list) }
-    setActive(null)
-  }
-  const blocksRef = useRef({ blocks, active, textOf, replaceSpan, activate, travel, close })
-  blocksRef.current = { blocks, active, textOf, replaceSpan, activate, travel, close }
+  const close = () => void finishEditing()
+  const global = useRef({ active, travel, close, selectAll: selection.selectAll })
+  global.current = { active, travel, close, selectAll: selection.selectAll }
   useEffect(() => {
-    const inRows = (t: EventTarget | null) => t instanceof Node && !!wrap.current?.contains(t)
-    const inEditor = () => !!document.activeElement?.closest('.yi-row-cm')
     const onKey = (e: KeyboardEvent) => {
-      const c = blocksRef.current
+      if (!documentOwnsKeys()) return
+      const c = global.current
       const mod = e.metaKey || e.ctrlKey
-      // ⌘Z / ⇧⌘Z：整篇撤销与重做
+      const inEditor = !!document.activeElement?.closest('.yi-row-cm')
       if (mod && e.key.toLowerCase() === 'z') {
-        if (document.activeElement instanceof HTMLInputElement || document.activeElement instanceof HTMLTextAreaElement) return
+        // ⌘Z / ⇧⌘Z：整篇撤销与重做
         e.preventDefault()
         c.travel(!e.shiftKey)
-        return
-      }
-      // ⌘A：选中全部段落的源码（先结束正在编辑的段）
-      if (e.key === 'Escape' && inline && c.active && inEditor()) { c.close(); return }
-      if (mod && !inline && !e.shiftKey && e.key.toLowerCase() === 'a' && (inRows(e.target) || inRows(document.activeElement) || document.activeElement === document.body)) {
-        if (document.activeElement instanceof HTMLInputElement || document.activeElement instanceof HTMLTextAreaElement) return
+      } else if (isSelectAll(e)) {
+        // ⌘A：正在编辑时先选本段（交给编辑器），本段已经全选了再按一次选全文
+        const state = inEditor ? view.current?.state : undefined
+        if (state && !(state.selection.main.from === 0 && state.selection.main.to === state.doc.length)) return
         e.preventDefault()
-        if (c.active) { const r = settle(c.blocks, c.active.index); if (r.list !== c.blocks) { setBlocks(r.list); emit(r.list) } setActive(null) }
-        requestAnimationFrame(() => {
-          const pres = wrap.current?.querySelectorAll<HTMLElement>('[data-pre]')
-          if (!pres?.length) return
-          const range = document.createRange()
-          range.setStart(pres[0], 0)
-          range.setEnd(pres[pres.length - 1], pres[pres.length - 1].childNodes.length)
-          const sel = window.getSelection()
-          sel?.removeAllRanges(); sel?.addRange(range)
-        })
-        return
-      }
-      if (inEditor()) return
-      const sp = selectedSpan()
-      if (!sp || mod) return
-      if (e.key === 'Escape') { window.getSelection()?.removeAllRanges(); return }
-      if (e.key === 'Shift' || e.key === 'Meta' || e.key === 'Control' || e.key === 'Alt') return
-      e.preventDefault()
-      if (e.key === 'ArrowLeft' || e.key === 'ArrowUp') { window.getSelection()?.removeAllRanges(); c.activate(sp.from.row, sp.from.off); return }
-      if (e.key === 'ArrowRight' || e.key === 'ArrowDown') { window.getSelection()?.removeAllRanges(); c.activate(sp.to.row, sp.to.off); return }
-      if (e.key === 'Backspace' || e.key === 'Delete') c.replaceSpan(sp, '')
-      else if (e.key.length === 1 && !e.isComposing) c.replaceSpan(sp, e.key)
-      else c.replaceSpan(sp, '') // 输入法等：先清掉选中内容并把光标放好，再继续输入
+        e.stopPropagation()
+        c.selectAll()
+      } else if (e.key === 'Escape' && inline && c.active && inEditor) c.close()
     }
-    const onCopy = (e: ClipboardEvent) => {
-      const sp = selectedSpan()
-      if (!sp || inEditor() || !inRows(e.target) && !inRows(document.activeElement) && document.activeElement !== document.body) return
-      e.preventDefault()
-      e.clipboardData?.setData('text/plain', blocksRef.current.textOf(sp))
-    }
-    const onCut = (e: ClipboardEvent) => {
-      const sp = selectedSpan()
-      if (!sp || inEditor()) return
-      e.preventDefault()
-      e.clipboardData?.setData('text/plain', blocksRef.current.textOf(sp))
-      blocksRef.current.replaceSpan(sp, '')
-    }
-    const onPaste = (e: ClipboardEvent) => {
-      const sp = selectedSpan()
-      if (!sp || inEditor()) return
-      e.preventDefault()
-      blocksRef.current.replaceSpan(sp, e.clipboardData?.getData('text/plain') ?? '')
-    }
-    window.addEventListener('keydown', onKey)
-    document.addEventListener('copy', onCopy)
-    document.addEventListener('cut', onCut)
-    document.addEventListener('paste', onPaste)
-    return () => {
-      window.removeEventListener('keydown', onKey)
-      document.removeEventListener('copy', onCopy)
-      document.removeEventListener('cut', onCut)
-      document.removeEventListener('paste', onPaste)
-    }
-  }, [emit])
-
-  // 选区换成源码段落后，按源码偏移重新选上
-  useLayoutEffect(() => {
-    if (!span) return
-    const node = (row: number) => wrap.current?.querySelector(`[data-pre="${row}"]`)?.firstChild
-    const a = node(span.from.row)
-    const b = node(span.to.row)
-    if (a && b) window.getSelection()?.setBaseAndExtent(a, span.from.off, b, span.to.off)
-  }, [span])
-  useEffect(() => { if (active) setSpan(null) }, [active])
-  useEffect(() => setSpan(null), [text])
-
-  useEffect(() => {
-    if (!inline) return
-    /** 从正在编辑的段里往外拖：浏览器的选区出不了编辑器，这里接手。 */
-    let drag: { row: number; x: number; y: number; anchor: Point | null } | null = null
-    const down = (e: MouseEvent) => {
-      const el = (e.target as Element).closest?.('.yi-row-cm')?.closest<HTMLElement>('[data-block]')
-      drag = e.button === 0 && el && wrap.current?.contains(el) ? { row: Number(el.dataset.block), x: e.clientX, y: e.clientY, anchor: null } : null
-    }
-    const pointAt = (x: number, y: number) => document.caretRangeFromPoint(x, y)
-    const move = (e: MouseEvent) => {
-      if (!drag || !(e.buttons & 1)) return
-      const over = document.elementFromPoint(e.clientX, e.clientY)?.closest<HTMLElement>('[data-block]')
-      if (!drag.anchor) {
-        if (!over || Number(over.dataset.block) === drag.row) return
-        const view = EditorView.findFromDOM(wrap.current!.querySelector<HTMLElement>('.cm-editor')!)
-        if (!view) return
-        drag.anchor = { row: drag.row, off: view.state.selection.main.anchor }
-        const hit = pointAt(e.clientX, e.clientY)
-        const to = hit && renderedPoint(blocksRef.current.blocks, hit.startContainer, hit.startOffset, 'end')
-        if (!to) return void (drag.anchor = null)
-        ;(document.activeElement as HTMLElement | null)?.blur()
-        setActive(null)
-        const [from, end] = to.row > drag.anchor.row ? [drag.anchor, to] : [to, drag.anchor]
-        setSpan({ from, to: end })
-        return
-      }
-      e.preventDefault()
-      const hit = pointAt(e.clientX, e.clientY)
-      const to = hit && renderedPoint(blocksRef.current.blocks, hit.startContainer, hit.startOffset, 'end')
-      if (!to) return
-      const forward = to.row > drag.anchor.row || (to.row === drag.anchor.row && to.off >= drag.anchor.off)
-      setSpan(forward ? { from: drag.anchor, to } : { from: to, to: drag.anchor })
-    }
-    const up = () => {
-      const dragged = !!drag?.anchor
-      drag = null
-      // 等 click 处理完再换版面，否则被点的节点会先被换掉
-      window.setTimeout(() => {
-        const sel = window.getSelection()
-        if (!sel || sel.isCollapsed || !sel.rangeCount) return setSpan(null)
-        const r = sel.getRangeAt(0)
-        if (dragged || boundary(r.startContainer, r.startOffset) || !wrap.current?.contains(r.commonAncestorContainer)) return
-        const list = blocksRef.current.blocks
-        const from = renderedPoint(list, r.startContainer, r.startOffset, 'start')
-        const to = renderedPoint(list, r.endContainer, r.endOffset, 'end')
-        if (from && to && from.row < to.row) setSpan({ from, to })
-      })
-    }
-    document.addEventListener('mousedown', down)
-    document.addEventListener('mousemove', move)
-    document.addEventListener('mouseup', up)
-    return () => {
-      document.removeEventListener('mousedown', down)
-      document.removeEventListener('mousemove', move)
-      document.removeEventListener('mouseup', up)
-    }
+    window.addEventListener('keydown', onKey, true)
+    return () => window.removeEventListener('keydown', onKey, true)
   }, [inline])
 
+  // 查找跳到某段：结束编辑，让要标出匹配的那段是纯文本
+  useEffect(() => { if (reveal) { selection.clear(); close() } }, [reveal])
   const start = () => {
     setBlocks([''])
     history.typing = null
@@ -413,41 +305,43 @@ export function RowEditor({ docId, text, onChange, linked, history, inline }: { 
 
   const source = (text: string, i: number) =>
     active?.index === i ? (
-      <ActiveCell key={generation} value={text} caret={active.caret} onChange={(v, before) => edit(i, v, before)} onNav={move} />
+      <ActiveCell key={generation} value={text} caret={active.caret} viewRef={view} onChange={(v, before) => edit(i, v, before)} edges={edges} />
     ) : (
       <pre
         data-pre={i}
         className="yi-row-src cursor-text"
-        onMouseDown={() => { if (active) { const r = settle(blocks, active.index); if (r.list !== blocks) { setBlocks(r.list); emit(r.list) } setActive(null) } }}
-        onClick={(e) => { if (window.getSelection()?.isCollapsed !== false) activate(i, caretFromPoint(e.currentTarget, e.clientX, e.clientY)) }}
+        onClick={(e) => { if (!selection.justDragged()) activate(i, caretFromPoint(e.currentTarget, e.clientX, e.clientY)) }}
       >{text}</pre>
     )
 
   if (!blocks.length)
     return (
-      <div ref={wrap} className="flex h-full items-center justify-center">
+      <div ref={attach} className="flex h-full items-center justify-center">
         <button className="text-muted-foreground hover:text-foreground text-sm underline underline-offset-4" onClick={start}>文档是空的，点这里开始写</button>
       </div>
     )
 
   const lazy = '[content-visibility:auto] [contain-intrinsic-size:auto_6rem]'
   const rowCls = 'border-b border-dashed last:border-0 ' + lazy // 对齐模式：每段以虚线分隔；独立滚动时没有对齐关系，不画横线
+  // 阅读版式里被选中的段落显示源码
+  const covered = new Set(selection.sel ? orderedRange(order, selection.sel).rows : [])
   if (inline)
     return (
-      <div ref={wrap} className="yi-inline h-full overflow-auto" onClick={(e) => { if (e.target === e.currentTarget) close() }}>
+      <div ref={attach} className="yi-inline h-full overflow-auto" onClick={(e) => { if (e.target === e.currentTarget && !selection.justDragged()) close() }}>
+        {selection.element}
         <div className="mx-auto max-w-3xl px-6 py-6">
-          {footnotesLast(blocks.map((b, i) => ({ b, i })), (x) => x.b).map(({ b, i }) => (
+          {order.map((i) => (
             <div
               key={i}
               data-src={i}
               data-block={i}
               className={cn('cursor-text rounded-md px-2 py-2', lazy, active?.index === i && '[content-visibility:visible]')}
               onClick={(e) => {
-                if (active?.index === i || (e.target as HTMLElement).closest('a') || window.getSelection()?.isCollapsed === false) return
+                if (active?.index === i || selection.justDragged() || (e.target as HTMLElement).closest('a') || window.getSelection()?.isCollapsed === false) return
                 activate(i, -1)
               }}
             >
-              {active?.index === i || (span && i >= span.from.row && i <= span.to.row && !unseen(b)) ? source(b, i) : <Preview docId={docId} text={b} />}
+              {active?.index === i || reveal?.row === i || covered.has(i) ? source(blocks[i], i) : <Preview docId={docId} text={blocks[i]} />}
             </div>
           ))}
           <div className="h-24" />
@@ -456,7 +350,8 @@ export function RowEditor({ docId, text, onChange, linked, history, inline }: { 
     )
 
   return (
-    <div ref={wrap} className="relative h-full" {...columnSelect}>
+    <div ref={attach} className="relative h-full" {...columnSelect}>
+      {selection.element}
       {!narrow && <SplitHandle split={split} />}
       {aligned ? (
         <div className="h-full overflow-auto">
@@ -470,7 +365,7 @@ export function RowEditor({ docId, text, onChange, linked, history, inline }: { 
                   <div data-src={i} data-col="a" className="min-w-0 px-6 py-4">{source(b, i)}</div>
                 </>
               )}
-              <div data-col="b" className={cn('cursor-text', narrow ? 'border-t border-dashed py-4 pr-4 pl-12' : 'border-l px-6 py-4')} onClick={() => { if (window.getSelection()?.isCollapsed !== false) activate(i, -1) }}>
+              <div data-col="b" className={cn('cursor-text', narrow ? 'border-t border-dashed py-4 pr-4 pl-12' : 'border-l px-6 py-4')} onClick={() => { if (!selection.justDragged() && window.getSelection()?.isCollapsed !== false) activate(i, -1) }}>
                 <Preview docId={docId} text={b} />
               </div>
             </section>
@@ -490,7 +385,7 @@ export function RowEditor({ docId, text, onChange, linked, history, inline }: { 
           </div>
           <div ref={previewCol} data-col="b" className="min-h-0 overflow-auto border-l">
             {blocks.map((b, i) => (
-              <div key={i} data-row={i} className={cn('cursor-text px-6 py-4', lazy)} onClick={() => { if (window.getSelection()?.isCollapsed !== false) activate(i, -1) }}>
+              <div key={i} data-row={i} className={cn('cursor-text px-6 py-4', lazy)} onClick={() => { if (!selection.justDragged() && window.getSelection()?.isCollapsed !== false) activate(i, -1) }}>
                 <Preview docId={docId} text={b} />
               </div>
             ))}

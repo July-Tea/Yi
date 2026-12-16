@@ -5,7 +5,11 @@ import { markdown } from '@codemirror/lang-markdown'
 import { languages } from '@codemirror/language-data'
 import { sourceHighlight } from '@/lib/source-theme'
 import { Check, FileCode2, Loader2, PencilLine } from 'lucide-react'
-import { FindBar } from '@/components/find-bar'
+import { toast } from 'sonner'
+import { documentOwnsKeys, isSelectAll } from '@/lib/keys'
+import { footnotesLast } from '@shared/footnotes'
+import { splitParagraphs } from '@shared/paragraphs'
+import { FindBar, TOAST, type Change, type FindRequest, type Undo, type Unit } from '@/components/find-bar'
 import { Button } from '@/components/ui/button'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { Markdown } from '@/components/markdown'
@@ -34,15 +38,52 @@ export function DocumentView({ doc }: { doc: DocRecord }) {
   const [sourceMode, setSourceMode] = useState(() => localStorage.getItem('yi.sourceMode') === 'true')
   useEffect(() => localStorage.setItem('yi.sourceMode', String(sourceMode)), [sourceMode])
   const previewRef = useRef<HTMLDivElement>(null)
-  // 文档内查找：0 为关闭；每按一次 ⌘F 加一，让输入框重新全选
-  const [find, setFind] = useState(0)
+  // 文档内查找与替换：null 为关闭
+  const [find, setFind] = useState<FindRequest | null>(null)
+  const [replaceOpen, setReplaceOpen] = useState(false)
+  // 查找要求某段以源码显示，好精确标出匹配处
+  // （带上当时的版面标记：换了页签或收起替换后自动作废）
+  const [revealed, setReveal] = useState<{ row: number; layout: string } | null>(null)
+  const layout = useRef('')
+  const onReveal = useCallback((row: number | null) => setReveal(row === null ? null : { row, layout: layout.current }), [])
+  const closeFind = useCallback(() => { setFind(null); setReveal(null) }, [])
   const content = useRef<HTMLDivElement>(null)
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (!(e.metaKey || e.ctrlKey) || e.shiftKey || e.key.toLowerCase() !== 'f') return
+      // 按住 ⌥ 时 e.key 是别的字符，看物理键位
+      if (!(e.metaKey || e.ctrlKey) || e.shiftKey || (e.altKey ? e.code !== 'KeyF' : e.key.toLowerCase() !== 'f')) return
       e.preventDefault()
       e.stopPropagation() // 不让编辑器弹出它自带的查找框
-      setFind((n) => n + 1)
+      // 跨段选区的文字在代理框里
+      const held = document.activeElement
+      const picked = held instanceof HTMLTextAreaElement && 'selection' in held.dataset ? held.value : (window.getSelection()?.toString() ?? '')
+      setFind((f) => ({ n: (f?.n ?? 0) + 1, seed: picked.includes('\n') || picked.length > 200 ? '' : picked }))
+      if (e.altKey) {
+        setReplaceOpen(true)
+        setMode((m) => (m === 'preview' ? 'edit' : m)) // 预览只读，替换在编辑页做
+      }
+    }
+    window.addEventListener('keydown', onKey, true)
+    return () => window.removeEventListener('keydown', onKey, true)
+  }, [])
+  // ⌘A：预览页选正文，纯源码选编辑器全文（阅读版式、编辑页、对照页各自处理）
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (!isSelectAll(e) || !documentOwnsKeys()) return
+      const root = content.current
+      const source = root?.querySelector<HTMLElement>('.yi-editor:not(.yi-row-cm) .cm-editor')
+      const view = source ? EditorView.findFromDOM(source) : null
+      if (view) {
+        if (view.hasFocus) return
+        e.preventDefault()
+        view.focus()
+        view.dispatch({ selection: { anchor: 0, head: view.state.doc.length } })
+        return
+      }
+      const body = previewRef.current
+      if (!body?.firstElementChild) return
+      e.preventDefault()
+      window.getSelection()?.selectAllChildren(body.firstElementChild)
     }
     window.addEventListener('keydown', onKey, true)
     return () => window.removeEventListener('keydown', onKey, true)
@@ -120,6 +161,63 @@ export function DocumentView({ doc }: { doc: DocRecord }) {
     timer.current = window.setTimeout(() => void flush(), 800)
   }
 
+  // ── 查找替换的对象 ──
+  const replacing = !!find && replaceOpen && mode !== 'preview'
+  const rawSource = mode === 'source' && sourceMode
+  // 编辑页一直按源码找（替换要改的就是它，也免得左右两栏各数一遍）；阅读版式与对照页展开替换后才换成源码
+  const byBlock = !!find && text !== null && (mode === 'edit' || (replacing && mode === 'source' && !rawSource))
+  const byRow = replacing && mode === 'pair'
+  const units = useMemo<Unit[] | null>(() => {
+    if (byRow) {
+      const done = (pairs.rows ?? []).filter((r) => !r.verbatim && r.status === 'done' && r.translation)
+      return footnotesLast(done, (r) => r.source).map((r) => ({ key: r.index, text: r.translation! }))
+    }
+    if (!byBlock) return null
+    const list = splitParagraphs(text ?? '').map((t, key) => ({ key, text: t }))
+    return mode === 'source' ? footnotesLast(list, (u) => u.text) : list
+  }, [byRow, byBlock, pairs.rows, text, mode])
+  layout.current = `${mode}/${sourceMode}/${replacing}`
+  const reveal = revealed?.layout === layout.current ? revealed : null
+
+  const latest = useRef({ text, onChange, rows: pairs.rows })
+  latest.current = { text, onChange, rows: pairs.rows }
+  useEffect(() => () => { toast.dismiss(TOAST) }, [doc.id, file])
+
+  /** 改正文并记入段落编辑的撤销历史。 */
+  const replaceBlocks = (changes: Change[]): Undo => {
+    const before = latest.current.text ?? ''
+    const old = splitParagraphs(before)
+    const next = old.slice()
+    for (const c of changes) next[c.key] = c.text
+    const kept = next.filter((b) => b.trim())
+    const after = kept.length ? kept.join('\n\n') + '\n' : ''
+    const h = history.current
+    if (h.text !== before) Object.assign(h, newHistory())
+    const step = { blocks: old, active: null }
+    h.undo.push(step)
+    Object.assign(h, { redo: [], typing: null, text: after })
+    latest.current.onChange(after)
+    return () => {
+      if (latest.current.text !== after) return false
+      if (h.undo.at(-1) === step) h.undo.pop()
+      h.text = before
+      latest.current.onChange(before)
+      return true
+    }
+  }
+
+  const replaceRows = async (changes: Change[]): Promise<Undo> => {
+    const old = changes.map((c) => ({ key: c.key, text: latest.current.rows![c.key].translation! }))
+    for (const c of changes) await pairs.saveRow(c.key, c.text)
+    return async () => {
+      if (changes.some((c) => latest.current.rows?.[c.key]?.translation !== c.text)) return false
+      for (const c of old) await pairs.saveRow(c.key, c.text)
+      return true
+    }
+  }
+  const skipped = byRow ? pairs.stats.stale : 0
+  const note = byRow ? (pairs.running ? '翻译进行中，暂不能替换' : `只替换译文${skipped ? `，跳过 ${skipped} 段过时的` : ''}`) : undefined
+
   const extensions = useMemo(
     () => [
       markdown({ codeLanguages: languages }),
@@ -147,7 +245,7 @@ export function DocumentView({ doc }: { doc: DocRecord }) {
 
   return (
     <div className="flex h-full flex-col">
-      <div className="flex items-center gap-3 border-b px-4 py-2">
+      <div className="flex items-center gap-3 border-b px-4 py-2 select-none">
         <Tabs value={mode} onValueChange={(v) => setMode(v as Mode)}>
           <TabsList>
             {doc.hasPdf && <TabsTrigger value="source">原文</TabsTrigger>}
@@ -175,10 +273,20 @@ export function DocumentView({ doc }: { doc: DocRecord }) {
         )}
       </div>
       <div className="relative min-h-0 flex-1">
-        {find > 0 && <FindBar root={content} focusKey={find} onClose={() => setFind(0)} />}
+        {find && (
+          <FindBar
+            root={content} request={find} units={byRow && pairs.running ? null : units} replacing={replacing} canReplace note={note}
+            onToggleReplace={() => {
+              setReplaceOpen(!replacing)
+              if (mode === 'preview') setMode('edit')
+            }}
+            onReplace={async (changes) => (mode === 'pair' ? replaceRows(changes) : replaceBlocks(changes))}
+            onReveal={onReveal} onClose={closeFind}
+          />
+        )}
         <div ref={content} className="h-full">
         {mode === 'pair' ? (
-          <PairView doc={doc} pairs={pairsView} linked={linked} />
+          <PairView doc={doc} pairs={pairsView} linked={linked} reveal={byRow ? reveal : null} />
         ) : text === null ? (
           <div className="space-y-3 p-8"><Skeleton className="h-6 w-1/2" /><Skeleton className="h-4 w-full" /><Skeleton className="h-4 w-5/6" /></div>
         ) : mode === 'source' ? (
@@ -188,11 +296,11 @@ export function DocumentView({ doc }: { doc: DocRecord }) {
             </ResizablePanel>
             <ResizableHandle withHandle />
             <ResizablePanel id="text" defaultSize="50%" minSize="25%">
-              {sourceMode ? <div className="h-full overflow-auto">{editor}</div> : <RowEditor inline docId={doc.id} text={text} onChange={onChange} linked={linked} history={history.current} />}
+              {sourceMode ? <div className="h-full overflow-auto">{editor}</div> : <RowEditor inline docId={doc.id} text={text} onChange={onChange} linked={linked} history={history.current} reveal={reveal} />}
             </ResizablePanel>
           </ResizablePanelGroup>
         ) : mode === 'edit' ? (
-          <RowEditor docId={doc.id} text={text} onChange={onChange} linked={linked} history={history.current} />
+          <RowEditor docId={doc.id} text={text} onChange={onChange} linked={linked} history={history.current} reveal={reveal} />
         ) : (
           preview
         )}

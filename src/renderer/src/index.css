@@ -211,6 +211,17 @@
 .yi-scrollbar:hover, .yi-scrollbar[data-active] { background: color-mix(in oklch, var(--foreground) 42%, transparent); }
 ::highlight(yi-find) { background-color: color-mix(in oklch, var(--warn) 35%, transparent); }
 ::highlight(yi-find-now) { background-color: var(--warn); color: var(--background); }
+/* 跨段选区：高亮自己画，输入由藏着的 textarea 接（打拼音时才显出来） */
+::highlight(yi-select) { background-color: color-mix(in oklch, var(--signal) 28%, transparent); }
+.yi-selection-proxy {
+  position: fixed; left: 0; top: 0; z-index: 40; width: 1px; height: 1px; padding: 0; border: 0; resize: none; overflow: hidden;
+  opacity: 0; pointer-events: none; white-space: pre; user-select: text;
+}
+.yi-selection-proxy[data-composing] {
+  opacity: 1; width: 16rem; height: 1.6rem; background: var(--popover); color: var(--foreground);
+  font: .875rem/1.6 ui-monospace, "SF Mono", Menlo, "PingFang SC", monospace; box-shadow: 0 1px 6px color-mix(in oklch, var(--foreground) 20%, transparent);
+}
+[data-dragging], [data-dragging] * { user-select: none !important; -webkit-user-select: none !important; }
 /* 不显示键盘聚焦框（编辑器的光标不受影响） */
 *:focus, *:focus-visible, .cm-editor.cm-focused { outline: none !important; }
 /* 双栏拖选：只选按下鼠标的那一栏 */

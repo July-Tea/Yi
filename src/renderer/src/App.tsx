@@ -106,7 +106,7 @@ export default function App() {
       <ResizableHandle />
       <ResizablePanel id="main" minSize={480}>
       <div {...getRootProps()} className="bg-background relative flex h-full min-w-0 flex-col overflow-hidden">
-        <header className="flex h-11 shrink-0 items-center gap-2 border-b px-3 [-webkit-app-region:drag]">
+        <header className="flex h-11 shrink-0 items-center gap-2 border-b px-3 select-none [-webkit-app-region:drag]">
           <h1 className="truncate text-sm font-medium">{active?.title ?? 'Yi'}</h1>
         </header>
         <div className="min-h-0 flex-1">

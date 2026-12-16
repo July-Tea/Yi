@@ -284,7 +284,7 @@ export function AppSidebar(props: Props) {
 
   return (
     <SidebarCtx.Provider value={ctx}>
-      <Sidebar collapsible="none" className="w-full">
+      <Sidebar collapsible="none" className="w-full select-none">
         <SidebarHeader className="gap-3 pt-12 [-webkit-app-region:drag]">
           <div className="flex gap-2 [-webkit-app-region:no-drag]">
             <Button className="flex-1" size="sm" onClick={props.onImportPdf}><Plus /> 导入 PDF</Button>
