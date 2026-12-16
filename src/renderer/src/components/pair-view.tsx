@@ -14,6 +14,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip
 import { cn } from '@/lib/utils'
 import { columnSelect, SplitHandle, useSplit } from '@/components/split'
 import { documentOwnsKeys, isSelectAll } from '@/lib/keys'
+import { useZoom, Zoomable, ZoomBadge, type Zoom } from '@/components/zoomable'
 
 function RowAction({ label, onClick, children }: { label: string; onClick(): void; children: React.ReactNode }) {
   return (
@@ -91,7 +92,7 @@ function TranslationCell({ row, docId, busy, asSource, onRetranslate, onSave }: 
 /** 窄于此宽度时，每段上下排列（原文在上、译文在下），不再左右并排。 */
 const NARROW = 720
 
-export function PairView({ doc, pairs, linked, reveal }: { doc: DocRecord; pairs: Pairs; linked: boolean; reveal: { row: number } | null }) {
+export function PairView({ doc, pairs, linked, reveal, zoom }: { doc: DocRecord; pairs: Pairs; linked: boolean; reveal: { row: number } | null; zoom: Zoom }) {
   const { rows, running, stats, start, saveRow } = pairs
   const wrap = useRef<HTMLDivElement>(null)
   const [width, setWidth] = useState(1000)
@@ -104,6 +105,10 @@ export function PairView({ doc, pairs, linked, reveal }: { doc: DocRecord; pairs
   }, [rows === null])
   const narrow = width < NARROW
   const split = useSplit()
+  // 不联动时两栏各放各的
+  const zoomA = useZoom()
+  const zoomB = useZoom()
+  useEffect(() => { zoomA.reset(); zoomB.reset() }, [linked, zoomA.reset, zoomB.reset])
   // ⌘A：选最后点过的那一栏（没点过就是译文栏），另一栏不参与复制
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -135,7 +140,9 @@ export function PairView({ doc, pairs, linked, reveal }: { doc: DocRecord; pairs
 
   return (
     <div ref={wrap} className="relative flex h-full flex-col" {...columnSelect}>
-      {!narrow && <SplitHandle split={split} />}
+      {/* 放大后分栏线和手柄对不上，先收起手柄 */}
+      {!narrow && zoom.zoom === 1 && (linked || (zoomA.zoom === 1 && zoomB.zoom === 1)) && <SplitHandle split={split} />}
+      {(linked || narrow) && <ZoomBadge zoom={zoom} />}
       <AnimatePresence>
         {running && (
           <motion.div className="absolute inset-x-0 top-0 z-10" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>
@@ -146,40 +153,46 @@ export function PairView({ doc, pairs, linked, reveal }: { doc: DocRecord; pairs
 
       {linked || narrow ? (
         // 联动：同一个滚动容器，段落逐行对齐，每段以虚线分隔；窄屏时原文在上、译文在下
-        <div className="min-h-0 flex-1 overflow-auto">
+        <Zoomable zoom={zoom} memory={`${doc.id}/pair`} className="min-h-0 flex-1">
           {ordered.map((row) => (
-            <section key={row.index} style={narrow ? undefined : split.rows} className={cn('border-b border-dashed last:border-0', narrow ? 'flex flex-col' : 'grid')}>
+            <section key={row.index} data-pos="" style={narrow ? undefined : split.rows} className={cn('border-b border-dashed last:border-0', narrow ? 'flex flex-col' : 'grid')}>
               {narrow ? (
                 <>
                   <div className="flex"><Gutter row={row} /><div data-col="a" className="min-w-0 flex-1 py-4 pr-4">{source(row)}</div></div>
-                  <div data-col="b" className="border-t border-dashed py-4 pr-4 pl-12">{translation(row)}</div>
+                  <div data-col="b" className="border-t border-dashed py-4 pr-10 pl-12">{translation(row)}</div>
                 </>
               ) : (
                 <>
                   <Gutter row={row} />
                   <div data-col="a" className="px-6 py-4">{source(row)}</div>
-                  <div data-col="b" className="border-l px-6 py-4">{translation(row)}</div>
+                  <div data-col="b" className="border-l py-4 pr-10 pl-6">{translation(row)}</div>
                 </>
               )}
             </section>
           ))}
           <div className="h-24" />
-        </div>
+        </Zoomable>
       ) : (
         // 独立：两栏各自滚动，互不影响
-        <div className="grid min-h-0 flex-1" style={split.columns}>
-          <div data-col="a" className="min-h-0 overflow-auto">
-            {ordered.map((row) => (
-              <div key={row.index} className="flex pr-6">
-                <Gutter row={row} />
-                <div className="min-w-0 flex-1 py-4">{source(row)}</div>
-              </div>
-            ))}
-            <div className="h-24" />
+        <div className="relative grid min-h-0 flex-1" style={split.columns}>
+          <div className="min-h-0 min-w-0">
+            <ZoomBadge zoom={zoomA} />
+            <Zoomable expandable zoom={zoomA} memory={`${doc.id}/pair-a`} data-col="a" className="h-full">
+              {ordered.map((row) => (
+                <div key={row.index} data-pos="" className="flex pr-6">
+                  <Gutter row={row} />
+                  <div className="min-w-0 flex-1 py-4">{source(row)}</div>
+                </div>
+              ))}
+              <div className="h-24" />
+            </Zoomable>
           </div>
-          <div data-col="b" className="min-h-0 overflow-auto border-l">
-            {ordered.map((row) => <div key={row.index} className="px-6 py-4">{translation(row)}</div>)}
-            <div className="h-24" />
+          <div className="min-h-0 min-w-0 border-l">
+            <ZoomBadge zoom={zoomB} />
+            <Zoomable expandable zoom={zoomB} memory={`${doc.id}/pair-b`} data-col="b" className="h-full">
+              {ordered.map((row) => <div key={row.index} data-pos="" className="py-4 pr-10 pl-6">{translation(row)}</div>)}
+              <div className="h-24" />
+            </Zoomable>
           </div>
         </div>
       )}

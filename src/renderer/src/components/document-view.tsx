@@ -1,10 +1,10 @@
-import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import CodeMirror from '@uiw/react-codemirror'
 import { EditorView } from '@codemirror/view'
 import { markdown } from '@codemirror/lang-markdown'
 import { languages } from '@codemirror/language-data'
 import { sourceHighlight } from '@/lib/source-theme'
-import { Check, FileCode2, Loader2, PencilLine } from 'lucide-react'
+import { Check, FileCode2, List, Loader2, PencilLine } from 'lucide-react'
 import { toast } from 'sonner'
 import { documentOwnsKeys, isSelectAll } from '@/lib/keys'
 import { footnotesLast } from '@shared/footnotes'
@@ -17,8 +17,13 @@ import { RowEditor, newHistory } from '@/components/row-editor'
 import { PdfViewer } from '@/components/pdf-viewer'
 import { PairView } from '@/components/pair-view'
 import { PairControls } from '@/components/pair-controls'
+import { useZoom, Zoomable, ZoomBadge } from '@/components/zoomable'
+import { HoverPreview } from '@/components/hover-preview'
+import { Lightbox } from '@/components/lightbox'
+import { Outline } from '@/components/outline'
 import { usePairs } from '@/hooks/use-pairs'
 import type { DocRecord } from '@shared/types'
+import { cn } from '@/lib/utils'
 import { useDefaultLayout } from 'react-resizable-panels'
 import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from '@/components/ui/resizable'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
@@ -48,6 +53,10 @@ export function DocumentView({ doc }: { doc: DocRecord }) {
   const onReveal = useCallback((row: number | null) => setReveal(row === null ? null : { row, layout: layout.current }), [])
   const closeFind = useCallback(() => { setFind(null); setReveal(null) }, [])
   const content = useRef<HTMLDivElement>(null)
+  const zoom = useZoom() // 预览页与翻译页共用
+  // 目录是否固定在右侧（不固定时悬停右缘展开）
+  const [outline, setOutline] = useState(() => localStorage.getItem('yi.outline') === 'true')
+  useEffect(() => localStorage.setItem('yi.outline', String(outline)), [outline])
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       // 按住 ⌥ 时 e.key 是别的字符，看物理键位
@@ -66,7 +75,7 @@ export function DocumentView({ doc }: { doc: DocRecord }) {
     window.addEventListener('keydown', onKey, true)
     return () => window.removeEventListener('keydown', onKey, true)
   }, [])
-  // ⌘A：预览页选正文，纯源码选编辑器全文（阅读版式、编辑页、对照页各自处理）
+  // ⌘A：预览页选正文，纯源码选编辑器全文（阅读版式、编辑页、翻译页各自处理）
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (!isSelectAll(e) || !documentOwnsKeys()) return
@@ -92,12 +101,34 @@ export function DocumentView({ doc }: { doc: DocRecord }) {
   const [linked, setLinked] = useState(() => localStorage.getItem('yi.linked') !== 'false')
   useEffect(() => localStorage.setItem('yi.linked', String(linked)), [linked])
   const pairs = usePairs(doc.id, doc.primary ?? file)
-  // 有译文（或正在翻译）才出现「对照」；没有时回落到编辑
+  // 有译文（或正在翻译）才出现「翻译」页签；没有时回落到编辑
   const hasPair = pairs.stats.done > 0 || pairs.stats.failed > 0 || pairs.running
   const modes = useMemo<Mode[]>(() => [...(doc.hasPdf ? (['source'] as const) : []), 'edit', 'preview', ...(hasPair ? (['pair'] as const) : [])], [doc.hasPdf, hasPair])
   const modesRef = useRef(modes)
   modesRef.current = modes
   const mode: Mode = modes.includes(pickedMode) ? pickedMode : 'edit'
+  useEffect(zoom.reset, [mode, zoom.reset]) // 换页从原大小看起
+  // 预览页可切到译文；还没译到的段落照原文显示
+  const [wantTranslated, setWantTranslated] = useState(() => localStorage.getItem('yi.previewTranslated') === 'true')
+  useEffect(() => localStorage.setItem('yi.previewTranslated', String(wantTranslated)), [wantTranslated])
+  const hasTranslation = !!pairs.rows?.some((r) => !r.verbatim && r.translation)
+  const showTranslated = wantTranslated && hasTranslation
+  const translated = useMemo(
+    () => (showTranslated ? pairs.rows!.map((r) => (r.status !== 'pending' && r.translation) || r.source).join('\n\n') : ''),
+    [showTranslated, pairs.rows]
+  )
+  // 两种语言长度不同，切换时按比例保住阅读位置
+  const scrollRatio = useRef<number | null>(null)
+  const toggleTranslated = () => {
+    const el = previewRef.current
+    if (el) scrollRatio.current = el.scrollTop / el.scrollHeight
+    setWantTranslated(!showTranslated)
+  }
+  useLayoutEffect(() => {
+    const el = previewRef.current
+    if (el && scrollRatio.current !== null) el.scrollTop = scrollRatio.current * el.scrollHeight
+    scrollRatio.current = null
+  }, [showTranslated])
   const pending = useRef<{ id: string; file: string; text: string } | null>(null)
   const timer = useRef<number>(undefined)
   const writing = useRef<Promise<unknown>>(Promise.resolve())
@@ -119,11 +150,11 @@ export function DocumentView({ doc }: { doc: DocRecord }) {
   // 段落编辑的撤销历史放在这里，切换页签后依然可用
   const history = useRef(newHistory())
 
-  // 「对照」与翻译都以磁盘上的最新内容分段：进入对照、翻译结束时先落盘再重读
+  // 翻译页、译文预览与翻译任务都以磁盘上的最新内容分段：进入时、翻译结束时先落盘再重读
   const { reload, running } = pairs
   useEffect(() => {
-    if (mode === 'pair' && !running) void flush().then(reload)
-  }, [mode, running, flush, reload])
+    if ((mode === 'pair' || (mode === 'preview' && wantTranslated)) && !running) void flush().then(reload)
+  }, [mode, wantTranslated, running, flush, reload])
   const pairsView = { ...pairs, start: async (indices?: number[]) => { await flush(); await reload(); await pairs.start(indices) } }
 
   // 文档或文件切换：先落盘未保存内容，再载入。
@@ -164,7 +195,7 @@ export function DocumentView({ doc }: { doc: DocRecord }) {
   // ── 查找替换的对象 ──
   const replacing = !!find && replaceOpen && mode !== 'preview'
   const rawSource = mode === 'source' && sourceMode
-  // 编辑页一直按源码找（替换要改的就是它，也免得左右两栏各数一遍）；阅读版式与对照页展开替换后才换成源码
+  // 编辑页一直按源码找（替换要改的就是它，也免得左右两栏各数一遍）；阅读版式与翻译页展开替换后才换成源码
   const byBlock = !!find && text !== null && (mode === 'edit' || (replacing && mode === 'source' && !rawSource))
   const byRow = replacing && mode === 'pair'
   const units = useMemo<Unit[] | null>(() => {
@@ -226,6 +257,13 @@ export function DocumentView({ doc }: { doc: DocRecord }) {
     ],
     []
   )
+  // 悬停预览按指针所在那一栏的语言找内容
+  const sourceBlocks = useMemo(() => splitParagraphs(text ?? ''), [text])
+  const previewBlocks = useMemo(() => (showTranslated ? splitParagraphs(translated) : sourceBlocks), [showTranslated, translated, sourceBlocks])
+  const pairBlocks = useMemo(() => (pairs.rows ?? []).map((r) => r.translation || r.source), [pairs.rows])
+  const pairSourceBlocks = useMemo(() => (pairs.rows ?? []).map((r) => r.source), [pairs.rows])
+  const blocksFor = (el: Element) => (mode === 'pair' ? (el.closest('[data-col="b"]') ? pairBlocks : pairSourceBlocks) : mode === 'preview' ? previewBlocks : sourceBlocks)
+  const readingMode = mode === 'preview' || mode === 'pair'
   const editor = (
     <CodeMirror
       value={text ?? ''}
@@ -238,8 +276,11 @@ export function DocumentView({ doc }: { doc: DocRecord }) {
     />
   )
   const preview = (
-    <div ref={previewRef} className="h-full overflow-auto">
-      <div className="mx-auto max-w-3xl px-8 py-8"><Markdown docId={doc.id}>{text ?? ''}</Markdown></div>
+    <div className="relative h-full">
+      <ZoomBadge zoom={zoom} />
+      <Zoomable ref={previewRef} zoom={zoom} memory={`${doc.id}/preview`} className="h-full">
+        <div className="reading-column px-12 py-8"><Markdown docId={doc.id}>{showTranslated ? translated : (text ?? '')}</Markdown></div>
+      </Zoomable>
     </div>
   )
 
@@ -251,7 +292,7 @@ export function DocumentView({ doc }: { doc: DocRecord }) {
             {doc.hasPdf && <TabsTrigger value="source">原文</TabsTrigger>}
             <TabsTrigger value="edit">编辑</TabsTrigger>
             <TabsTrigger value="preview">预览</TabsTrigger>
-            {hasPair && <TabsTrigger value="pair">对照</TabsTrigger>}
+            {hasPair && <TabsTrigger value="pair">翻译</TabsTrigger>}
           </TabsList>
         </Tabs>
         {mode !== 'pair' && (
@@ -259,20 +300,31 @@ export function DocumentView({ doc }: { doc: DocRecord }) {
             {save === 'saved' ? <><Check className="size-3" /> 已保存</> : <><Loader2 className="size-3 animate-spin" /> {save === 'saving' ? '保存中…' : '未保存'}</>}
           </span>
         )}
-        {mode === 'source' ? (
-          <Tooltip>
-            <TooltipTrigger asChild>
-              <Button size="icon" variant="outline" className="ml-auto size-8" aria-label={sourceMode ? '切换到阅读版式' : '切换到源码模式'} onClick={() => setSourceMode((r) => !r)}>
-                {sourceMode ? <PencilLine /> : <FileCode2 />}
-              </Button>
-            </TooltipTrigger>
-            <TooltipContent>{sourceMode ? '阅读版式（⌘E）' : '源码模式（⌘E）'}</TooltipContent>
-          </Tooltip>
-        ) : (
-        <PairControls pairs={pairsView} mode={mode} linked={linked} onLinkedChange={setLinked} onStarted={() => setMode('pair')} />
-        )}
+        <div className="ml-auto flex items-center gap-2">
+          {mode === 'source' ? (
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <Button size="icon" variant="outline" className="size-8" aria-label={sourceMode ? '切换到阅读版式' : '切换到源码模式'} onClick={() => setSourceMode((r) => !r)}>
+                  {sourceMode ? <PencilLine /> : <FileCode2 />}
+                </Button>
+              </TooltipTrigger>
+              <TooltipContent>{sourceMode ? '阅读版式（⌘E）' : '源码模式（⌘E）'}</TooltipContent>
+            </Tooltip>
+          ) : (
+          <PairControls pairs={pairsView} mode={mode} linked={linked} onLinkedChange={setLinked} onStarted={() => setMode('pair')} translated={showTranslated} onToggleTranslated={hasTranslation ? toggleTranslated : undefined} />
+          )}
+          {readingMode && (
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <Button size="icon" variant="outline" className={cn('size-8', outline && 'bg-accent')} aria-label="目录" aria-pressed={outline} onClick={() => setOutline((o) => !o)}><List /></Button>
+              </TooltipTrigger>
+              <TooltipContent>{outline ? '收起目录' : '固定目录'}</TooltipContent>
+            </Tooltip>
+          )}
+        </div>
       </div>
-      <div className="relative min-h-0 flex-1">
+      <div className="relative flex min-h-0 flex-1">
+      <div className="relative min-h-0 min-w-0 flex-1">
         {find && (
           <FindBar
             root={content} request={find} units={byRow && pairs.running ? null : units} replacing={replacing} canReplace note={note}
@@ -284,9 +336,9 @@ export function DocumentView({ doc }: { doc: DocRecord }) {
             onReveal={onReveal} onClose={closeFind}
           />
         )}
-        <div ref={content} className="h-full">
+        <div ref={content} className="yi-paper h-full">
         {mode === 'pair' ? (
-          <PairView doc={doc} pairs={pairsView} linked={linked} reveal={byRow ? reveal : null} />
+          <PairView doc={doc} pairs={pairsView} linked={linked} reveal={byRow ? reveal : null} zoom={zoom} />
         ) : text === null ? (
           <div className="space-y-3 p-8"><Skeleton className="h-6 w-1/2" /><Skeleton className="h-4 w-full" /><Skeleton className="h-4 w-5/6" /></div>
         ) : mode === 'source' ? (
@@ -306,6 +358,10 @@ export function DocumentView({ doc }: { doc: DocRecord }) {
         )}
         </div>
       </div>
+        {readingMode && text !== null && <Outline key={mode} root={content} pinned={outline} />}
+      </div>
+      <HoverPreview root={content} docId={doc.id} blocks={blocksFor} references={mode === 'pair' ? pairSourceBlocks : sourceBlocks} />
+      <Lightbox root={content} enabled={readingMode} />
     </div>
   )
 }

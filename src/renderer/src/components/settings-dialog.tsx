@@ -1,8 +1,9 @@
 import { useEffect, useMemo, useState, type CSSProperties, type ReactNode } from 'react'
 import { useTheme } from 'next-themes'
 import { toast } from 'sonner'
-import { Check, Info, SlidersHorizontal, Waypoints, X } from 'lucide-react'
+import { BookOpen, Check, Info, SlidersHorizontal, Waypoints, X } from 'lucide-react'
 import type { AppInfo, Settings } from '@shared/types'
+import { ReadingSettings } from '@/components/reading-settings'
 import logo from '../../../../logo/logo.svg'
 import { cn } from '@/lib/utils'
 import { Button } from '@/components/ui/button'
@@ -14,7 +15,7 @@ import { Switch } from '@/components/ui/switch'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 
-type Section = 'general' | 'services' | 'about'
+type Section = 'general' | 'reading' | 'services' | 'about'
 const languages = ['简体中文', '繁體中文', 'English', '日本語', '한국어', 'Français', 'Deutsch', 'Español']
 
 /* ── 版式：分组列表。组标题在上，组内每行「说明在左，控件在右」，行与行之间一条细线 ── */
@@ -166,11 +167,12 @@ export function SettingsDialog({ open, onOpenChange }: { open: boolean; onOpenCh
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent showCloseButton={false} className="h-[36rem] grid-rows-[minmax(0,1fr)] gap-0 overflow-hidden p-0 sm:max-w-[52rem]" aria-describedby={undefined}>
         <DialogTitle className="sr-only">设置</DialogTitle>
-        <DialogDescription className="sr-only">外观、翻译、文档库、服务密钥与关于</DialogDescription>
+        <DialogDescription className="sr-only">外观、阅读、翻译、文档库、服务密钥与关于</DialogDescription>
         <Tabs value={section} onValueChange={(v) => setSection(v as Section)} orientation="vertical" className="h-full min-h-0 gap-0">
           <TabsList variant="line" className="bg-muted/30 h-full! w-48 shrink-0 items-stretch justify-start gap-0.5 rounded-none border-r px-3 pt-6 pb-4">
             <h2 className="px-2.5 pb-4 text-left text-base font-semibold">设置</h2>
             {nav('general', '通用', SlidersHorizontal)}
+            {nav('reading', '阅读', BookOpen)}
             {nav('services', '服务', Waypoints)}
             <div className="flex-1" />
             {nav('about', '关于', Info)}
@@ -179,7 +181,7 @@ export function SettingsDialog({ open, onOpenChange }: { open: boolean; onOpenCh
           <div className="flex h-full min-h-0 min-w-0 flex-1 flex-col">
             {/* 固定标题栏：关闭按钮不再浮在滚动内容上；高度让标题与左侧「设置」对齐 */}
             <header className="flex items-center justify-between border-b px-8 pt-6 pb-3">
-              <h3 className="text-base font-semibold">{{ general: '通用', services: '服务', about: '关于' }[section]}</h3>
+              <h3 className="text-base font-semibold">{{ general: '通用', reading: '阅读', services: '服务', about: '关于' }[section]}</h3>
               <DialogClose asChild>
                 <Button variant="ghost" size="icon" className="text-muted-foreground hover:text-foreground -my-1 -mr-2 size-8" aria-label="关闭设置" title="关闭（Esc）"><X /></Button>
               </DialogClose>
@@ -221,6 +223,8 @@ export function SettingsDialog({ open, onOpenChange }: { open: boolean; onOpenCh
                     </Group>
                   </>
                 )}
+
+                {section === 'reading' && <ReadingSettings />}
 
                 {section === 'services' && (
                   <>
@@ -275,7 +279,7 @@ export function SettingsDialog({ open, onOpenChange }: { open: boolean; onOpenCh
               </div>
             </ScrollArea>
 
-            {section !== 'about' && (
+            {section !== 'about' && (section !== 'reading' || dirty) && (
               <footer className="flex items-center justify-between gap-2 border-t px-8 py-3">
                 <span className="text-muted-foreground text-xs">{dirty ? '有未保存的更改' : ''}</span>
                 <div className="flex gap-2">

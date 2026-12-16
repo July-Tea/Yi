@@ -4,7 +4,15 @@ import type { ConvertEvent, TranslateEvent, YiApi } from '@shared/types'
 const invoke = (channel: string, ...args: unknown[]) => ipcRenderer.invoke(channel, ...args)
 
 const api: YiApi = {
-  app: { info: () => invoke('app:info'), reveal: (what) => invoke('app:reveal', what) },
+  app: {
+    info: () => invoke('app:info'),
+    reveal: (what) => invoke('app:reveal', what),
+    onSmartZoom: (listener) => {
+      const handler = () => listener()
+      ipcRenderer.on('gesture:smartzoom', handler)
+      return () => ipcRenderer.removeListener('gesture:smartzoom', handler)
+    }
+  },
   settings: {
     get: () => invoke('settings:get'),
     set: (v) => invoke('settings:set', v),

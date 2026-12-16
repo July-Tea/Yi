@@ -123,7 +123,19 @@
   --font-serif: "Source Han Serif SC", "Noto Serif CJK SC", "Songti SC", "STSong", "Iowan Old Style", Georgia, serif;
 }
 
-/* 阅读排版：衬线、舒展行距、不超过约 40 个汉字的行宽 */
+/* 中文排版里只让本机西文衬线接管字母和数字：引号、破折号、省略号仍用中文字形 */
+@font-face { font-family: "Yi Latin Serif"; src: local("IowanOldStyle-Roman"), local("Charter-Roman"); unicode-range: U+0020-024F; }
+@font-face { font-family: "Yi Latin Serif"; font-weight: 600 900; src: local("IowanOldStyle-Bold"), local("Charter-Bold"); unicode-range: U+0020-024F; }
+@font-face { font-family: "Yi Latin Serif"; font-style: italic; src: local("IowanOldStyle-Italic"), local("Charter-Italic"); unicode-range: U+0020-024F; }
+@font-face { font-family: "Yi Latin Serif"; font-style: italic; font-weight: 600 900; src: local("IowanOldStyle-BoldItalic"), local("Charter-BoldItalic"); unicode-range: U+0020-024F; }
+
+/* 米黄纸张：只改正文区域的底色，深色模式不变 */
+:root[data-paper="warm"]:not(.dark) .yi-paper {
+  --background: oklch(0.968 0.018 88); --card: oklch(0.975 0.015 88); --muted: oklch(0.938 0.022 88);
+  --accent: oklch(0.93 0.024 88); --border: oklch(0.89 0.025 88); background: var(--background);
+}
+
+/* 阅读排版：字体、字号、行距、版心宽度由「设置 → 阅读」决定（lib/reading.ts） */
 .reading {
   /* 正文用前景色（原 prose-neutral 的灰 #404040 偏浅）；次要信息才用灰 */
   --tw-prose-body: var(--foreground); --tw-prose-headings: var(--foreground); --tw-prose-lead: var(--foreground);
@@ -135,8 +147,13 @@
   --tw-prose-invert-links: var(--foreground); --tw-prose-invert-quotes: var(--foreground); --tw-prose-invert-code: var(--foreground);
   --tw-prose-invert-counters: var(--muted-foreground); --tw-prose-invert-bullets: var(--muted-foreground);
   --tw-prose-invert-hr: var(--border); --tw-prose-invert-th-borders: var(--border); --tw-prose-invert-td-borders: var(--border);
-  font-family: var(--font-serif); font-size: 1rem; line-height: 1.85; }
-.reading :is(h1,h2,h3,h4) { font-family: var(--font-serif); line-height: 1.35; }
+  font-family: var(--reading-font-zh); font-size: var(--reading-size); line-height: var(--reading-leading);
+  /* 中英文、数字之间留一点空，相邻标点挤紧；只改显示 */
+  text-autospace: normal; text-spacing-trim: trim-start; }
+.reading:lang(en) { font-family: var(--reading-font-en); }
+.reading :is(pre, code) { text-autospace: no-autospace; }
+.reading :is(h1,h2,h3,h4) { font-family: inherit; line-height: 1.35; scroll-margin-top: 1rem; }
+.reading-column { max-width: var(--reading-width); margin-inline: auto; font-size: var(--reading-size); }
 .reading blockquote p::before, .reading blockquote p::after { content: none; }
 .reading blockquote { font-style: normal; font-weight: 400; }
 .reading > :first-child { margin-top: 0; }
@@ -150,9 +167,9 @@
 .reading > :last-child { margin-bottom: 0; }
 .reading img { margin-inline: auto; max-height: 28rem; object-fit: contain; }
 @media (prefers-reduced-motion: reduce) { * { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; } }
-.reading h1 { font-size: 1.35rem; font-weight: 600; margin: 0 0 0.5em; }
-.reading h2 { font-size: 1.2rem; font-weight: 600; margin: 1.1em 0 0.4em; }
-.reading h3 { font-size: 1.07rem; font-weight: 600; margin: 1em 0 0.35em; }
+.reading h1 { font-size: 1.35em; font-weight: 600; margin: 0 0 0.5em; }
+.reading h2 { font-size: 1.2em; font-weight: 600; margin: 1.1em 0 0.4em; }
+.reading h3 { font-size: 1.07em; font-weight: 600; margin: 1em 0 0.35em; }
 
 /* 编辑器与预览同底色：CodeMirror 主题只负责语法色，背景/边栏统一跟随应用主题 */
 .yi-editor .cm-editor,
@@ -171,7 +188,7 @@
 .reading :not(pre) > code::before, .reading :not(pre) > code::after { content: none; }
 .reading pre {
   background: var(--muted); color: var(--foreground); border-radius: .6rem; padding: .9rem 1.1rem;
-  font-size: .85rem; line-height: 1.6; font-family: ui-monospace, "SF Mono", Menlo, monospace;
+  font-size: .85em; line-height: 1.6; font-family: ui-monospace, "SF Mono", Menlo, monospace;
 }
 .reading pre code { background: none; padding: 0; font-size: inherit; color: inherit; }
 .reading a { color: var(--foreground); text-decoration: underline; text-underline-offset: .2em; text-decoration-color: color-mix(in oklch, var(--foreground) 40%, transparent); font-weight: 400; }
@@ -213,6 +230,22 @@
   background: color-mix(in oklch, var(--foreground) 22%, transparent);
 }
 .yi-scrollbar:hover, .yi-scrollbar[data-active] { background: color-mix(in oklch, var(--foreground) 42%, transparent); }
+/* 悬停浮窗里的正文：比页面小一号、更紧凑；图限高，好让题注同屏（.reading 的规则不分层，这里只能写 CSS） */
+[data-card-body] .reading { font-size: calc(var(--reading-size) * .875); line-height: 1.65; }
+[data-card-body] .reading img { max-height: 30vh; }
+[data-card-body] .reading p { margin: .5em 0; }
+[data-card-body] .reading > :first-child { margin-top: 0; }
+[data-card-body] .reading > :last-child { margin-bottom: 0; }
+[data-card-body] .reading blockquote { border: 0; padding: 0; margin: .5em 0; }
+[data-card-body] .reading :is(th, td) { padding: .3rem .5rem; }
+/* 跳转到达后的提示 */
+@keyframes yi-flash {
+  0%, 55% { background-color: color-mix(in oklab, var(--signal) 18%, transparent); box-shadow: 0 0 0 6px color-mix(in oklab, var(--signal) 18%, transparent); }
+  100% { background-color: transparent; box-shadow: 0 0 0 6px transparent; }
+}
+[data-flash] { animation: yi-flash 1.8s ease-out; border-radius: 3px; }
+::highlight(yi-ref) { background-color: color-mix(in oklch, var(--signal) 18%, transparent); }
+.reading sup[data-footnote] { cursor: pointer; }
 ::highlight(yi-find) { background-color: color-mix(in oklch, var(--warn) 35%, transparent); }
 ::highlight(yi-find-now) { background-color: var(--warn); color: var(--background); }
 /* 跨段选区：高亮自己画，输入由藏着的 textarea 接（打拼音时才显出来） */

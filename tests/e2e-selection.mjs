@@ -524,16 +524,16 @@ await test('预览页 ⌘A：只选正文', async () => {
   for (const focus of [() => page.evaluate(() => document.activeElement?.blur()), () => page.click('role=tab[name="预览"]')]) {
     await focus(); await press('Meta+a')
     const text = await native()
-    assert.ok(text.startsWith('Title one') && text.includes('Sixth paragraph tail') && !text.includes('导入') && !text.includes('对照') && !text.includes('已保存'), text)
+    assert.ok(text.startsWith('Title one') && text.includes('Sixth paragraph tail') && !text.includes('导入') && !text.includes('翻译') && !text.includes('已保存'), text)
   }
   await saved()
   assert.equal(file(), ORIGINAL)
 })
 
-// ───────────────────────── 对照页 ─────────────────────────
+// ───────────────────────── 翻译页 ─────────────────────────
 for (const layout of ['联动', '独立']) {
-  await test(`对照页（${layout}）⌘A：默认译文栏，点过原文栏就选原文`, async () => {
-    await open('对照')
+  await test(`翻译页（${layout}）⌘A：默认译文栏，点过原文栏就选原文`, async () => {
+    await open('翻译')
     if (layout === '独立') { await page.click('button[aria-label="联动滚动"]'); await wait(600) }
     await press('Meta+a')
     let text = await native()
@@ -549,8 +549,8 @@ for (const layout of ['联动', '独立']) {
     if (layout === '独立') { await page.click('button[aria-label="联动滚动"]'); await wait(300) }
   })
 }
-await test('对照页：编辑译文时 ⌘A 只选输入框', async () => {
-  await open('对照')
+await test('翻译页：编辑译文时 ⌘A 只选输入框', async () => {
+  await open('翻译')
   await page.locator('text=译文2').first().dblclick(); await page.waitForSelector('[data-col="b"] textarea'); await wait(300)
   await press('Meta+a')
   assert.equal(await page.evaluate(() => { const t = document.activeElement; return t.value.slice(t.selectionStart, t.selectionEnd) }), '译文2')

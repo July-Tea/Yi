@@ -67,8 +67,6 @@ export interface DocRecord {
   reviewCount?: string
   /** 正在单独重新复核 */
   reviewing?: boolean
-  /** 译文进度（可翻译段落） */
-  translated?: { done: number; total: number }
 }
 
 export interface ConvertEvent {
@@ -127,7 +125,12 @@ export interface AppInfo {
 }
 
 export interface YiApi {
-  app: { info(): Promise<AppInfo>; reveal(what: 'log' | 'config'): Promise<void> }
+  app: {
+    info(): Promise<AppInfo>
+    reveal(what: 'log' | 'config'): Promise<void>
+    /** 触控板双指轻点两下。 */
+    onSmartZoom(listener: () => void): () => void
+  }
   settings: { get(): Promise<Settings>; set(value: Settings): Promise<Settings>; pickLibraryDir(): Promise<string | null> }
   library: {
     list(): Promise<LibraryState>

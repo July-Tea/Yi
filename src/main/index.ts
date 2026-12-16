@@ -30,7 +30,15 @@ function createWindow() {
   mainWindow = win
   win.on('closed', () => (mainWindow = null))
   const wc = win.webContents
-  wc.on('did-finish-load', () => void wc.setVisualZoomLevelLimits(1, 1).catch(() => {}))
+  // 上限锁在 1 时，系统的捏合手势传不到页面。放开后由页面拦下，只放大阅读区，窗口本身不缩放
+  wc.on('did-finish-load', () => void wc.setVisualZoomLevelLimits(1, 3).catch(() => {}))
+  wc.on('input-event', (_e, input) => {
+    if (input.type === 'gesturePinchBegin') log.debug('捏合手势：系统已送达')
+    if (input.type === 'gestureDoubleTap') {
+      log.debug('智能缩放手势：系统已送达')
+      wc.send('gesture:smartzoom')
+    }
+  })
   // 渲染进程：控制台 warn/error、加载失败、无响应、崩溃都进日志（未捕获异常与未处理 rejection 也会出现在这里）
   wc.on('console-message', (e) => {
     const level = (e as unknown as { level: string | number }).level

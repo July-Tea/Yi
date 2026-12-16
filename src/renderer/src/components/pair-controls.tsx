@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Languages, Link2, Link2Off, Square } from 'lucide-react'
+import { ArrowLeftRight, Languages, Link2, Link2Off, Square } from 'lucide-react'
 import type { usePairs } from '@/hooks/use-pairs'
 import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
@@ -8,8 +8,8 @@ import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, 
 
 export type Pairs = ReturnType<typeof usePairs>
 
-/** 顶栏右侧：进度（仅对照页）、联动按钮（编辑/对照页）、翻译按钮（所有页，仅图标）。 */
-export function PairControls({ pairs, mode, linked, onLinkedChange, onStarted }: { pairs: Pairs; mode: 'pair' | 'edit' | 'preview'; linked: boolean; onLinkedChange(v: boolean): void; onStarted(): void }) {
+/** 顶栏右侧：进度（仅翻译页）、联动按钮（编辑/翻译页）、译文切换（预览页，有译文时）、翻译按钮（所有页，仅图标）。 */
+export function PairControls({ pairs, mode, linked, onLinkedChange, onStarted, translated, onToggleTranslated }: { pairs: Pairs; mode: 'pair' | 'edit' | 'preview'; linked: boolean; onLinkedChange(v: boolean): void; onStarted(): void; translated: boolean; onToggleTranslated?(): void }) {
   const { rows, language, running, stats, start, cancel } = pairs
   const [confirm, setConfirm] = useState(false)
   if (!rows?.length) return null
@@ -39,6 +39,15 @@ export function PairControls({ pairs, mode, linked, onLinkedChange, onStarted }:
             ? linked ? '联动滚动：左右按段落对齐、一起滚动（点击改为独立滚动）' : '独立滚动：两栏各自滚动，点击某段会让右侧跳到对应位置（点击改为联动）'
             : linked ? '联动滚动：按段落对齐（点击改为独立滚动）' : '独立滚动：两栏各自滚动（点击改为联动）'}
         </TooltipContent>
+      </Tooltip>}
+
+      {mode === 'preview' && onToggleTranslated && <Tooltip>
+        <TooltipTrigger asChild>
+          <Button size="icon" variant="outline" className={cn('size-8', translated && 'bg-accent')} aria-label="显示译文" aria-pressed={translated} onClick={onToggleTranslated}>
+            <ArrowLeftRight />
+          </Button>
+        </TooltipTrigger>
+        <TooltipContent>{translated ? '切换到原文' : '切换到译文'}</TooltipContent>
       </Tooltip>}
 
       <Tooltip>

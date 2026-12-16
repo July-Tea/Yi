@@ -9,6 +9,7 @@ import { ConvertStatus } from '@/components/convert-status'
 import { DeleteDialog, DeleteFolderDialog, NameDialog, type NameRequest } from '@/components/doc-dialogs'
 import { DocumentView } from '@/components/document-view'
 import { SettingsDialog } from '@/components/settings-dialog'
+import { useReadingKeys } from '@/hooks/use-reading-keys'
 import { Button } from '@/components/ui/button'
 import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from '@/components/ui/resizable'
 import { SidebarProvider } from '@/components/ui/sidebar'
@@ -27,6 +28,7 @@ export default function App() {
   const [deletingFolder, setDeletingFolder] = useState<FolderRecord | null>(null)
   const [deleting, setDeleting] = useState<DocRecord[]>([])
   const [configured, setConfigured] = useState(true)
+  useReadingKeys(useCallback(() => setSettingsOpen(true), []))
   const lastStage = useRef<Record<string, string>>({})
   useEffect(() => { void window.yi.settings.get().then((s) => setConfigured(!!(s.datalabKey && s.pipelineId && s.apiKey))) }, [settingsOpen])
   // 转换完成时若用户正停留在该文档，则刷新为可阅读状态；不抢走用户当前所在文档。

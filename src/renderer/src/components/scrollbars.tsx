@@ -11,7 +11,8 @@ type Axis = 'y' | 'x'
 
 const canScroll = (el: Element, axis: Axis) => {
   const extra = axis === 'y' ? el.scrollHeight - el.clientHeight : el.scrollWidth - el.clientWidth
-  return extra > 1 && /auto|scroll/.test(getComputedStyle(el)[axis === 'y' ? 'overflowY' : 'overflowX'])
+  // data-no-scrollbar：只靠滚轮或触控板滚的小浮层，不画滚动条
+  return extra > 1 && !el.hasAttribute('data-no-scrollbar') && /auto|scroll/.test(getComputedStyle(el)[axis === 'y' ? 'overflowY' : 'overflowX'])
 }
 
 const closest = (from: EventTarget | null, axis: Axis) => {

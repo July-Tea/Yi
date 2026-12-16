@@ -5,6 +5,8 @@ import 'react-pdf/dist/Page/TextLayer.css'
 import { Minus, Plus, ScanLine } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
+import { useReadingPosition } from '@/hooks/use-reading-position'
+import { SMART_ZOOM } from '@/lib/smart-zoom'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 
 pdfjs.GlobalWorkerOptions.workerSrc = workerUrl
@@ -12,6 +14,22 @@ pdfjs.GlobalWorkerOptions.workerSrc = workerUrl
 const MIN = 0.3
 const MAX = 5
 const SETTLE_MS = 140 // 手停下多久后，按最终倍率重绘一次
+
+/** 一页 PDF 里，横坐标 x 所在那一栏文字的左右边界（跨栏的标题行不参与）。 */
+function textColumn(page: Element | null, x: number): { l: number; r: number } | null {
+  if (!page) return null
+  const width = page.getBoundingClientRect().width
+  const runs = [...page.querySelectorAll('.textLayer span')].map((s) => s.getBoundingClientRect()).filter((r) => r.width && r.width < width * 0.6).sort((a, b) => a.left - b.left)
+  const columns: { l: number; r: number }[] = []
+  for (const r of runs) {
+    const last = columns[columns.length - 1]
+    if (last && r.left <= last.r + 4) last.r = Math.max(last.r, r.right)
+    else columns.push({ l: r.left, r: r.right })
+  }
+  // 页边的页码、竖排水印之类太窄，不当作一栏
+  const real = columns.filter((c) => c.r - c.l > width * 0.2)
+  return real.find((c) => x >= c.l && x <= c.r) ?? (real.length ? { l: real[0].l, r: real[real.length - 1].r } : null)
+}
 
 /** 懒渲染的一页：进入视口附近才绘制，其余用同尺寸占位，长文档也不卡。 */
 function LazyPage({ n, width, ratio, onVisible }: { n: number; width: number; ratio: number; onVisible(n: number): void }) {
@@ -50,6 +68,7 @@ export function PdfViewer({ docId }: { docId: string }) {
   const zoomRef = useRef(1)
   zoomRef.current = zoom
   const [current, setCurrent] = useState(1)
+  useReadingPosition(scroller, `${docId}/pdf`)
 
   useEffect(() => {
     let alive = true
@@ -85,6 +104,8 @@ export function PdfViewer({ docId }: { docId: string }) {
       const content = stage.current
       if (!e.ctrlKey || !content) return // 普通滚动交给浏览器；触控板双指捏合会以 ctrlKey 滚轮事件到达
       e.preventDefault()
+      if (!e.deltaY) return
+      el.style.overflowX = '' // 手动捏合：放开左右滑动
       const rect = el.getBoundingClientRect()
       let g = gesture.current
       if (!g) {
@@ -102,8 +123,31 @@ export function PdfViewer({ docId }: { docId: string }) {
       window.clearTimeout(g.timer)
       g.timer = window.setTimeout(commit, SETTLE_MS)
     }
+    // 双指轻点两下：适合宽度 ↔ 指尖所在的那一栏文字铺满
+    const onSmart = (e: Event) => {
+      if (gesture.current || !stage.current) return
+      const { x, y } = (e as CustomEvent<{ x: number; y: number }>).detail
+      const rect = el.getBoundingClientRect()
+      const from = zoomRef.current
+      const target = e.target as Element
+      let column = from === 1 ? textColumn(target.closest('[data-page]'), x) : null
+      // 点在跨栏的标题等长行上：以这一行为准，整行都要看得见
+      if (column && target.closest('.textLayer span')) {
+        const line = target.getBoundingClientRect()
+        column = { l: Math.min(column.l, line.left), r: Math.max(column.r, line.right) }
+      }
+      const next = from !== 1 ? 1 : Math.round(Math.min(2.2, Math.max(1.15, column ? (el.clientWidth - 24) / (column.r - column.l) : 1.6)) * 100) / 100
+      const ratio = next / from
+      const fits = !!column && (column.r - column.l) * ratio <= el.clientWidth - 8
+      // 横向对准那一栏的中线；放得下就锁住左右滑动
+      const mid = column ? (column.l + column.r) / 2 : x
+      anchor.current = { ox: mid - rect.left + el.scrollLeft, oy: y - rect.top + el.scrollTop, cx: el.clientWidth / 2, cy: y - rect.top, ratio }
+      el.style.overflowX = next !== 1 && fits ? 'hidden' : ''
+      setZoom(next)
+    }
+    el.addEventListener(SMART_ZOOM, onSmart)
     el.addEventListener('wheel', onWheel, { passive: false })
-    return () => el.removeEventListener('wheel', onWheel)
+    return () => { el.removeEventListener(SMART_ZOOM, onSmart); el.removeEventListener('wheel', onWheel) }
   }, [commit])
 
   // 提交新倍率后：清掉临时 transform，并让手指下的那一点保持在原处
@@ -120,8 +164,9 @@ export function PdfViewer({ docId }: { docId: string }) {
     if (label.current) label.current.textContent = `${Math.round(zoom * 100)}%`
   }, [zoom])
 
+  const unlock = () => { if (scroller.current) scroller.current.style.overflowX = '' }
   const width = Math.max(240, Math.round((box - 48) * zoom))
-  const step = (d: number) => setZoom((z) => Math.min(MAX, Math.max(MIN, Math.round((z + d) * 10) / 10)))
+  const step = (d: number) => { unlock(); setZoom((z) => Math.min(MAX, Math.max(MIN, Math.round((z + d) * 10) / 10))) }
 
   return (
     <div className="bg-muted/40 relative h-full">
@@ -158,9 +203,9 @@ export function PdfViewer({ docId }: { docId: string }) {
           <span className="text-muted-foreground px-3 text-xs tabular-nums">{current} / {pages}</span>
           <span className="bg-border mx-1 h-4 w-px" />
           <Tooltip><TooltipTrigger asChild><Button size="icon" variant="ghost" className="size-7 rounded-full" aria-label="缩小" disabled={zoom <= MIN} onClick={() => step(-0.1)}><Minus /></Button></TooltipTrigger><TooltipContent>缩小</TooltipContent></Tooltip>
-          <button ref={label} type="button" className="text-muted-foreground hover:text-foreground w-11 text-center text-xs tabular-nums" onClick={() => setZoom(1)} aria-label="适合宽度">100%</button>
+          <button ref={label} type="button" className="text-muted-foreground hover:text-foreground w-11 text-center text-xs tabular-nums" onClick={() => { unlock(); setZoom(1) }} aria-label="适合宽度">100%</button>
           <Tooltip><TooltipTrigger asChild><Button size="icon" variant="ghost" className="size-7 rounded-full" aria-label="放大" disabled={zoom >= MAX} onClick={() => step(0.1)}><Plus /></Button></TooltipTrigger><TooltipContent>放大</TooltipContent></Tooltip>
-          <Tooltip><TooltipTrigger asChild><Button size="icon" variant="ghost" className="size-7 rounded-full" aria-label="适合宽度" onClick={() => setZoom(1)}><ScanLine /></Button></TooltipTrigger><TooltipContent>适合宽度</TooltipContent></Tooltip>
+          <Tooltip><TooltipTrigger asChild><Button size="icon" variant="ghost" className="size-7 rounded-full" aria-label="适合宽度" onClick={() => { unlock(); setZoom(1) }}><ScanLine /></Button></TooltipTrigger><TooltipContent>适合宽度</TooltipContent></Tooltip>
         </div>
       )}
     </div>

@@ -1,7 +1,8 @@
 /** 源码段落（单个文本节点的 pre）里的光标几何。 */
 const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v))
 
-export const lineHeight = (el: Element) => parseFloat(getComputedStyle(el).lineHeight) || 22
+/** 屏幕像素：放大阅读时要乘上倍率，才能和 getBoundingClientRect 对得上。 */
+export const lineHeight = (el: Element) => (parseFloat(getComputedStyle(el).lineHeight) || 22) * ((el as { currentCSSZoom?: number }).currentCSSZoom ?? 1)
 
 /** 坐标 → 段内偏移；点在段落上方 / 下方分别算段首 / 段尾。 */
 export function offsetAt(pre: HTMLElement, x: number, y: number): number {

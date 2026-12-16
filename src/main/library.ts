@@ -5,7 +5,6 @@ import { createHash, randomUUID } from 'node:crypto'
 import type { DocRecord, DocStage, FolderRecord, LibraryState, PaperCard } from '@shared/types'
 import { getSettings } from './settings'
 import { nameTaken, sanitize, subtreeIds } from '@shared/tree'
-import { pairFiles } from './pairing'
 import { logger } from './log'
 
 const log = logger('library')
@@ -95,18 +94,6 @@ export async function listDocs(isActive: (id: string) => boolean): Promise<Libra
       stage = 'failed'
       error = error ?? '转换被中断，可重试。'
     }
-    let translated: DocRecord['translated']
-    const recordName = names.find((n) => n.endsWith('.yi.json'))
-    if (recordName) {
-      try {
-        const rec = JSON.parse(await readFile(join(folder, recordName), 'utf8'))
-        const sourceFile = files.find((f) => pairFiles(f).record === recordName)
-        const done = (rec.entries as unknown[]).filter(Boolean).length
-        if (sourceFile) translated = { done, total: Math.max(done, rec.total ?? rec.entries.length) }
-      } catch (e) {
-        log.warn(`翻译记录损坏，已忽略 ${id}/${recordName}: ${e}`)
-      }
-    }
     const updated = meta?.updated ?? (await stat(folder)).mtime.toISOString()
     out.push({
       id,
@@ -117,7 +104,6 @@ export async function listDocs(isActive: (id: string) => boolean): Promise<Libra
       files,
       primary: files[0],
       hasPdf: names.includes('00_original.pdf'),
-      translated,
       folder: meta?.folder,
       paper: meta?.paper,
       duplicateOf: meta?.duplicateOf,

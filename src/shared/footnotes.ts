@@ -16,7 +16,7 @@ export function renderableFragment(block: string): string {
         ? part
         : part
             .replace(/^\[\^([^\]\s]+)\]:[ \t]*/gm, '<sup>$1</sup> ')
-            .replace(/\[\^([^\]\s]+)\]/g, '<sup>$1</sup>')
+            .replace(/\[\^([^\]\s]+)\]/g, '<sup data-footnote="$1">$1</sup>')
     )
     .join('')
 }

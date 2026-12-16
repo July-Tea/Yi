@@ -10,7 +10,7 @@ describe('按段渲染的脚注', () => {
     expect(isFootnoteBlock('3 participants were excluded.')).toBe(false)
   })
   it('角标和注释改写成上标，代码里的不动', () => {
-    expect(renderableFragment('A claim.[^5] See `[^5]`.')).toBe('A claim.<sup>5</sup> See `[^5]`.')
+    expect(renderableFragment('A claim.[^5] See `[^5]`.')).toBe('A claim.<sup data-footnote="5">5</sup> See `[^5]`.')
     expect(renderableFragment('[^5]: Note text.')).toBe('<sup>5</sup> Note text.')
   })
   it('注释排到文末', () => {

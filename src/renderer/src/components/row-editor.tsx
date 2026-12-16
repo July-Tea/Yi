@@ -13,6 +13,7 @@ import { Markdown } from '@/components/markdown'
 import { sourceHighlight } from '@/lib/source-theme'
 import { cn } from '@/lib/utils'
 import { columnSelect, SplitHandle, useSplit } from '@/components/split'
+import { useZoom, Zoomable, ZoomBadge } from '@/components/zoomable'
 
 /** 窄于此宽度时，源码与预览上下排列，不再左右并排。 */
 const NARROW = 720
@@ -132,6 +133,7 @@ export function RowEditor({ docId, text, onChange, linked, history, inline, reve
   const previewCol = useRef<HTMLDivElement>(null)
   const [width, setWidth] = useState(1000)
   const [generation, setGeneration] = useState(0) // 撤销/重做后重建编辑器
+  const zoom = useZoom() // 只有阅读版式用得到
 
   useEffect(() => {
     if (history.text !== null && history.text !== text) Object.assign(history, newHistory())
@@ -327,9 +329,12 @@ export function RowEditor({ docId, text, onChange, linked, history, inline, reve
   const covered = new Set(selection.sel ? orderedRange(order, selection.sel).rows : [])
   if (inline)
     return (
-      <div ref={attach} className="yi-inline h-full overflow-auto" onClick={(e) => { if (e.target === e.currentTarget && !selection.justDragged()) close() }}>
+      <div className="h-full">
+        {/* 代理框是 fixed 定位，放在缩放层外面 */}
         {selection.element}
-        <div className="mx-auto max-w-3xl px-6 py-6">
+        <ZoomBadge zoom={zoom} />
+        <Zoomable expandable ref={attach} zoom={zoom} memory={`${docId}/source`} className="yi-inline h-full" onClick={(e) => { if ((e.target === e.currentTarget || (e.target as Element).hasAttribute('data-stage')) && !selection.justDragged()) close() }}>
+        <div className="reading-column px-6 py-6">
           {order.map((i) => (
             <div
               key={i}
@@ -346,6 +351,7 @@ export function RowEditor({ docId, text, onChange, linked, history, inline, reve
           ))}
           <div className="h-24" />
         </div>
+        </Zoomable>
       </div>
     )
 

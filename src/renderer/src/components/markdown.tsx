@@ -19,6 +19,7 @@ const schema = {
   attributes: {
     ...defaultSchema.attributes,
     code: [['className', /^language-./, 'math-inline', 'math-display']],
+    sup: [...(defaultSchema.attributes?.sup ?? []), 'dataFootnote'],
     '*': [...(defaultSchema.attributes?.['*'] ?? []), 'align']
   }
 }
@@ -36,8 +37,10 @@ function rehypeLines() {
 
 /** 带公式、表格与本地图片（yi-asset 协议）的 Markdown 渲染。 */
 export function Markdown({ docId, children, className, fragment }: { docId: string; children: string; className?: string; fragment?: boolean }) {
+  // 语言决定西文字体和标点的取法：汉字占一定比例就按中文排
+  const lang = (children.match(/[\u3400-\u9fff]/g)?.length ?? 0) > children.length * 0.08 ? 'zh-CN' : 'en'
   return (
-    <div className={cn('reading prose prose-neutral dark:prose-invert max-w-none', fragment && isFootnoteBlock(children) && 'footnote-def', className)}>
+    <div lang={lang} className={cn('reading prose prose-neutral dark:prose-invert max-w-none', fragment && isFootnoteBlock(children) && 'footnote-def', className)}>
       <ReactMarkdown
         remarkPlugins={[remarkGfm, remarkMath, remarkBreaks]}
         remarkRehypeOptions={{ footnoteLabel: '注释', footnoteLabelProperties: {} }}

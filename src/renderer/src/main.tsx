@@ -8,7 +8,12 @@ import { TooltipProvider } from '@/components/ui/tooltip'
 import { Button } from '@/components/ui/button'
 import { Toaster } from '@/components/ui/sonner'
 import App from './App'
+import '@/lib/reading' // 启动时套上阅读偏好
+import '@/lib/smart-zoom'
 import './index.css'
+
+// 捏合只放大阅读区（各阅读区自己处理）；别处一律拦下，整个窗口不跟着缩放
+window.addEventListener('wheel', (e) => { if (e.ctrlKey) e.preventDefault() }, { passive: false })
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
