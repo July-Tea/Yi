@@ -117,7 +117,7 @@ describe('真实例：Lu 的页底注释', () => {
 // Lu：图在图注与下一块之间被丢
 describe('真实例：Lu 的 Figure 1 与附录图', () => {
   const para = 'Employees creative ideas often do not receive positive assessments from managers and therefore are lost.'
-  const src = `# Title\n\n${para}\n\n**FIGURE 1**\n**Conceptual Model**\n\n![](assets/163688_img.jpg)\n\nNext paragraph that introduces the hypotheses of the study in several words.`
+  const src = `# Title\n\n${para}\n\n> **FIGURE 1**\n> **Conceptual Model**\n\n![](assets/163688_img.jpg)\n\nNext paragraph that introduces the hypotheses of the study in several words.`
   const lost = src.replace('![](assets/163688_img.jpg)\n\n', '')
   it('终审能看到缺图，补回后通过', () => {
     expect(formatProblems(lost, src).join()).toContain('![](assets/163688_img.jpg)')

@@ -130,7 +130,7 @@ export function verify(source: string, cleaned: string, opt: VerifyOptions = {})
   // 6) 带图注的图片不能丢：图注（Figure N / 图 N）前后 4 个段落内的图片，必须还在输出里。
   const blocks = source.split(/\n[ \t]*\n/).map((b) => b.trim())
   const imgOf = (b: string) => [...b.matchAll(/!\[[^\]]*\]\(([^)\s]+)\)/g)].map((m) => m[1])
-  const isCaption = (b: string) => /^(?:\*\*|#{1,6}\s*)?\s*(?:Figure|Fig\.?|图)\s*\d/i.test(b)
+  const isCaption = (b: string) => /^(?:>\s*)?(?:\*\*|#{1,6}\s*)?\s*(?:Figure|Fig\.?|图)\s*\d/i.test(b)
   const wanted = new Set<string>()
   blocks.forEach((b, i) => {
     if (!isCaption(b)) return

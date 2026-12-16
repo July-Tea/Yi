@@ -69,9 +69,16 @@ export function quoteRuns(md: string): number {
 }
 
 /** 全篇的格式要求与缺失内容（对照原始提取稿）。 */
+/** 题注开头：编号后紧跟标点、加粗收尾或换行，以此和正文里的「Table 1 shows …」区分开。 */
+const CAPTION = /^(?:\*\*|__)?\s*(?:Supplementary\s+|Appendix\s+)?(?:Figure|Fig\.|Table|Box|Algorithm|Scheme|Exhibit|图|表)\s*(?:[A-Z]\.?)?(?:\d+[a-z]?|[IVX]+\b)\s*(?:[.:：．]|\*\*|__|\n|$)/i
+const NOTE = /^[*_]*(?:Notes?|Source|注)[*_]*\s*[.:：]/i
+const unquote = (block: string) => block.replace(/^>[ \t]?/gm, '')
+const isFloatQuote = (block: string) => block.startsWith('>') && (CAPTION.test(unquote(block)) || NOTE.test(unquote(block)))
+
 export function formatProblems(md: string, raw: string): string[] {
   const problems: string[] = []
-  const front = frontOf(md)
+  // 题注的引用块不算文首引用块
+  const front = splitParagraphs(frontOf(md)).filter((b) => !isFloatQuote(b)).join('\n\n')
   if (!/^#[ \t]+\S/.test(md.trimStart())) problems.push('文档没有以一级标题（论文标题）开头')
   if (quoteRuns(front) > 1) problems.push(`文首有 ${quoteRuns(front)} 个引用块，只能有 1 个`)
   const headings = (rx: RegExp) => md.split('\n').filter((l) => rx.test(l)).length
@@ -86,6 +93,9 @@ export function formatProblems(md: string, raw: string): string[] {
   if (unmatched.length) problems.push(`脚注 ${unmatched.join('、')} 的角标和注释没有配对`)
   const loose = md.split('\n').filter((l) => /^<sup>\d{1,3}<\/sup>[ \t]+\S/.test(l)).length
   if (loose) problems.push(`还有 ${loose} 段页底注释没写成 [^n] 脚注`)
+
+  const bare = splitParagraphs(md).filter((b) => CAPTION.test(b))
+  if (bare.length) problems.push(`有 ${bare.length} 处图表题注没用 > 引用格式：${bare.slice(0, 3).map(excerpt).join(' ｜ ')}`)
 
   const source = verify(raw, md)
   if (source.images?.length) problems.push(`原稿里这些插图缺失：${source.images.map((u) => `![](${u})`).join(' ')}`)

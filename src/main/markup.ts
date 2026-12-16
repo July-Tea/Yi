@@ -19,7 +19,7 @@ function lines(text: string): string[] {
 }
 const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 const IMAGE = /^!\[[^\]]*\]\(([^\n]+)\)$/
-const CAPTION = /^(?:\*\*)?(Figure|Fig\.|Table|图|表)\s*(\d+)[.．:：](?:\*\*)?\s*(?:\.\s*)?/i
+const CAPTION = /^(?:>\s*)?(?:\*\*)?(Figure|Fig\.|Table|图|表)\s*(\d+)[.．:：](?:\*\*)?\s*(?:\.\s*)?/i
 
 function formatFloats(markdown: string): string {
   const blocks = markdown.split(/\n[ \t]*\n/)
@@ -29,7 +29,7 @@ function formatFloats(markdown: string): string {
       let end: number | null = null
       for (let cursor = index + 1; cursor < Math.min(index + 40, blocks.length); cursor++) {
         if (/^#/.test(blocks[cursor])) break
-        if (/^(?:\*\*)?(?:Figure|Fig\.|图)\s*\d+[.．:：]/i.test(blocks[cursor])) {
+        if (/^(?:>\s*)?(?:\*\*)?(?:Figure|Fig\.|图)\s*\d+[.．:：]/i.test(blocks[cursor])) {
           end = cursor
           break
         }
@@ -76,18 +76,18 @@ function formatFloats(markdown: string): string {
         continue
       }
       end++
-    } else if (/^(?:\*\*)?(?:Table|表)\s*\d+[.．:：]/i.test(blocks[index])) {
+    } else if (/^(?:>\s*)?(?:\*\*)?(?:Table|表)\s*\d+[.．:：]/i.test(blocks[index])) {
       end = index + 1
       while (
         end < blocks.length &&
-        /^(?:\||<table|(?:\*\*)?(?:Table|表)\s*\d+[.．:：]|\(Continued\)|Note[:.]|Source[:.])/i.test(blocks[end])
+        /^(?:\||<table|(?:>\s*)?(?:(?:\*\*)?(?:Table|表)\s*\d+[.．:：]|\(Continued\)|Note[:.]|Source[:.]))/i.test(blocks[end])
       )
         end++
     } else {
       index++
       continue
     }
-    while (end < blocks.length && /^(?:Note|Source)[:.]/i.test(blocks[end])) end++
+    while (end < blocks.length && /^(?:>\s*)?(?:Note|Source)[:.]/i.test(blocks[end])) end++
     const previous = start ? blocks[start - 1] : ''
     if (
       start &&
