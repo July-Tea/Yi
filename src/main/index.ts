@@ -14,6 +14,9 @@ const log = logger('app')
 const ipcLog = logger('ipc')
 protocol.registerSchemesAsPrivileged([{ scheme: 'yi-asset', privileges: { standard: true, secure: true, supportFetchAPI: true } }])
 
+/** 用户看得见的主窗口。复核时另有渲染 PDF 的隐藏窗口，不能拿窗口总数来判断。 */
+let mainWindow: BrowserWindow | null = null
+
 function createWindow() {
   const win = new BrowserWindow({
     width: 1280,
@@ -24,6 +27,8 @@ function createWindow() {
     trafficLightPosition: { x: 16, y: 16 },
     webPreferences: { preload: join(__dirname, '../preload/index.js'), sandbox: true, contextIsolation: true }
   })
+  mainWindow = win
+  win.on('closed', () => (mainWindow = null))
   const wc = win.webContents
   wc.on('did-finish-load', () => void wc.setVisualZoomLevelLimits(1, 1).catch(() => {}))
   // 渲染进程：控制台 warn/error、加载失败、无响应、崩溃都进日志（未捕获异常与未处理 rejection 也会出现在这里）
@@ -164,7 +169,7 @@ app.whenReady().then(async () => {
   // 「自动翻译」打开时，转换完成后接着翻译（默认关闭）。
   convert.onReady((id, file) => void translator.start(id, file, emitTranslate).catch((e) => log.warn(`自动翻译未启动 ${id}: ${e instanceof Error ? e.message : e}`)))
   createWindow()
-  app.on('activate', () => BrowserWindow.getAllWindows().length === 0 && createWindow())
+  app.on('activate', () => (mainWindow ? mainWindow.show() : createWindow()))
 })
 
 app.on('window-all-closed', () => process.platform !== 'darwin' && app.quit())
