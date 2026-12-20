@@ -173,8 +173,8 @@ export function SettingsDialog({ open, onOpenChange }: { open: boolean; onOpenCh
           <TabsList variant="line" className="bg-muted/30 h-full! w-48 shrink-0 items-stretch justify-start gap-0.5 rounded-none border-r px-3 pt-0 pb-3">
             <h2 className="-mx-3 mb-2 flex h-12 shrink-0 items-center border-b px-[1.375rem] text-left text-sm font-semibold">设置</h2>
             {nav('general', '通用', SlidersHorizontal)}
-            {nav('reading', '阅读', BookOpen)}
             {nav('services', '服务', Waypoints)}
+            {nav('reading', '阅读', BookOpen)}
             <div className="flex-1" />
             {nav('about', '关于', Info)}
           </TabsList>

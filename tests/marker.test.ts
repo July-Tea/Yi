@@ -241,6 +241,17 @@ describe('extractWithMarker', () => {
     expect(lines.join('|')).toContain('Fetching 30 files')
   })
 
+  it('正常结束后不留后台进程：它自己拉起又没关掉的子进程也会被结束', async () => {
+    for (let i = 0; i < 5; i++) {
+      const childFile = join(dir, `stray${i}.pid`)
+      const bin = script(`stray${i}`, `sleep 300 >/dev/null 2>&1 & echo $! > "${childFile}"; exit 0`)
+      const r = await run(bin, [])
+      expect(r.code).toBe(0)
+      await until(() => existsSync(childFile) && readFileSync(childFile, 'utf8').trim() !== '')
+      await until(() => !alive(Number(readFileSync(childFile, 'utf8'))))
+    }
+  })
+
   it('killAll：应用退出时结束所有还在跑的进程，包括它的子进程', async () => {
     for (let i = 0; i < 8; i++) {
       const pidFile = join(dir, `kill${i}.pid`)

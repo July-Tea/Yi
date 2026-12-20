@@ -167,6 +167,8 @@ export function run(command: string, args: string[], opts: RunOptions = {}): Pro
       reject(e)
     })
     child.once('close', (code) => {
+      // 正常结束也扫一遍：它拉起的推理服务等子进程若还留在这个进程组里，一并结束，不让它们常驻后台
+      signalGroup(child, 'SIGKILL')
       done()
       if (aborted) return reject(opts.signal?.reason ?? new Error('已取消'))
       if (timedOut) return reject(new Error(`运行超过 ${Math.round((opts.timeoutMs ?? TIMEOUT_MS) / 60000)} 分钟，已终止`))

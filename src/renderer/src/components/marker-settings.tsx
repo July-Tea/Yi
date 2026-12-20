@@ -243,7 +243,7 @@ export function ExtractSettings({ engine, onEngine, datalabReady, datalabRows, m
           <Row label="自备的 marker_single" hint="已经装过 Marker 时填它的路径；留空则使用 Yi 安装的那份。">
             <Input className="h-8 w-72" value={path} placeholder="例如 /opt/homebrew/bin/marker_single" onChange={(e) => onPath(e.target.value)} onBlur={() => void refresh()} />
           </Row>
-          <p className="text-muted-foreground px-4 py-2.5 text-xs leading-relaxed">首次转换会先下载模型。长文档按页分段处理，中断后重试会接着做。模型权重对个人和年收入低于 500 万美元的团队免费。</p>
+          <p className="text-muted-foreground px-4 py-2.5 text-xs leading-relaxed">首次转换会先下载模型。长文档按页分段处理，中断后重试会接着做。</p>
         </>
       )}
     </Group>
