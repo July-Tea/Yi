@@ -1,3 +1,4 @@
+import { memo, useMemo } from 'react'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import remarkMath from 'remark-math'
@@ -35,24 +36,26 @@ function rehypeLines() {
   }
 }
 
-/** 带公式、表格与本地图片（yi-asset 协议）的 Markdown 渲染。 */
-export function Markdown({ docId, children, className, fragment }: { docId: string; children: string; className?: string; fragment?: boolean }) {
+const remarkPlugins = [remarkGfm, remarkMath, remarkBreaks]
+const remarkRehypeOptions = { footnoteLabel: '注释', footnoteLabelProperties: {} }
+const rehypePlugins = [rehypeRaw, [rehypeSanitize, schema], rehypeLines, rehypeKatex] as NonNullable<React.ComponentProps<typeof ReactMarkdown>['rehypePlugins']>
+
+/** 带公式、表格与本地图片（yi-asset 协议）的 Markdown 渲染。内容没变就不重新解析：长文档里别处的状态变化（保存、翻译进度、缩放）不会再牵动每一段。 */
+export const Markdown = memo(function Markdown({ docId, children, className, fragment }: { docId: string; children: string; className?: string; fragment?: boolean }) {
   // 语言决定西文字体和标点的取法：汉字占一定比例就按中文排
-  const lang = (children.match(/[\u3400-\u9fff]/g)?.length ?? 0) > children.length * 0.08 ? 'zh-CN' : 'en'
+  const lang = useMemo(() => ((children.match(/[\u3400-\u9fff]/g)?.length ?? 0) > children.length * 0.08 ? 'zh-CN' : 'en'), [children])
+  const urlTransform = useMemo(
+    () => (url: string, key: string) =>
+      key === 'src' && isRelative(url)
+        ? `yi-asset://doc/${encodeURIComponent(docId)}/${url.split('/').map(encodeURIComponent).join('/')}`
+        : url,
+    [docId]
+  )
   return (
     <div lang={lang} className={cn('reading prose prose-neutral dark:prose-invert max-w-none', fragment && isFootnoteBlock(children) && 'footnote-def', className)}>
-      <ReactMarkdown
-        remarkPlugins={[remarkGfm, remarkMath, remarkBreaks]}
-        remarkRehypeOptions={{ footnoteLabel: '注释', footnoteLabelProperties: {} }}
-        rehypePlugins={[rehypeRaw, [rehypeSanitize, schema], rehypeLines, rehypeKatex]}
-        urlTransform={(url, key) =>
-          key === 'src' && isRelative(url)
-            ? `yi-asset://doc/${encodeURIComponent(docId)}/${url.split('/').map(encodeURIComponent).join('/')}`
-            : url
-        }
-      >
+      <ReactMarkdown remarkPlugins={remarkPlugins} remarkRehypeOptions={remarkRehypeOptions} rehypePlugins={rehypePlugins} urlTransform={urlTransform}>
         {fragment ? renderableFragment(children) : children}
       </ReactMarkdown>
     </div>
   )
-}
+})

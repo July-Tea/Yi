@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { toast } from 'sonner'
 import type { PairRow, TranslateEvent } from '@shared/types'
 
@@ -18,17 +18,31 @@ export function usePairs(id: string, file: string) {
   useEffect(() => {
     setRows(null)
     void load().catch(() => setRows([]))
-    return window.yi.translate.onEvent((e: TranslateEvent) => {
+    // 流式事件一帧只提交一次：长文档里每个事件都重排全部段落会卡
+    const queued = new Map<number, Partial<PairRow>>()
+    let frame = 0
+    const flush = () => {
+      frame = 0
+      if (!queued.size) return
+      const batch = new Map(queued)
+      queued.clear()
+      setRows((prev) => prev && prev.map((r) => (batch.has(r.index) ? { ...r, ...batch.get(r.index) } : r)))
+    }
+    const off = window.yi.translate.onEvent((e: TranslateEvent) => {
       if (e.id !== id || e.file !== file) return
       if (e.type === 'end') {
+        cancelAnimationFrame(frame)
+        flush()
         setRunning(false)
         if (e.saveError) toast.error('译文没有保存到磁盘', { description: e.saveError })
         else if (!e.cancelled) toast.success('翻译完成')
         return
       }
       setRunning(true)
-      setRows((prev) => prev && prev.map((r) => (r.index === e.row.index ? { ...r, ...e.row } : r)))
+      queued.set(e.row.index, { ...queued.get(e.row.index), ...e.row })
+      frame ||= requestAnimationFrame(flush)
     })
+    return () => { cancelAnimationFrame(frame); off() }
   }, [id, file, load])
 
   const stats = useMemo(() => {

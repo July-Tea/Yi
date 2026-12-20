@@ -1,9 +1,5 @@
-import { Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import CodeMirror from '@uiw/react-codemirror'
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { EditorView } from '@codemirror/view'
-import { markdown } from '@codemirror/lang-markdown'
-import { languages } from '@codemirror/language-data'
-import { sourceHighlight } from '@/lib/source-theme'
 import { Check, FileCode2, List, Loader2, PencilLine } from 'lucide-react'
 import { toast } from 'sonner'
 import { documentOwnsKeys, isSelectAll } from '@/lib/keys'
@@ -14,7 +10,6 @@ import { Button } from '@/components/ui/button'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { Markdown } from '@/components/markdown'
 import { RowEditor, newHistory } from '@/components/row-editor'
-import { PdfViewer } from '@/components/pdf-viewer'
 import { PairView } from '@/components/pair-view'
 import { PairControls } from '@/components/pair-controls'
 import { useZoom, Zoomable, ZoomBadge } from '@/components/zoomable'
@@ -28,6 +23,10 @@ import { useDefaultLayout } from 'react-resizable-panels'
 import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from '@/components/ui/resizable'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Skeleton } from '@/components/ui/skeleton'
+
+// PDF 渲染库很大，打开「原文」页时才加载
+const SourceEditor = lazy(() => import('@/components/source-editor').then((m) => ({ default: m.SourceEditor })))
+const PdfViewer = lazy(() => import('@/components/pdf-viewer').then((m) => ({ default: m.PdfViewer })))
 
 type Mode = 'source' | 'edit' | 'preview' | 'pair'
 type SaveState = 'saved' | 'dirty' | 'saving'
@@ -249,14 +248,6 @@ export function DocumentView({ doc }: { doc: DocRecord }) {
   const skipped = byRow ? pairs.stats.stale : 0
   const note = byRow ? (pairs.running ? '翻译进行中，暂不能替换' : `只替换译文${skipped ? `，跳过 ${skipped} 段过时的` : ''}`) : undefined
 
-  const extensions = useMemo(
-    () => [
-      markdown({ codeLanguages: languages }),
-      EditorView.lineWrapping,
-      sourceHighlight
-    ],
-    []
-  )
   // 悬停预览按指针所在那一栏的语言找内容
   const sourceBlocks = useMemo(() => splitParagraphs(text ?? ''), [text])
   const previewBlocks = useMemo(() => (showTranslated ? splitParagraphs(translated) : sourceBlocks), [showTranslated, translated, sourceBlocks])
@@ -264,17 +255,7 @@ export function DocumentView({ doc }: { doc: DocRecord }) {
   const pairSourceBlocks = useMemo(() => (pairs.rows ?? []).map((r) => r.source), [pairs.rows])
   const blocksFor = (el: Element) => (mode === 'pair' ? (el.closest('[data-col="b"]') ? pairBlocks : pairSourceBlocks) : mode === 'preview' ? previewBlocks : sourceBlocks)
   const readingMode = mode === 'preview' || mode === 'pair'
-  const editor = (
-    <CodeMirror
-      value={text ?? ''}
-      height="100%"
-      className="yi-editor h-full text-sm"
-      theme="none"
-      basicSetup={{ highlightActiveLine: false, highlightActiveLineGutter: false, foldGutter: false, syntaxHighlighting: false }}
-      extensions={extensions}
-      onChange={onChange}
-    />
-  )
+  const editor = <Suspense fallback={null}><SourceEditor value={text ?? ''} onChange={onChange} /></Suspense>
   const preview = (
     <div className="relative h-full">
       <ZoomBadge zoom={zoom} />

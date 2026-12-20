@@ -192,7 +192,14 @@ export function HoverPreview({ root, docId, blocks, references }: { root: RefObj
     }
     api.current.leave = leave
     api.current.hide = hide
+    // 指针事件比帧率密：每帧只做一次命中检测
+    let queued: PointerEvent | null = null
+    let frame = 0
     const move = (e: PointerEvent) => {
+      queued = e
+      frame ||= requestAnimationFrame(() => { frame = 0; if (queued) probe(queued); queued = null })
+    }
+    const probe = (e: PointerEvent) => {
       if (e.buttons) return
       const target = e.target as Element
       const hit = detect(e.clientX, e.clientY, target, latest.current.blocks, latest.current.references)
@@ -245,6 +252,7 @@ export function HoverPreview({ root, docId, blocks, references }: { root: RefObj
     document.addEventListener('scroll', scroll, true)
     window.addEventListener('keydown', key)
     return () => {
+      cancelAnimationFrame(frame)
       hide()
       el.removeEventListener('pointermove', move)
       el.removeEventListener('pointerleave', leave)

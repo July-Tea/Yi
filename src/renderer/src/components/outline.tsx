@@ -42,8 +42,14 @@ export function Outline({ root, pinned }: { root: RefObject<HTMLDivElement | nul
     const locate = () => {
       frame = 0
       const top = el.getBoundingClientRect().top + 96
+      // 标题按文档顺序排列，位置单调：二分查找，不必读每个标题的版面
+      let lo = 0
+      let hi = found.length - 1
       let i = 0
-      found.forEach((h, k) => { if (h.el.getBoundingClientRect().top < top) i = k })
+      while (lo <= hi) {
+        const mid = (lo + hi) >> 1
+        if (found[mid].el.getBoundingClientRect().top < top) { i = mid; lo = mid + 1 } else hi = mid - 1
+      }
       setActive(i)
     }
     const scan = () => { found = headings(el); setItems(found); locate() }

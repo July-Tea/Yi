@@ -1,16 +1,11 @@
-import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import CodeMirror from '@uiw/react-codemirror'
-import { EditorView } from '@codemirror/view'
-import { Prec } from '@codemirror/state'
-import { markdown } from '@codemirror/lang-markdown'
-import { languages } from '@codemirror/language-data'
+import { memo, useCallback, useEffect, useRef, useState } from 'react'
+import type { EditorView } from '@codemirror/view'
 import { footnotesLast } from '@shared/footnotes'
 import { splitParagraphs } from '@shared/paragraphs'
 import { joinBlocks, mergeUp, replaceSelection, settleRow, orderedRange, type Point, type Sel } from '@shared/rows'
 import { useRowSelection } from '@/components/row-selection'
 import { documentOwnsKeys, isSelectAll } from '@/lib/keys'
 import { Markdown } from '@/components/markdown'
-import { sourceHighlight } from '@/lib/source-theme'
 import { cn } from '@/lib/utils'
 import { columnSelect, SplitHandle, useSplit } from '@/components/split'
 import { useZoom, Zoomable, ZoomBadge } from '@/components/zoomable'
@@ -21,6 +16,17 @@ const NARROW = 720
 const Preview = memo(function Preview({ docId, text }: { docId: string; text: string }) {
   return <Markdown fragment docId={docId}>{text}</Markdown>
 })
+
+// 编辑器（CodeMirror 及语法库）很大：第一次点进某段时才加载
+type CellComponent = typeof import('@/components/active-cell').ActiveCell
+let loadedCell: CellComponent | null = null
+const cellLoading: Promise<void> = import('@/components/active-cell').then((m) => { loadedCell = m.ActiveCell })
+/** 不走 Suspense：没加载完时先显示同样排版的纯文本，加载完再同步换成编辑器，焦点和输入时序不受影响。 */
+function useCell(): CellComponent | null {
+  const [cell, setCell] = useState<CellComponent | null>(() => loadedCell)
+  useEffect(() => { if (!cell) void cellLoading.then(() => setCell(() => loadedCell)) }, [cell])
+  return cell
+}
 
 /** 段号 + 小圆点（正在编辑的段落亮起强调色）。 */
 function Gutter({ index, active }: { index: number; active: boolean }) {
@@ -33,74 +39,10 @@ function Gutter({ index, active }: { index: number; active: boolean }) {
 }
 
 /** 段落边上的按键要跨段处理。 */
-interface Edges {
+export interface Edges {
   nav(dir: -1 | 1): void
   merge(dir: -1 | 1): void
   extend(anchor: number, head: number, move: { key: string; alt: boolean; meta: boolean }): void
-}
-
-/** 正在编辑的那一段：真正的 CodeMirror，其余段落是同样排版的纯文本，点一下才切换。 */
-function ActiveCell({ value, caret, viewRef, onChange, edges }: { value: string; caret: number; viewRef: React.RefObject<EditorView | null>; onChange(v: string, caretBefore: number): void; edges: Edges }) {
-  const outer = useRef(edges)
-  outer.current = edges
-  const extensions = useMemo(
-    () => [
-      markdown({ codeLanguages: languages }),
-      EditorView.lineWrapping,
-      sourceHighlight,
-      Prec.highest(EditorView.domEventHandlers({
-        keydown: (e, view) => {
-          if (e.isComposing) return false
-          const meta = e.metaKey || e.ctrlKey
-          const sel = view.state.selection.main
-          const length = view.state.doc.length
-          if ((e.key === 'Backspace' || e.key === 'Delete') && sel.empty) {
-            const dir = e.key === 'Backspace' ? -1 : 1
-            if (sel.head !== (dir < 0 ? 0 : length)) return false
-            e.preventDefault()
-            outer.current.merge(dir)
-            return true
-          }
-          if (!/^Arrow(Up|Down|Left|Right)$/.test(e.key)) return false
-          const dir = e.key === 'ArrowUp' || e.key === 'ArrowLeft' ? -1 : 1
-          const upDown = e.key === 'ArrowUp' || e.key === 'ArrowDown'
-          // 光标在本段第一/最后一个视觉行（自动换行也算）时，↑↓ 才跨段
-          const onEdgeLine = () => {
-            const here = view.coordsAtPos(sel.head)
-            const edge = view.coordsAtPos(dir < 0 ? 0 : length)
-            return !!here && !!edge && (dir < 0 ? here.top <= edge.top + 2 : here.top >= edge.top - 2)
-          }
-          const atEnd = sel.head === (dir < 0 ? 0 : length)
-          if (e.shiftKey) {
-            if (!(upDown ? meta || onEdgeLine() : !meta && atEnd)) return false
-            e.preventDefault()
-            outer.current.extend(sel.anchor, sel.head, { key: e.key, alt: e.altKey, meta })
-            return true
-          }
-          if (meta || e.altKey || !sel.empty || !(upDown ? onEdgeLine() : atEnd)) return false
-          e.preventDefault()
-          outer.current.nav(dir)
-          return true
-        }
-      }))
-    ],
-    []
-  )
-  return (
-    <CodeMirror
-      value={value}
-      theme="none"
-      autoFocus
-      basicSetup={{ lineNumbers: false, foldGutter: false, highlightActiveLine: false, highlightActiveLineGutter: false, syntaxHighlighting: false, history: false, historyKeymap: false }}
-      className="yi-editor yi-row-cm"
-      extensions={extensions}
-      onChange={(v, update) => onChange(v, update.startState.selection.main.head)}
-      onCreateEditor={(v) => {
-        viewRef.current = v
-        v.dispatch({ selection: { anchor: Math.min(caret < 0 ? v.state.doc.length : caret, v.state.doc.length) } })
-      }}
-    />
-  )
 }
 
 /** 鼠标点在纯文本上的位置 → 字符偏移，让切换到编辑器后光标落在点击处。 */
@@ -131,9 +73,10 @@ export function RowEditor({ docId, text, onChange, linked, history, inline, reve
   const attach = useCallback((el: HTMLDivElement | null) => { wrap.current = el; setWrapEl(el) }, [])
   const view = useRef<EditorView | null>(null)
   const previewCol = useRef<HTMLDivElement>(null)
-  const [width, setWidth] = useState(1000)
+  const [narrow, setNarrow] = useState(false)
   const [generation, setGeneration] = useState(0) // 撤销/重做后重建编辑器
   const zoom = useZoom() // 只有阅读版式用得到
+  const Cell = useCell()
 
   useEffect(() => {
     if (history.text !== null && history.text !== text) Object.assign(history, newHistory())
@@ -151,11 +94,10 @@ export function RowEditor({ docId, text, onChange, linked, history, inline, reve
   useEffect(() => {
     const el = wrapEl
     if (!el) return
-    const ro = new ResizeObserver(([e]) => setWidth(e.contentRect.width))
+    const ro = new ResizeObserver(([e]) => setNarrow(e.contentRect.width < NARROW))
     ro.observe(el)
     return () => ro.disconnect()
   }, [wrapEl])
-  const narrow = width < NARROW
   const aligned = linked || narrow
   const split = useSplit()
 
@@ -307,7 +249,11 @@ export function RowEditor({ docId, text, onChange, linked, history, inline, reve
 
   const source = (text: string, i: number) =>
     active?.index === i ? (
-      <ActiveCell key={generation} value={text} caret={active.caret} viewRef={view} onChange={(v, before) => edit(i, v, before)} edges={edges} />
+      Cell ? (
+        <Cell key={generation} value={text} caret={active.caret} viewRef={view} onChange={(v, before) => edit(i, v, before)} edges={edges} />
+      ) : (
+        <pre data-pre={i} className="yi-row-src">{text}</pre>
+      )
     ) : (
       <pre
         data-pre={i}

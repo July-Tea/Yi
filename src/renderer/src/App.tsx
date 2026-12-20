@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
 import { AnimatePresence, motion } from 'motion/react'
 import { useDropzone } from 'react-dropzone'
 import { FileDown, FileUp, KeyRound } from 'lucide-react'
@@ -8,22 +8,36 @@ import { AppSidebar } from '@/components/app-sidebar'
 import { ConvertStatus } from '@/components/convert-status'
 import { DeleteDialog, DeleteFolderDialog, NameDialog, type NameRequest } from '@/components/doc-dialogs'
 import { DocumentView } from '@/components/document-view'
-import { SettingsDialog } from '@/components/settings-dialog'
 import { useReadingKeys } from '@/hooks/use-reading-keys'
 import { Button } from '@/components/ui/button'
 import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from '@/components/ui/resizable'
 import { SidebarProvider } from '@/components/ui/sidebar'
 import { useLibrary } from '@/hooks/use-library'
 
+const SettingsDialog = lazy(() => import('@/components/settings-dialog').then((m) => ({ default: m.SettingsDialog })))
+
 const SIDEBAR_MIN = 240
 const SIDEBAR_MAX = 420
 const SIDEBAR_KEY = 'yi.sidebar.width'
 const savedWidth = () => Math.min(SIDEBAR_MAX, Math.max(SIDEBAR_MIN, Number(localStorage.getItem(SIDEBAR_KEY)) || 280))
 
+let widthTimer = 0
+/** 拖动侧栏时每帧都会触发，停手后再写一次。 */
+let widthPending: number | null = null
+const writeWidth = () => { window.clearTimeout(widthTimer); if (widthPending !== null) localStorage.setItem(SIDEBAR_KEY, String(widthPending)); widthPending = null }
+const saveWidth = (px: number) => {
+  widthPending = px
+  window.clearTimeout(widthTimer)
+  widthTimer = window.setTimeout(writeWidth, 80)
+}
+window.addEventListener('pagehide', writeWidth)
+
 export default function App() {
   const { docs, folders, progress, refresh } = useLibrary()
   const [activeId, setActiveId] = useState<string | null>(null)
   const [settingsOpen, setSettingsOpen] = useState(false)
+  const [settingsEverOpen, setSettingsEverOpen] = useState(false)
+  useEffect(() => { if (settingsOpen) setSettingsEverOpen(true) }, [settingsOpen])
   const [nameRequest, setNameRequest] = useState<NameRequest | null>(null)
   const [deletingFolder, setDeletingFolder] = useState<FolderRecord | null>(null)
   const [deleting, setDeleting] = useState<DocRecord[]>([])
@@ -108,7 +122,7 @@ export default function App() {
   return (
     <SidebarProvider className="h-svh">
       <ResizablePanelGroup orientation="horizontal">
-      <ResizablePanel id="sidebar" defaultSize={savedWidth()} minSize={SIDEBAR_MIN} maxSize={SIDEBAR_MAX} groupResizeBehavior="preserve-pixel-size" onResize={(size) => localStorage.setItem(SIDEBAR_KEY, String(Math.round(size.inPixels)))}>
+      <ResizablePanel id="sidebar" defaultSize={savedWidth()} minSize={SIDEBAR_MIN} maxSize={SIDEBAR_MAX} groupResizeBehavior="preserve-pixel-size" onResize={(size) => saveWidth(Math.round(size.inPixels))}>
       <AppSidebar
         docs={docs} folders={folders} activeId={activeId} onSelect={setActiveId} onImportPdf={importPdf} onImportMarkdown={importMarkdown}
         onOpenSettings={() => setSettingsOpen(true)} onRename={renameDoc} onDelete={setDeleting} onReview={reviewDocs} onDismissReview={dismissReview}
@@ -122,8 +136,9 @@ export default function App() {
           <h1 className="truncate text-sm font-medium">{active?.title ?? 'Yi'}</h1>
         </header>
         <div className="min-h-0 flex-1">
-          <AnimatePresence mode="wait">
-            <motion.div key={active?.id ?? 'empty'} className="h-full" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: 0.15 }}>
+          {/* 不等旧页淡出：点击即换，新页淡入 */}
+          <>
+            <motion.div key={active?.id ?? 'empty'} className="h-full" initial={{ opacity: 0.3 }} animate={{ opacity: 1 }} transition={{ duration: 0.12 }}>
               {!active ? (
                 <div className="flex h-full flex-col items-center justify-center gap-4 text-center">
                   <FileUp className="text-muted-foreground size-10" />
@@ -149,7 +164,7 @@ export default function App() {
                 <p className="text-muted-foreground p-8 text-sm">该文档没有 Markdown 文件。</p>
               )}
             </motion.div>
-          </AnimatePresence>
+          </>
         </div>
         <AnimatePresence>
           {isDragActive && (
@@ -161,7 +176,8 @@ export default function App() {
       </div>
       </ResizablePanel>
       </ResizablePanelGroup>
-      <SettingsDialog open={settingsOpen} onOpenChange={setSettingsOpen} />
+      {/* 第一次打开设置时才加载 */}
+      {settingsEverOpen && <Suspense fallback={null}><SettingsDialog open={settingsOpen} onOpenChange={setSettingsOpen} /></Suspense>}
       <NameDialog request={nameRequest} onClose={() => setNameRequest(null)} />
       <DeleteFolderDialog folder={deletingFolder} docs={docs.filter((d) => d.folder === deletingFolder?.id).length} subfolders={folders.filter((f) => f.parent === deletingFolder?.id).length} onClose={() => setDeletingFolder(null)} onConfirm={async (id) => { await window.yi.library.removeFolder(id); setDeletingFolder(null); void refresh() }} />
       <DeleteDialog docs={deleting} onClose={() => setDeleting([])} onConfirm={async (ids) => { setDeleting([]); try { for (const id of ids) { await window.yi.library.remove(id); if (id === activeId) setActiveId(null) } } catch (e) { fail(e) } void refresh() }} />

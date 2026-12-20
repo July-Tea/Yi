@@ -110,9 +110,12 @@ export function Zoomable({ zoom: { zoom, setZoom }, memory, ref, className, expa
       if (level.current === 1 && !openingRef.current) setWidth(el.clientWidth)
     })
     ro.observe(el)
+    let paint = 0
     const commit = () => {
       const g = gesture.current
       if (!g) return
+      cancelAnimationFrame(paint)
+      paint = 0
       gesture.current = null
       const content = stage.current!
       content.style.transform = content.style.willChange = ''
@@ -139,7 +142,8 @@ export function Zoomable({ zoom: { zoom, setZoom }, memory, ref, className, expa
         content.style.willChange = 'transform'
       }
       g.scale = Math.min(MAX / level.current, Math.max(1 / level.current, g.scale * Math.exp(-e.deltaY * 0.01)))
-      content.style.transform = `scale(${g.scale})`
+      // 滚轮事件可能比帧率密：样式每帧只写一次
+      paint ||= requestAnimationFrame(() => { paint = 0; if (gesture.current) content.style.transform = `scale(${gesture.current.scale})` })
       window.clearTimeout(g.timer)
       g.timer = window.setTimeout(commit, SETTLE_MS)
     }
@@ -198,6 +202,7 @@ export function Zoomable({ zoom: { zoom, setZoom }, memory, ref, className, expa
     el.addEventListener('wheel', onWheel, { passive: false })
     return () => {
       ro.disconnect()
+      cancelAnimationFrame(paint)
       window.clearTimeout(gesture.current?.timer)
       window.clearTimeout(animating)
       el.removeEventListener(SMART_ZOOM, onSmart)

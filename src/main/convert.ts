@@ -14,8 +14,7 @@ import { chooseFolder } from './filing'
 import { Llm, configured } from './llm'
 import { localizeImageLinks } from './markup'
 import { PdfPages } from './pdfpages'
-import { reviewWithAgents, type AgentStat, type Pending } from './agent/review'
-import { runAgent } from './agent/run'
+import type { AgentStat, Pending } from './agent/review'
 import { agentOf, getSettings, markerHome } from './settings'
 import { clearChunkCache, extractWithMarker, hasLlama, needsLlama, resolveBinary } from './marker'
 import { stitch } from './stitch'
@@ -369,6 +368,8 @@ async function agentReview(id: string, markdown: string, raw: string, conf: Retu
   let pages: PdfPages | undefined
   try {
     pages = await PdfPages.open(id)
+    // Agent 依赖很重，第一次复核时才加载，不拖慢启动
+    const [{ reviewWithAgents }, { runAgent }] = await Promise.all([import('./agent/review'), import('./agent/run')])
     const reviewed = await reviewWithAgents(markdown, {
       conf,
       run: runAgent,

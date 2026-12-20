@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { memo, useCallback, useEffect, useRef, useState } from 'react'
 import { AnimatePresence, motion } from 'motion/react'
 import { AlertCircle, Pencil, RefreshCw } from 'lucide-react'
 import type { DocRecord, PairRow } from '@shared/types'
@@ -32,24 +32,24 @@ const dot: Record<PairRow['status'], string> = {
 }
 
 /** 左侧栏：段号 + 状态点（青灰＝已译，琥珀＝原文已改，红＝失败，空心灰＝未译）。 */
-function Gutter({ row }: { row: PairRow }) {
+const Gutter = memo(function Gutter({ row }: { row: PairRow }) {
   return (
     <div className="flex w-12 shrink-0 flex-col items-center gap-2 pt-5 select-none">
       <span className="text-muted-foreground/70 text-[11px] tabular-nums">{row.index + 1}</span>
       {!row.verbatim && <span className={cn('size-1.5 rounded-full', dot[row.status])} />}
     </div>
   )
-}
+})
 
-function TranslationCell({ row, docId, busy, asSource, onRetranslate, onSave }: {
-  row: PairRow; docId: string; busy: boolean; asSource: boolean; onRetranslate(): void; onSave(text: string): Promise<void>
+const TranslationCell = memo(function TranslationCell({ row, docId, busy, asSource, onRetranslate, onSave }: {
+  row: PairRow; docId: string; busy: boolean; asSource: boolean; onRetranslate(index: number): void; onSave(index: number, text: string): Promise<void>
 }) {
   const [editing, setEditing] = useState(false)
   const [draft, setDraft] = useState('')
   const begin = () => { setDraft(row.translation ?? ''); setEditing(true) }
   const commit = async () => {
     setEditing(false)
-    if (draft.trim() && draft !== row.translation) await onSave(draft.trim())
+    if (draft.trim() && draft !== row.translation) await onSave(row.index, draft.trim())
   }
 
   if (row.verbatim) return <Markdown fragment docId={docId}>{row.source}</Markdown>
@@ -81,29 +81,38 @@ function TranslationCell({ row, docId, busy, asSource, onRetranslate, onSave }: 
       {row.status === 'stale' && <Badge variant="outline" className="border-warn/40 text-warn mt-2 font-normal select-none">原文已改</Badge>}
       {!busy && (
         <div className="bg-background/90 absolute -top-2 right-0 flex rounded-md border opacity-0 backdrop-blur transition-opacity group-hover/cell:opacity-100 focus-within:opacity-100">
-          <RowAction label={row.translation ? '重新翻译此段' : '翻译此段'} onClick={onRetranslate}><RefreshCw className="size-3.5" /></RowAction>
+          <RowAction label={row.translation ? '重新翻译此段' : '翻译此段'} onClick={() => onRetranslate(row.index)}><RefreshCw className="size-3.5" /></RowAction>
           <RowAction label="编辑译文（⌘↵ 保存）" onClick={begin}><Pencil className="size-3.5" /></RowAction>
         </div>
       )}
     </div>
   )
-}
+})
+
+const SourceCell = memo(function SourceCell({ docId, text }: { docId: string; text: string }) {
+  return <div className="text-foreground/70"><Markdown fragment docId={docId}>{text}</Markdown></div>
+})
 
 /** 窄于此宽度时，每段上下排列（原文在上、译文在下），不再左右并排。 */
 const NARROW = 720
 
 export function PairView({ doc, pairs, linked, reveal, zoom }: { doc: DocRecord; pairs: Pairs; linked: boolean; reveal: { row: number } | null; zoom: Zoom }) {
-  const { rows, running, stats, start, saveRow } = pairs
+  const { rows, running, stats } = pairs
   const wrap = useRef<HTMLDivElement>(null)
-  const [width, setWidth] = useState(1000)
+  // 只在跨过阈值时才更新，拖动分栏时不会每帧重排所有段落
+  const [narrow, setNarrow] = useState(false)
   useEffect(() => {
     const el = wrap.current
     if (!el) return
-    const ro = new ResizeObserver(([e]) => setWidth(e.contentRect.width))
+    const ro = new ResizeObserver(([e]) => setNarrow(e.contentRect.width < NARROW))
     ro.observe(el)
     return () => ro.disconnect()
   }, [rows === null])
-  const narrow = width < NARROW
+  // 回调保持同一个引用，段落组件才能跳过无关的重绘
+  const latest = useRef(pairs)
+  latest.current = pairs
+  const retranslate = useCallback((index: number) => void latest.current.start([index]), [])
+  const saveOne = useCallback((index: number, text: string) => latest.current.saveRow(index, text), [])
   const split = useSplit()
   // 不联动时两栏各放各的
   const zoomA = useZoom()
@@ -130,11 +139,11 @@ export function PairView({ doc, pairs, linked, reveal, zoom }: { doc: DocRecord;
   if (!rows) return <div className="space-y-3 p-8"><Skeleton className="h-6 w-1/2" /><Skeleton className="h-4 w-full" /></div>
   if (!rows.length) return <p className="text-muted-foreground p-8 text-sm">原文是空的，没有可对照的段落。</p>
 
-  const source = (row: PairRow) => <div className="text-foreground/70"><Markdown fragment docId={doc.id}>{row.source}</Markdown></div>
+  const source = (row: PairRow) => <SourceCell docId={doc.id} text={row.source} />
   const ordered = footnotesLast(rows, (r) => r.source)
   const translation = (row: PairRow) => (
     <div data-unit={row.index}>
-      <TranslationCell row={row} docId={doc.id} busy={running} asSource={reveal?.row === row.index} onRetranslate={() => void start([row.index])} onSave={(t) => saveRow(row.index, t)} />
+      <TranslationCell row={row} docId={doc.id} busy={running} asSource={reveal?.row === row.index} onRetranslate={retranslate} onSave={saveOne} />
     </div>
   )
 

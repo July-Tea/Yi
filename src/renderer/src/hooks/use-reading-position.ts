@@ -36,17 +36,19 @@ export function useReadingPosition(ref: RefObject<HTMLElement | null>, key: stri
       }
       return null
     }
-    let latest: Position | null | undefined
+    // 滚动时只做标记；遍历所有块、读版面放到停手之后，长文档滚动才不掉帧
+    let dirty = false
     const flush = () => {
       window.clearTimeout(timer)
       timer = 0
-      if (latest !== undefined) save(key, latest)
-      latest = undefined
+      if (dirty) save(key, current())
+      dirty = false
     }
     const onScroll = () => {
       if (restoring) return
-      latest = current()
-      timer ||= window.setTimeout(flush, 300)
+      dirty = true
+      window.clearTimeout(timer)
+      timer = window.setTimeout(flush, 300)
     }
 
     // 内容是陆续出来的（译文、PDF、图片）：出现了就对准，短时间内版面变化时再对准；人一动手就停

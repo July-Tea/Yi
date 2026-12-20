@@ -1,4 +1,4 @@
-import { app, BrowserWindow, dialog, ipcMain, net, protocol, shell } from 'electron'
+import { app, BrowserWindow, dialog, ipcMain, nativeTheme, net, protocol, shell } from 'electron'
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -10,6 +10,8 @@ import { appVersion, getSettings, markerHome, setSettings } from './settings'
 import { cancelInstall, installMarker, killAll as killMarker, markerStatus, uninstallMarker } from './marker'
 import { logPath, logger, ms, summarize } from './log'
 
+// 编译缓存：第二次起启动时不必重新编译主进程代码
+try { require('node:module').enableCompileCache?.(join(app.getPath('userData'), 'v8-cache')) } catch { /* 没有缓存也能跑 */ }
 app.setName('Yi')
 const log = logger('app')
 const ipcLog = logger('ipc')
@@ -24,6 +26,8 @@ function createWindow() {
     height: 820,
     minWidth: 900,
     minHeight: 600,
+    // 页面画出来之前窗口就是正确的底色，不闪白
+    backgroundColor: nativeTheme.shouldUseDarkColors ? '#0f0f0f' : '#ffffff',
     titleBarStyle: 'hiddenInset',
     trafficLightPosition: { x: 16, y: 16 },
     webPreferences: { preload: join(__dirname, '../preload/index.js'), sandbox: true, contextIsolation: true }
@@ -182,13 +186,7 @@ app.on('before-quit', () => {
 })
 app.on('child-process-gone', (_e, d) => log.error(`子进程异常：${d.type} ${d.reason} exitCode=${d.exitCode}`))
 
-app.whenReady().then(async () => {
-  const settings = await getSettings()
-  log.info(
-    `启动 Yi ${await appVersion()} | electron ${process.versions.electron} chrome ${process.versions.chrome} node ${process.versions.node} | ${process.platform}-${process.arch} | packaged=${app.isPackaged}`
-  )
-  log.info(`日志=${logPath()} userData=${app.getPath('userData')} 文档库=${settings.libraryDir}`)
-  log.info(`配置状态：datalabKey=${!!settings.datalabKey} pipeline=${!!settings.pipelineId} apiKey=${!!settings.apiKey} model=${settings.model} base=${settings.baseUrl} 语言=${settings.targetLanguage}`)
+app.whenReady().then(() => {
   // yi-asset://doc/<文档id>/<相对路径>：仅提供文档文件夹内的本地图片。
   protocol.handle('yi-asset', async (request) => {
     try {
@@ -204,8 +202,17 @@ app.whenReady().then(async () => {
   registerIpc()
   // 「自动翻译」打开时，转换完成后接着翻译（默认关闭）。
   convert.onReady((id, file) => void translator.start(id, file, emitTranslate).catch((e) => log.warn(`自动翻译未启动 ${id}: ${e instanceof Error ? e.message : e}`)))
+  // 先开窗口，页面加载与下面的日志并行；启动信息不挡界面
   createWindow()
   app.on('activate', () => (mainWindow ? mainWindow.show() : createWindow()))
+  void (async () => {
+    const settings = await getSettings()
+    log.info(
+      `启动 Yi ${await appVersion()} | electron ${process.versions.electron} chrome ${process.versions.chrome} node ${process.versions.node} | ${process.platform}-${process.arch} | packaged=${app.isPackaged}`
+    )
+    log.info(`日志=${logPath()} userData=${app.getPath('userData')} 文档库=${settings.libraryDir}`)
+    log.info(`配置状态：datalabKey=${!!settings.datalabKey} pipeline=${!!settings.pipelineId} apiKey=${!!settings.apiKey} model=${settings.model} base=${settings.baseUrl} 语言=${settings.targetLanguage}`)
+  })()
 })
 
 app.on('window-all-closed', () => process.platform !== 'darwin' && app.quit())
