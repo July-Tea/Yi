@@ -159,3 +159,21 @@ describe('reviewWithAgents', () => {
     expect(resumeSegments(doc, [{ n: 1, text: 'Completely unrelated sentence about ocean tides and lunar gravity cycles.\n\n' }])).toBeNull()
   })
 })
+
+describe('目录类内容', () => {
+  const paper = '# Title\n\n## Contents\n\n1. Introduction ........ 3\n2. Methods ........ 5\n\n### List of Tables\n\nTable 1 ........ 7\n\n## Introduction\n\nThe study of dense retrieval has grown quickly over the past years and covers many settings.\n'
+  it('stripDirectory：整段去掉标题与条目，遇到同级标题或长段正文就停', async () => {
+    const { stripDirectory } = await import('../src/main/verify')
+    const out = stripDirectory(paper)
+    expect(out).not.toMatch(/Contents|Methods|List of Tables|Table 1/)
+    expect(out).toMatch(/## Introduction[\s\S]*dense retrieval/)
+    expect(stripDirectory('Contents\n\nThe study of dense retrieval has grown quickly. '.padEnd(260, 'x'))).toMatch(/dense retrieval/)
+    expect(stripDirectory('# Title\n\n## Tables and results\n\nbody')).toContain('Tables and results')
+  })
+  it('gate：删掉目录不算丢正文；formatProblems：还有目录就报', () => {
+    const cleaned = paper.replace(/## Contents[\s\S]*?(?=## Introduction)/, '')
+    expect(gate(paper, cleaned, paper)).toEqual([])
+    expect(formatProblems(paper, paper).join()).toMatch(/目录类/)
+    expect(formatProblems(cleaned, paper).join()).not.toMatch(/目录类/)
+  })
+})

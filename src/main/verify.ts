@@ -24,6 +24,43 @@ export interface Verdict {
   footnotes?: string[]
 }
 
+/** 目录类标题：Contents、List of Tables/Figures、目录、图目录、表目录……（行首可带 # 或加粗） */
+const DIRECTORY_TITLE = /^(?:(#{1,6})[ \t]+)?[*_]*(?:table of contents|contents|list of (?:tables|figures|illustrations|plates)|目\s*录|(?:图|表|图表|插图)\s*目\s*录)[*_]*[ \t]*$/i
+
+/**
+ * 去掉目录、图目录、表目录整段（标题和条目）。这些是版面产物，不是论文内容：
+ * 复核时删掉它们是对的，校验也不该因此报「丢了正文」。
+ * 到同级或更高的标题为止；条目不会写成长段，遇到长段正文也停（防止吞掉真正的内容）。
+ */
+export function directoryRanges(md: string): Array<{ from: number; to: number; title: string }> {
+  const lines = md.split('\n')
+  const found: Array<{ from: number; to: number; title: string }> = []
+  let level: number | null = null // 正在跳过：标题级别（无 # 时为 7，遇到任何标题都结束）
+  let start = 0
+  const close = (end: number) => { found.push({ from: start, to: end, title: lines[start].replace(/^#+\s*/, '').trim() }); level = null }
+  lines.forEach((line, i) => {
+    const title = DIRECTORY_TITLE.exec(line)
+    if (title) {
+      if (level !== null) close(i)
+      start = i
+      level = title[1] ? title[1].length : 7
+      return
+    }
+    if (level === null) return
+    const h = /^(#{1,6})[ \t]/.exec(line)
+    if (h ? h[1].length <= level : line.length > 200) close(i)
+  })
+  if (level !== null) close(lines.length)
+  return found
+}
+
+export function stripDirectory(md: string): string {
+  const ranges = directoryRanges(md)
+  if (!ranges.length) return md
+  const lines = md.split('\n')
+  return lines.filter((_, i) => !ranges.some((r) => i >= r.from && i < r.to)).join('\n')
+}
+
 /** 去掉不属于「正文词」的标记，保留词本身。 */
 export function plainText(md: string): string {
   return md
@@ -72,6 +109,8 @@ export interface VerifyOptions {
 export function verify(source: string, cleaned: string, opt: VerifyOptions = {}): Verdict {
   const issues: Issue[] = []
   const lost: string[] = []
+  source = stripDirectory(source)
+  cleaned = stripDirectory(cleaned)
   const src = tokens(source)
   const out = tokens(cleaned)
   const srcCount = counts(src)

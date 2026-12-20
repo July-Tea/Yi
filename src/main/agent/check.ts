@@ -5,7 +5,7 @@
  * 两者的结果既给 Agent 的 check 工具看，也决定最后是否退回改前版本。
  */
 import { splitParagraphs } from '@shared/paragraphs'
-import { tokens, verify } from '../verify'
+import { directoryRanges, stripDirectory, tokens, verify } from '../verify'
 
 const imagesOf = (md: string) => [...md.matchAll(/!\[[^\]]*\]\(([^)\s]+)\)/g)].map((m) => m[1])
 const isContact = (p: string) => /corresponding author|e-?mail address|correspondence (?:to|should)|通讯作者|通讯地址/i.test(p) && tokens(p).length < 60
@@ -16,6 +16,10 @@ const excerpt = (p: string) => (p.length > 160 ? p.slice(0, 160) + '…' : p).re
  * 返回空数组表示可以接受。
  */
 export function gate(before: string, after: string, raw: string): string[] {
+  // 目录、图目录、表目录是版面产物，删不删都不算丢内容
+  before = stripDirectory(before)
+  after = stripDirectory(after)
+  raw = stripDirectory(raw)
   const problems: string[] = []
   const paras = splitParagraphs(after).map((p) => new Set(tokens(p)))
   // 相邻三段一组：段落被拆开或合并都能对上。
@@ -84,6 +88,8 @@ export function formatProblems(md: string, raw: string): string[] {
   const headings = (rx: RegExp) => md.split('\n').filter((l) => rx.test(l)).length
   if (headings(/^#{1,6}[ \t]+(?:Abstract|摘要)\s*$/i) > 1) problems.push('摘要出现多次，只保留一份')
   if (headings(/^#{1,6}[ \t]+(?:Keywords?|关键词)\s*$/i) > 1) problems.push('关键词出现多次，只保留一份')
+  const directories = directoryRanges(md)
+  if (directories.length) problems.push(`还有目录类内容，连标题和条目整段删除：${directories.map((d) => `第 ${d.from + 1}–${d.to} 行「${d.title}」`).join('、')}`)
   const contacts = splitParagraphs(md).filter(isContact).length + front.split('\n').filter((l) => /[\w.+-]+@[\w-]+\.\w+/.test(l)).length
   if (contacts) problems.push(`还有 ${contacts} 处通讯作者/邮箱信息，应删除`)
 

@@ -261,7 +261,7 @@ export async function reviewWithAgents(markdown: string, opt: ReviewOptions): Pr
   await Promise.all(Array.from({ length: Math.min(opt.concurrency ?? 3, targets.length) }, lane))
 
   const joined = results.join('')
-  const final = await work('full.md', FINAL_SYSTEM, joined, (current) => [...gate(joined, current, raw), ...formatProblems(current, raw)], { readable: ['raw.md'], maxTurns: 30 })
+  const final = await work('full.md', FINAL_SYSTEM, joined, (current) => [...gate(joined, current, raw), ...formatProblems(current, raw)], { readable: ['raw.md'], maxTurns: 40 })
   await rm(workdir, { recursive: true, force: true })
   const finalFailed = !!agents.find((a) => a.name === 'full.md')?.failed
   const pending = unfinished.length || finalFailed
