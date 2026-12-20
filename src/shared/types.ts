@@ -1,4 +1,36 @@
+/** PDF 提取引擎：云端 Datalab，或本机运行的 Marker */
+export type ExtractEngine = 'datalab' | 'marker'
+export type MarkerMode = 'auto' | 'fast' | 'balanced' | 'vllm' | 'no_ocr'
+
+export interface MarkerStatus {
+  installed: boolean
+  /** 实际会用的 marker_single 路径 */
+  binary: string
+  /** 由 Yi 安装并管理（而不是用户自己指定的路径） */
+  managed: boolean
+  version?: string
+  /** 能找到 uv（一键安装需要） */
+  uv: boolean
+  /** 能找到 llama-server（均衡、高精度模式要靠它跑视觉模型） */
+  llama: boolean
+  installing: boolean
+  /** 安装过程最近一行输出 */
+  line?: string
+}
+
+export interface MarkerEvent {
+  phase: 'line' | 'done' | 'error'
+  line?: string
+  error?: string
+}
+
 export interface Settings {
+  /** PDF 提取用哪个引擎 */
+  extractEngine: ExtractEngine
+  /** Marker 的识别模式（auto 由 Marker 按设备自选） */
+  markerMode: MarkerMode
+  /** 自己装好的 marker_single 路径；留空用 Yi 安装的那份 */
+  markerPath: string
   baseUrl: string
   model: string
   apiKey: string
@@ -174,6 +206,15 @@ export interface YiApi {
     cancel(id: string, file: string): Promise<void>
     saveRow(id: string, file: string, index: number, text: string): Promise<void>
     onEvent(listener: (event: TranslateEvent) => void): () => void
+  }
+  marker: {
+    /** version 为 false 时跳过取版本号（要启动一次 Marker，较慢）；path 是还没保存的自备路径，缺省用已保存的 */
+    status(options?: { version?: boolean; path?: string }): Promise<MarkerStatus>
+    /** 一键安装；安装期间的输出经 onEvent 推送，结束时返回 */
+    install(): Promise<void>
+    cancelInstall(): Promise<void>
+    uninstall(): Promise<void>
+    onEvent(listener: (event: MarkerEvent) => void): () => void
   }
   pathForFile(file: File): string
 }

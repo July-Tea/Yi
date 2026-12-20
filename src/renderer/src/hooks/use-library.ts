@@ -23,7 +23,7 @@ export function useLibrary() {
     void window.yi.convert.progress().then((events) => setProgress((p) => ({ ...Object.fromEntries(events.map((e) => [e.id, e])), ...p })))
     return window.yi.convert.onEvent((event) => {
       setProgress((p) => ({ ...p, [event.id]: event }))
-      if ((event.stage === 'cleaning' || event.stage === 'reviewing') && event.total) return // 块级进度不刷新列表
+      if ((event.stage === 'extracting' || event.stage === 'cleaning' || event.stage === 'reviewing') && event.total) return // 块级进度不刷新列表
       window.clearTimeout(timer.current)
       timer.current = window.setTimeout(() => void refresh(), 150)
       const what = event.reviewOnly ? '复核' : '转换'

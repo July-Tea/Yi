@@ -30,7 +30,12 @@ export default function App() {
   const [configured, setConfigured] = useState(true)
   useReadingKeys(useCallback(() => setSettingsOpen(true), []))
   const lastStage = useRef<Record<string, string>>({})
-  useEffect(() => { void window.yi.settings.get().then((s) => setConfigured(!!(s.datalabKey && s.pipelineId && s.apiKey))) }, [settingsOpen])
+  useEffect(() => {
+    void window.yi.settings.get().then(async (s) => {
+      const extractor = s.extractEngine === 'marker' ? (await window.yi.marker.status({ version: false })).installed : !!(s.datalabKey && s.pipelineId)
+      setConfigured(extractor && !!s.apiKey)
+    })
+  }, [settingsOpen])
   // 转换完成时若用户正停留在该文档，则刷新为可阅读状态；不抢走用户当前所在文档。
   useEffect(() => {
     for (const d of docs) {
@@ -43,8 +48,13 @@ export default function App() {
   const startConversion = useCallback(async (paths: string[]) => {
     if (!paths.length) return
     const s = await window.yi.settings.get()
-    if (!s.datalabKey || !s.pipelineId || !s.apiKey) {
-      toast.error('请先在设置中填写 Datalab 与模型的密钥');
+    if (s.extractEngine === 'marker' ? !(await window.yi.marker.status({ version: false })).installed : !s.datalabKey || !s.pipelineId) {
+      toast.error(s.extractEngine === 'marker' ? '请先在设置里安装 Marker' : '请先在设置中填写 Datalab 密钥')
+      setSettingsOpen(true)
+      return
+    }
+    if (!s.apiKey) {
+      toast.error('请先在设置中填写模型密钥')
       setSettingsOpen(true)
       return
     }
@@ -123,7 +133,7 @@ export default function App() {
                   </div>
                   {!configured && (
                     <button onClick={() => setSettingsOpen(true)} className="text-muted-foreground hover:text-foreground flex items-center gap-1.5 text-sm underline-offset-4 hover:underline">
-                      <KeyRound className="size-4" /> 先在设置里填写 Datalab 与模型密钥，才能转换和翻译
+                      <KeyRound className="size-4" /> 先在设置里完成 PDF 提取与模型的配置，才能转换和翻译
                     </button>
                   )}
                   <div className="flex gap-2">

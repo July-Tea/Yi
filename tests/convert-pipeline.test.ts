@@ -11,9 +11,16 @@ const h = vi.hoisted(() => {
     metas: new Map<string, Record<string, unknown>>(),
     gates: new Map<string, { resolve(): void; reject(e: Error): void; promise: Promise<void> }>(),
     reached: [] as string[],
-    settings: { extractConcurrency: 1, concurrency: 1, agentReview: true, autoFile: false, autoTranslate: false } as Record<string, unknown>,
+    settings: { extractEngine: 'datalab', markerMode: 'auto', markerPath: '', extractConcurrency: 1, concurrency: 1, agentReview: true, autoFile: false, autoTranslate: false } as Record<string, unknown>,
     counter: 0,
     failExtract: new Set<string>(),
+    llama: true,
+    pages: 12,
+    pagesFail: false,
+    cleared: [] as string[],
+    progressSeen: [] as { pages: number; total: number }[],
+    chunkArgs: [] as { pageCount?: number; cacheDir?: string }[],
+    markerCalls: [] as { id: string; binary: string; mode: string }[],
     manual: true
   }
   const gate = (name: string) => {
@@ -45,7 +52,8 @@ const h = vi.hoisted(() => {
 vi.mock('../src/main/doclog', () => ({ docLogger: () => ({ debug() {}, info() {}, warn() {}, error() {} }) }))
 vi.mock('../src/main/settings', () => ({
   getSettings: async () => ({ baseUrl: 'http://x', model: 'm', apiKey: 'k', datalabKey: 'd', pipelineId: 'p', chunkParagraphs: 10, ...h.state.settings }),
-  agentOf: () => ({ baseUrl: 'http://x', model: 'agent', apiKey: 'k' })
+  agentOf: () => ({ baseUrl: 'http://x', model: 'agent', apiKey: 'k' }),
+  markerHome: () => '/tmp/yi-marker-home'
 }))
 vi.mock('../src/main/library', async () => {
   const { copyFile, rename, writeFile } = await import('node:fs/promises')
@@ -73,6 +81,24 @@ vi.mock('../src/main/datalab', () => ({
     return { markdown: `# ${id}\n\nbody of ${id}\n`, images: {} }
   }
 }))
+vi.mock('../src/main/marker', () => ({
+  hasLlama: async () => h.state.llama,
+  clearChunkCache: async (dir: string) => void h.state.cleared.push(dir),
+  needsLlama: (m: string) => m === 'balanced' || m === 'vllm',
+  resolveBinary: (_home: string, custom?: string) => custom || '/tmp/yi-marker-home/venv/bin/marker_single',
+  extractWithMarker: async (pdf: string, o: { binary: string; mode: string; signal: AbortSignal; pageCount?: number; cacheDir?: string; onProgress?(p: { pages: number; total: number; chunk: number; chunks: number }): void }) => {
+    const id = basename(dirname(pdf))
+    h.state.chunkArgs.push({ pageCount: o.pageCount, cacheDir: o.cacheDir })
+    if (o.pageCount && o.pageCount > 40) {
+      o.onProgress?.({ pages: 25, total: o.pageCount, chunk: 1, chunks: 2 })
+      o.onProgress?.({ pages: o.pageCount, total: o.pageCount, chunk: 2, chunks: 2 })
+    }
+    h.state.markerCalls.push({ id, binary: o.binary, mode: o.mode })
+    await h.hold('marker:' + id, o.signal)
+    if (h.state.failExtract.has(id)) throw new Error('Marker 失败')
+    return { markdown: `# ${id}\n\n![](_page_0_Figure_1.jpeg)\n\nbody of ${id}\n`, images: { '_page_0_Figure_1.jpeg': Buffer.from('IMG') } }
+  }
+}))
 vi.mock('../src/main/cleaner', () => ({
   MarkdownCleaner: class {
     stats = { chunks: 1 }
@@ -93,7 +119,14 @@ vi.mock('../src/main/agent/review', () => ({
   }
 }))
 vi.mock('../src/main/agent/run', () => ({ runAgent: async () => ({}) }))
-vi.mock('../src/main/pdfpages', () => ({ PdfPages: { open: async () => ({ close: async () => {} }) } }))
+vi.mock('../src/main/pdfpages', () => ({
+  PdfPages: {
+    open: async () => {
+      if (h.state.pagesFail) throw new Error('渲染器不可用')
+      return { pages: h.state.pages, close: async () => {} }
+    }
+  }
+}))
 vi.mock('../src/main/llm', () => ({ Llm: class {}, configured: () => true }))
 vi.mock('../src/main/title', () => ({ extractCard: async (_m: string, _l: unknown, stem: string) => ({ title: 'T ' + stem, paper: { authors: [] } }) }))
 vi.mock('../src/main/filing', () => ({ chooseFolder: async () => null }))
@@ -141,9 +174,15 @@ beforeEach(() => {
   h.state.gates.clear()
   h.state.reached.length = 0
   h.state.failExtract.clear()
+  h.state.markerCalls.length = 0
+  h.state.llama = true
+  h.state.pages = 12
+  h.state.pagesFail = false
+  h.state.cleared.length = 0
+  h.state.chunkArgs.length = 0
   h.state.counter = 0
   h.state.manual = true
-  h.state.settings = { extractConcurrency: 1, concurrency: 1, agentReview: true, autoFile: false, autoTranslate: false }
+  h.state.settings = { extractEngine: 'datalab', markerMode: 'auto', markerPath: '', extractConcurrency: 1, concurrency: 1, agentReview: true, autoFile: false, autoTranslate: false }
   events.length = 0
 })
 afterEach(async () => {
@@ -347,5 +386,158 @@ describe('convert：只重新复核', () => {
     await until(() => !convert.isActive('old'))
     expect(stageOf('old')).toBe('ready')
     expect(readFileSync(join(h.state.root, 'old', 'x_cleaned.md'), 'utf8')).toBe('# T\n\nbody\n')
+  })
+})
+
+describe('convert：提取引擎', () => {
+  it('选 Datalab 时不碰 Marker', async () => {
+    h.state.manual = false
+    const [a] = await importDocs('a')
+    await until(() => stageOf(a) === 'ready')
+    expect(h.state.markerCalls).toEqual([])
+  })
+
+  it('选 Marker：用 Yi 装的那份、按设置的模式提取，图片落盘、链接改写，其余流程不变', async () => {
+    h.state.manual = false
+    h.state.settings.extractEngine = 'marker'
+    h.state.settings.markerMode = 'fast'
+    const [a] = await importDocs('a')
+    await until(() => stageOf(a) === 'ready', '完成')
+    expect(h.state.markerCalls).toEqual([{ id: a, binary: '/tmp/yi-marker-home/venv/bin/marker_single', mode: 'fast' }])
+    const folder = join(h.state.root, a)
+    expect(readFileSync(join(folder, 'assets', '_page_0_Figure_1.jpeg'), 'utf8')).toBe('IMG')
+    expect(readFileSync(join(folder, 'a_source.md'), 'utf8')).toContain('![](assets/_page_0_Figure_1.jpeg)')
+    expect(eventsOf(a).some((e) => e.stage === 'extracting' && /Marker/.test(e.message ?? ''))).toBe(true)
+    expect(eventsOf(a).at(-1)?.stage).toBe('complete')
+  })
+
+  it('自备路径优先于 Yi 装的那份', async () => {
+    h.state.manual = false
+    h.state.settings.extractEngine = 'marker'
+    h.state.settings.markerPath = '/opt/custom/marker_single'
+    const [a] = await importDocs('a')
+    await until(() => stageOf(a) === 'ready')
+    expect(h.state.markerCalls[0].binary).toBe('/opt/custom/marker_single')
+  })
+
+  it('Marker 一次只提取一篇，哪怕「同时提取」设成 3', async () => {
+    h.state.settings.extractEngine = 'marker'
+    h.state.settings.extractConcurrency = 3
+    const [a, b, c] = await importDocs('a', 'b', 'c')
+    await until(() => reached('marker:' + a))
+    await tick()
+    await tick()
+    expect(reached('marker:' + b)).toBe(false)
+    expect(reached('marker:' + c)).toBe(false)
+    release('marker:' + a)
+    await until(() => reached('marker:' + b), 'A 提取完，B 接上')
+    expect(reached('marker:' + c)).toBe(false)
+  })
+
+  it('同样设置下 Datalab 可以并行提取', async () => {
+    h.state.settings.extractConcurrency = 3
+    const [a, b, c] = await importDocs('a', 'b', 'c')
+    await until(() => reached('extract:' + a) && reached('extract:' + b) && reached('extract:' + c), '三篇并行提取')
+  })
+
+  it('Marker 失败：标为失败并带上原因，下一篇照常开始', async () => {
+    h.state.settings.extractEngine = 'marker'
+    h.state.failExtract.add('doc1_a')
+    const [a, b] = await importDocs('a', 'b')
+    await until(() => reached('marker:' + a))
+    release('marker:' + a)
+    await until(() => stageOf(a) === 'failed')
+    expect(h.state.metas.get(a)?.error).toBe('Marker 失败')
+    await until(() => reached('marker:' + b), 'B 接上')
+  })
+
+  it('取消正在用 Marker 提取的文档：中止提取', async () => {
+    h.state.settings.extractEngine = 'marker'
+    const [a] = await importDocs('a')
+    await until(() => reached('marker:' + a))
+    await convert.cancel(a)
+    await until(() => stageOf(a) === 'failed' && !convert.isActive(a), '收尾')
+    expect(h.state.metas.get(a)?.error).toBe('已取消')
+    expect(eventsOf(a).at(-1)?.stage).toBe('cancelled')
+  })
+
+  it('上次已提取完整：重试时直接复用，不再启动 Marker', async () => {
+    h.state.manual = false
+    h.state.settings.extractEngine = 'marker'
+    const [a] = await importDocs('a')
+    await until(() => stageOf(a) === 'ready' && !convert.isActive(a), '第一次完成并移出流水线')
+    expect(h.state.markerCalls).toHaveLength(1)
+    await convert.retry(a, emit)
+    await until(() => stageOf(a) === 'ready' && eventsOf(a).filter((e) => e.stage === 'complete').length === 2, '重试完成')
+    expect(h.state.markerCalls).toHaveLength(1)
+  })
+
+  it('均衡模式但没装 llama.cpp：照常转，但在进度和日志里明确说出会按快速模式', async () => {
+    h.state.manual = false
+    h.state.llama = false
+    h.state.settings.extractEngine = 'marker'
+    h.state.settings.markerMode = 'balanced'
+    const [a] = await importDocs('a')
+    await until(() => stageOf(a) === 'ready')
+    expect(eventsOf(a).some((e) => e.stage === 'extracting' && /未装 llama\.cpp/.test(e.message ?? ''))).toBe(true)
+  })
+
+  it('快速模式不需要 llama.cpp，没装也不提示', async () => {
+    h.state.manual = false
+    h.state.llama = false
+    h.state.settings.extractEngine = 'marker'
+    h.state.settings.markerMode = 'fast'
+    const [a] = await importDocs('a')
+    await until(() => stageOf(a) === 'ready')
+    expect(eventsOf(a).some((e) => /llama/.test(e.message ?? ''))).toBe(false)
+  })
+
+  it('装了 llama.cpp：不提示', async () => {
+    h.state.manual = false
+    h.state.settings.extractEngine = 'marker'
+    h.state.settings.markerMode = 'balanced'
+    const [a] = await importDocs('a')
+    await until(() => stageOf(a) === 'ready')
+    expect(eventsOf(a).some((e) => /llama/.test(e.message ?? ''))).toBe(false)
+  })
+
+  it('Marker：把页数和分段缓存目录交给提取器，完成后清掉分段缓存', async () => {
+    h.state.manual = false
+    h.state.settings.extractEngine = 'marker'
+    h.state.pages = 12
+    const [a] = await importDocs('a')
+    await until(() => stageOf(a) === 'ready')
+    expect(h.state.chunkArgs[0].pageCount).toBe(12)
+    expect(h.state.chunkArgs[0].cacheDir).toBe(join(h.state.root, a, '.marker-chunks'))
+    expect(h.state.cleared).toEqual([join(h.state.root, a, '.marker-chunks')])
+  })
+
+  it('Marker 长文档：每段完成就发出进度（已完成页数/总页数）', async () => {
+    h.state.manual = false
+    h.state.settings.extractEngine = 'marker'
+    h.state.pages = 120
+    const [a] = await importDocs('a')
+    await until(() => stageOf(a) === 'ready')
+    const progress = eventsOf(a).filter((e) => e.stage === 'extracting' && e.total)
+    expect(progress.map((e) => [e.current, e.total])).toEqual([[25, 120], [120, 120]])
+  })
+
+  it('取不到页数时不影响转换：整本一次处理', async () => {
+    h.state.manual = false
+    h.state.settings.extractEngine = 'marker'
+    h.state.pagesFail = true
+    const [a] = await importDocs('a')
+    await until(() => stageOf(a) === 'ready')
+    expect(h.state.chunkArgs[0].pageCount).toBeUndefined()
+  })
+
+  it('提取失败时不清分段缓存（留给重试接着做）', async () => {
+    h.state.settings.extractEngine = 'marker'
+    h.state.failExtract.add('doc1_a')
+    const [a] = await importDocs('a')
+    await until(() => reached('marker:' + a))
+    release('marker:' + a)
+    await until(() => stageOf(a) === 'failed')
+    expect(h.state.cleared).toEqual([])
   })
 })

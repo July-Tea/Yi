@@ -1,5 +1,5 @@
 /**
- * PDF → Markdown 工作流：Datalab 提取 → 本地图片 → AI 清洗（自检修复）→ 断段缝合 → 视觉复核 → 自动命名。
+ * PDF → Markdown 工作流：提取（云端 Datalab 或本机 Marker）→ 本地图片 → AI 清洗（自检修复）→ 断段缝合 → 视觉复核 → 自动命名。
  * 支持批量：导入的每个 PDF 先入队，经「提取 → 整理 → 复核」三段流水线（见 pipeline.ts）；
  * 每段有自己的名额，一篇做完一段就让出名额，下一篇马上接上。一篇失败不影响其他篇。
  * 复核全程由模型和程序自行完成，不向用户暴露中间结果。
@@ -16,7 +16,8 @@ import { localizeImageLinks } from './markup'
 import { PdfPages } from './pdfpages'
 import { reviewWithAgents, type AgentStat, type Pending } from './agent/review'
 import { runAgent } from './agent/run'
-import { agentOf, getSettings } from './settings'
+import { agentOf, getSettings, markerHome } from './settings'
+import { clearChunkCache, extractWithMarker, hasLlama, needsLlama, resolveBinary } from './marker'
 import { stitch } from './stitch'
 import { tidy } from './tidy'
 import { extractCard } from './title'
@@ -49,7 +50,8 @@ const WAIT_MESSAGE: Record<Stage, string> = { extract: '排队中', clean: '等�
 const pipeline = new Pipeline<Ctx>({
   limits: async (): Promise<Limits> => {
     const s = await getSettings()
-    return { extract: s.extractConcurrency, clean: s.concurrency, review: s.concurrency }
+    // 本地 Marker 吃满 CPU/内存，一次只做一篇；云端 Datalab 按设置并行
+    return { extract: s.extractEngine === 'marker' ? 1 : s.extractConcurrency, clean: s.concurrency, review: s.concurrency }
   },
   run: (stage, job) => (job.ctx.reviewOnly ? runReview(job) : stage === 'extract' ? runExtract(job) : stage === 'clean' ? runClean(job) : runFinish(job)),
   onStart: (job, waited) => {
@@ -159,6 +161,20 @@ async function failStage(job: ConvertJob, e: unknown): Promise<false> {
   return false
 }
 
+/** PDF 总页数（用来决定要不要分段）；取不到就当作未知，整本一次做完。 */
+async function pageCountOf(id: string): Promise<number | undefined> {
+  let pages: PdfPages | undefined
+  try {
+    pages = await PdfPages.open(id)
+    return pages.pages
+  } catch (e) {
+    docLogger(id, 'convert').warn(`取不到页数，Marker 整本一次处理：${e instanceof Error ? e.message : e}`)
+    return undefined
+  } finally {
+    await pages?.close().catch(() => {})
+  }
+}
+
 /** 第一段：从 PDF 提取 Markdown 与图片，存下原稿。 */
 async function runExtract(job: ConvertJob): Promise<boolean> {
   const { id, ctx } = job
@@ -174,10 +190,14 @@ async function runExtract(job: ConvertJob): Promise<boolean> {
     const pdf = join(folder, '00_original.pdf')
     const reviewer = agentOf(settings)
 
-    dlog.info(`开始 | 模型=${settings.model} 复核=${settings.agentReview ? reviewer.model : '关'} 分块=${settings.chunkParagraphs} pipeline=${!!settings.pipelineId} keys(datalab=${!!settings.datalabKey},model=${!!settings.apiKey})`)
-    await logEvent(job, { id, stage: 'extracting', message: '正在提取 PDF' })
+    dlog.info(`开始 | 模型=${settings.model} 复核=${settings.agentReview ? reviewer.model : '关'} 分块=${settings.chunkParagraphs} 引擎=${settings.extractEngine}${settings.extractEngine === 'marker' ? '/' + settings.markerMode : ''} pipeline=${!!settings.pipelineId} keys(datalab=${!!settings.datalabKey},model=${!!settings.apiKey})`)
+    const local = settings.extractEngine === 'marker'
+    // 均衡/高精度要靠 llama.cpp；没装时 Marker 会悄悄退回快速模式（不提取插图），这里明确说出来
+    const noLlama = local && needsLlama(settings.markerMode) && !(await hasLlama())
+    if (noLlama) dlog.warn(`未找到 llama-server，Marker 的「${settings.markerMode}」模式会退回快速模式，不提取插图`)
+    await logEvent(job, { id, stage: 'extracting', message: local ? (noLlama ? '正在提取 PDF（本机 Marker，未装 llama.cpp，按快速模式）' : '正在提取 PDF（本机 Marker）') : '正在提取 PDF' })
     const tExtract = performance.now()
-    // 断点续传：上次已完整提取过（原稿、图片清单与全部图片都在），直接复用，不再消耗 Datalab 额度。
+    // 断点续传：上次已完整提取过（原稿、图片清单与全部图片都在），直接复用，不再消耗 Datalab 额度或本机算力。
     let extracted: Awaited<ReturnType<typeof extractPdf>> | null = null
     try {
       const names: string[] = JSON.parse(await readFile(join(folder, '01_images.json'), 'utf8'))
@@ -189,7 +209,19 @@ async function runExtract(job: ConvertJob): Promise<boolean> {
       extracted = null
     }
     if (extracted) dlog.info('断点续传：复用上次的提取结果')
-    const { markdown, images } = extracted ?? (await extractPdf(pdf, settings.pipelineId, settings.datalabKey, signal))
+    const chunkCache = join(folder, '.marker-chunks')
+    const { markdown, images } =
+      extracted ??
+      (local
+        ? await extractWithMarker(pdf, {
+            binary: resolveBinary(markerHome(), settings.markerPath),
+            mode: settings.markerMode,
+            signal,
+            pageCount: await pageCountOf(id),
+            cacheDir: chunkCache,
+            onProgress: (p) => ctx.emit({ id, stage: 'extracting', message: '正在提取 PDF（本机 Marker）', current: p.pages, total: p.total })
+          })
+        : await extractPdf(pdf, settings.pipelineId, settings.datalabKey, signal))
     dlog.info(`提取完成 ${ms(tExtract)}ms：markdown ${markdown.length} 字符，图片 ${Object.keys(images).length} 张`)
     await writeFile(join(folder, '01_datalab_raw.md'), markdown, 'utf8')
     await writeFile(join(folder, '01_images.json'), JSON.stringify(Object.keys(images), null, 2), 'utf8')
@@ -202,6 +234,7 @@ async function runExtract(job: ConvertJob): Promise<boolean> {
     }
     const raw = (ctx.raw = localizeImageLinks(markdown, Object.keys(images)))
     await writeFile(join(folder, `${stem}_source.md`), raw, 'utf8')
+    await clearChunkCache(chunkCache).catch(() => {}) // 整份结果已落盘，分段缓存用不着了
     dlog.info(`已保存原稿 ${stem}_source.md（${raw.length} 字符）`)
     signal.throwIfAborted()
     return true

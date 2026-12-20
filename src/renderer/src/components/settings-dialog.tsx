@@ -4,6 +4,7 @@ import { toast } from 'sonner'
 import { BookOpen, Check, Info, SlidersHorizontal, Waypoints, X } from 'lucide-react'
 import type { AppInfo, Settings } from '@shared/types'
 import { ReadingSettings } from '@/components/reading-settings'
+import { ExtractSettings } from '@/components/marker-settings'
 import logo from '../../../../logo/logo.svg'
 import { cn } from '@/lib/utils'
 import { Button } from '@/components/ui/button'
@@ -233,10 +234,21 @@ export function SettingsDialog({ open, onOpenChange }: { open: boolean; onOpenCh
 
                 {section === 'services' && (
                   <>
-                    <Group title="PDF 提取" note="使用 Datalab 把 PDF 提取为 Markdown。">
-                      <Row label="API Key" htmlFor="datalabKey">{secret('datalabKey', 'datalabKey')}</Row>
-                      <Row label="Pipeline ID" hint="形如 pl_xxxxxxxx">{text('pipelineId', 'pl_…')}</Row>
-                    </Group>
+                    <ExtractSettings
+                      engine={value.extractEngine}
+                      onEngine={(v) => set('extractEngine', v)}
+                      datalabReady={!!(value.datalabKey && value.pipelineId)}
+                      datalabRows={
+                        <>
+                          <Row label="API Key" htmlFor="datalabKey">{secret('datalabKey', 'datalabKey')}</Row>
+                          <Row label="Pipeline ID" hint="形如 pl_xxxxxxxx">{text('pipelineId', 'pl_…')}</Row>
+                        </>
+                      }
+                      mode={value.markerMode}
+                      path={value.markerPath}
+                      onMode={(m) => set('markerMode', m)}
+                      onPath={(p) => set('markerPath', p)}
+                    />
                     <Group title="模型" note="清洗与翻译使用，需要 OpenAI 兼容的接口。">
                       <Row label="接口地址">{text('baseUrl', 'https://api.deepseek.com/v1')}</Row>
                       <Row label="模型">{text('model')}</Row>

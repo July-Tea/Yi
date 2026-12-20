@@ -2,11 +2,12 @@ import { app, BrowserWindow, dialog, ipcMain, net, protocol, shell } from 'elect
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
-import type { ConvertEvent, Settings, TranslateEvent } from '@shared/types'
+import type { ConvertEvent, MarkerEvent, Settings, TranslateEvent } from '@shared/types'
 import * as convert from './convert'
 import * as translator from './translator'
 import { atomicWrite, createFolder, docPath, importMarkdownFile, listDocs, moveDoc, moveFolder, removeFolder, renameDoc, renameFolder, trashDoc } from './library'
-import { appVersion, getSettings, setSettings } from './settings'
+import { appVersion, getSettings, markerHome, setSettings } from './settings'
+import { cancelInstall, installMarker, killAll as killMarker, markerStatus, uninstallMarker } from './marker'
 import { logPath, logger, ms, summarize } from './log'
 
 app.setName('Yi')
@@ -157,10 +158,28 @@ function registerIpc() {
   handle('convert:review', (_e, id: string) => convert.review(id, emit))
   handle('convert:dismissReview', (_e, id: string) => convert.dismissReview(id))
   handle('convert:progress', () => [...convertProgress.values()])
+
+  // 本机 Marker：状态、一键安装、卸载。安装的输出实时推给设置页。
+  const emitMarker = (event: MarkerEvent) => BrowserWindow.getAllWindows().forEach((w) => w.webContents.send('marker:event', event))
+  handle('marker:status', async (_e, options?: { version?: boolean; path?: string }) => markerStatus(markerHome(), options?.path ?? (await getSettings()).markerPath, options?.version !== false))
+  handle('marker:install', async () => {
+    try {
+      await installMarker(markerHome(), (line) => emitMarker({ phase: 'line', line }))
+      emitMarker({ phase: 'done' })
+    } catch (e) {
+      emitMarker({ phase: 'error', error: e instanceof Error ? e.message : String(e) })
+      throw e
+    }
+  })
+  handle('marker:cancelInstall', () => cancelInstall())
+  handle('marker:uninstall', () => uninstallMarker(markerHome()))
 }
 
 process.on('exit', (code) => log.info(`进程退出 code=${code}`))
-app.on('before-quit', () => log.info('应用即将退出'))
+app.on('before-quit', () => {
+  log.info('应用即将退出')
+  killMarker() // 退出时不留下还在跑的 Marker
+})
 app.on('child-process-gone', (_e, d) => log.error(`子进程异常：${d.type} ${d.reason} exitCode=${d.exitCode}`))
 
 app.whenReady().then(async () => {

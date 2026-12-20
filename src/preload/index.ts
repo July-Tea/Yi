@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer, webUtils } from 'electron'
-import type { ConvertEvent, TranslateEvent, YiApi } from '@shared/types'
+import type { ConvertEvent, MarkerEvent, TranslateEvent, YiApi } from '@shared/types'
 
 const invoke = (channel: string, ...args: unknown[]) => ipcRenderer.invoke(channel, ...args)
 
@@ -58,6 +58,17 @@ const api: YiApi = {
       const handler = (_: unknown, event: TranslateEvent) => listener(event)
       ipcRenderer.on('translate:event', handler)
       return () => ipcRenderer.removeListener('translate:event', handler)
+    }
+  },
+  marker: {
+    status: (options) => invoke('marker:status', options),
+    install: () => invoke('marker:install'),
+    cancelInstall: () => invoke('marker:cancelInstall'),
+    uninstall: () => invoke('marker:uninstall'),
+    onEvent: (listener) => {
+      const handler = (_: unknown, event: MarkerEvent) => listener(event)
+      ipcRenderer.on('marker:event', handler)
+      return () => ipcRenderer.removeListener('marker:event', handler)
     }
   },
   pathForFile: (file) => webUtils.getPathForFile(file)

@@ -15,7 +15,7 @@ export function ConvertStatus({ doc, event }: { doc: DocRecord; event?: ConvertE
   const steps = doc.reviewing ? all.slice(2) : all
   const at = steps.findIndex(([k]) => k === event?.stage)
   const fraction = total ? (event?.current ?? 0) / total : 0
-  const value = queued ? 0 : event?.stage === 'extracting' ? 5 : event?.stage === 'reviewing' ? 80 + 20 * fraction : total ? 10 + 70 * fraction : 10
+  const value = queued ? 0 : event?.stage === 'extracting' ? (total ? 2 + 8 * fraction : 5) : event?.stage === 'reviewing' ? 80 + 20 * fraction : total ? 10 + 70 * fraction : 10
 
   return (
     <div className="flex h-full items-center justify-center p-8">
@@ -46,7 +46,7 @@ export function ConvertStatus({ doc, event }: { doc: DocRecord; event?: ConvertE
                 </ol>
                 <Progress value={value} className="*:data-[slot=progress-indicator]:bg-signal" />
                 <p className="text-muted-foreground text-xs">
-                  {queued || waiting ? '前面的文档处理完后会自动开始' : event?.stage === 'extracting' ? '通常需要一到两分钟，可以先做别的事' : event?.stage === 'reviewing' ? (total ? `已完成 ${event?.current}/${total} 个 Agent` : '正在准备页面') : total ? `整理段落 ${event?.current}/${total}` : '正在准备'}
+                  {queued || waiting ? '前面的文档处理完后会自动开始' : event?.stage === 'extracting' ? (total ? `已提取 ${event.current}/${total} 页` : '通常需要一到两分钟，可以先做别的事') : event?.stage === 'reviewing' ? (total ? `已完成 ${event?.current}/${total} 个 Agent` : '正在准备页面') : total ? `整理段落 ${event?.current}/${total}` : '正在准备'}
                 </p>
                 {event?.stage === 'reviewing' && !!event.agents?.length && (
                   <ul className="yi-agents max-h-40 space-y-1 overflow-auto border-t pt-2 text-xs" aria-label="Agent 动态">

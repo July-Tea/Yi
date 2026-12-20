@@ -10,6 +10,7 @@ import { chmod, mkdir, readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { Settings } from '@shared/types'
 import { logger, registerSecrets } from './log'
+import { parseEngine, parseMode } from './marker'
 import type { ModelConf } from './llm'
 
 const log = logger('settings')
@@ -31,8 +32,14 @@ const KEYS: Record<keyof Settings, string> = {
   autoFile: 'AUTO_FILE',
   autoTranslate: 'AUTO_TRANSLATE',
   extractConcurrency: 'EXTRACT_CONCURRENCY',
+  extractEngine: 'EXTRACT_ENGINE',
+  markerMode: 'MARKER_MODE',
+  markerPath: 'MARKER_PATH',
   concurrency: 'CONVERT_CONCURRENCY'
 }
+
+/** Yi 安装的 Marker 放在这里（独立虚拟环境）。 */
+export const markerHome = () => join(app.getPath('userData'), 'marker')
 
 const userEnv = () => join(app.getPath('userData'), '.env')
 
@@ -60,6 +67,9 @@ const defaults = (): Settings => ({
   agentReview: true,
   autoFile: true,
   autoTranslate: false,
+  extractEngine: 'datalab',
+  markerMode: 'balanced',
+  markerPath: '',
   extractConcurrency: 2,
   concurrency: 2
 })
@@ -88,6 +98,8 @@ export async function getSettings(): Promise<Settings> {
     const value = pick(KEYS[field])
     if (!value) continue
     if (field === 'chunkParagraphs') out.chunkParagraphs = Math.max(1, parseInt(value, 10) || 10)
+    else if (field === 'extractEngine') out.extractEngine = parseEngine(value)
+    else if (field === 'markerMode') out.markerMode = parseMode(value)
     else if (field === 'concurrency' || field === 'extractConcurrency') out[field] = clampConcurrency(parseInt(value, 10))
     else if (field === 'agentReview' || field === 'autoTranslate' || field === 'autoFile') out[field] = truthy(value)
     else (out[field] as string) = value
@@ -100,7 +112,7 @@ const quote = (v: string | number) => '"' + String(v).replace(/\\/g, '\\\\').rep
 
 /** 应用内「设置」保存：写入用户目录的 .env。 */
 export async function setSettings(value: Settings): Promise<Settings> {
-  const next: Settings = { ...defaults(), ...value, chunkParagraphs: Math.max(1, Math.floor(value.chunkParagraphs) || 10), concurrency: clampConcurrency(value.concurrency), extractConcurrency: clampConcurrency(value.extractConcurrency) }
+  const next: Settings = { ...defaults(), ...value, chunkParagraphs: Math.max(1, Math.floor(value.chunkParagraphs) || 10), extractEngine: parseEngine(value.extractEngine), markerMode: parseMode(value.markerMode), markerPath: (value.markerPath ?? '').trim(), concurrency: clampConcurrency(value.concurrency), extractConcurrency: clampConcurrency(value.extractConcurrency) }
   registerSecrets(next.apiKey, next.datalabKey, next.agentKey)
   const before = await getSettings()
   const changed = (Object.keys(next) as (keyof Settings)[]).filter((k) => next[k] !== before[k])
