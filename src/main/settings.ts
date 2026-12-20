@@ -30,6 +30,7 @@ const KEYS: Record<keyof Settings, string> = {
   agentReview: 'AGENT_REVIEW',
   autoFile: 'AUTO_FILE',
   autoTranslate: 'AUTO_TRANSLATE',
+  extractConcurrency: 'EXTRACT_CONCURRENCY',
   concurrency: 'CONVERT_CONCURRENCY'
 }
 
@@ -59,6 +60,7 @@ const defaults = (): Settings => ({
   agentReview: true,
   autoFile: true,
   autoTranslate: false,
+  extractConcurrency: 2,
   concurrency: 2
 })
 
@@ -86,7 +88,7 @@ export async function getSettings(): Promise<Settings> {
     const value = pick(KEYS[field])
     if (!value) continue
     if (field === 'chunkParagraphs') out.chunkParagraphs = Math.max(1, parseInt(value, 10) || 10)
-    else if (field === 'concurrency') out.concurrency = clampConcurrency(parseInt(value, 10))
+    else if (field === 'concurrency' || field === 'extractConcurrency') out[field] = clampConcurrency(parseInt(value, 10))
     else if (field === 'agentReview' || field === 'autoTranslate' || field === 'autoFile') out[field] = truthy(value)
     else (out[field] as string) = value
   }
@@ -98,7 +100,7 @@ const quote = (v: string | number) => '"' + String(v).replace(/\\/g, '\\\\').rep
 
 /** 应用内「设置」保存：写入用户目录的 .env。 */
 export async function setSettings(value: Settings): Promise<Settings> {
-  const next: Settings = { ...defaults(), ...value, chunkParagraphs: Math.max(1, Math.floor(value.chunkParagraphs) || 10), concurrency: clampConcurrency(value.concurrency) }
+  const next: Settings = { ...defaults(), ...value, chunkParagraphs: Math.max(1, Math.floor(value.chunkParagraphs) || 10), concurrency: clampConcurrency(value.concurrency), extractConcurrency: clampConcurrency(value.extractConcurrency) }
   registerSecrets(next.apiKey, next.datalabKey, next.agentKey)
   const before = await getSettings()
   const changed = (Object.keys(next) as (keyof Settings)[]).filter((k) => next[k] !== before[k])

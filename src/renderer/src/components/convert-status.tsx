@@ -1,5 +1,5 @@
 import { motion } from 'motion/react'
-import { AlertCircle, Check, Loader2, RotateCcw, X } from 'lucide-react'
+import { AlertCircle, Check, Clock, Loader2, RotateCcw, X } from 'lucide-react'
 import type { ConvertEvent, DocRecord } from '@shared/types'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from '@/components/ui/card'
@@ -8,6 +8,8 @@ import { Progress } from '@/components/ui/progress'
 export function ConvertStatus({ doc, event }: { doc: DocRecord; event?: ConvertEvent }) {
   const failed = doc.stage === 'failed'
   const queued = doc.stage === 'queued'
+  /** 上一段做完了，在等下一段的名额 */
+  const waiting = !queued && !!event?.waiting
   const total = event?.total ?? 0
   const all = [['extracting', '提取版面、公式与图片'], ['cleaning', '整理 Markdown 排版'], ['reviewing', 'Agent 复核']] as const
   const steps = doc.reviewing ? all.slice(2) : all
@@ -36,7 +38,7 @@ export function ConvertStatus({ doc, event }: { doc: DocRecord; event?: ConvertE
                     const state = queued ? 'todo' : i === at ? 'now' : i < at ? 'done' : 'todo'
                     return (
                       <li key={k} className={state === 'now' ? 'text-foreground flex items-center gap-2' : 'flex items-center gap-2'}>
-                        {state === 'done' ? <Check className="text-signal size-4" /> : state === 'now' ? <Loader2 className="size-4 animate-spin" /> : <span className="size-4 rounded-full border" />}
+                        {state === 'done' ? <Check className="text-signal size-4" /> : state === 'now' ? (waiting ? <Clock className="text-muted-foreground size-4" /> : <Loader2 className="size-4 animate-spin" />) : <span className="size-4 rounded-full border" />}
                         {label}
                       </li>
                     )
@@ -44,7 +46,7 @@ export function ConvertStatus({ doc, event }: { doc: DocRecord; event?: ConvertE
                 </ol>
                 <Progress value={value} className="*:data-[slot=progress-indicator]:bg-signal" />
                 <p className="text-muted-foreground text-xs">
-                  {queued ? '前面的文档处理完后会自动开始' : event?.stage === 'extracting' ? '通常需要一到两分钟，可以先做别的事' : event?.stage === 'reviewing' ? (total ? `已完成 ${event?.current}/${total} 个 Agent` : '正在准备页面') : total ? `整理段落 ${event?.current}/${total}` : '正在准备'}
+                  {queued || waiting ? '前面的文档处理完后会自动开始' : event?.stage === 'extracting' ? '通常需要一到两分钟，可以先做别的事' : event?.stage === 'reviewing' ? (total ? `已完成 ${event?.current}/${total} 个 Agent` : '正在准备页面') : total ? `整理段落 ${event?.current}/${total}` : '正在准备'}
                 </p>
                 {event?.stage === 'reviewing' && !!event.agents?.length && (
                   <ul className="yi-agents max-h-40 space-y-1 overflow-auto border-t pt-2 text-xs" aria-label="Agent 动态">

@@ -1,6 +1,7 @@
 /**
  * PDF → Markdown 工作流：Datalab 提取 → 本地图片 → AI 清洗（自检修复）→ 断段缝合 → 视觉复核 → 自动命名。
- * 支持批量：导入的每个 PDF 先入队，按「同时处理篇数」依次开跑；一篇失败不影响其他篇。
+ * 支持批量：导入的每个 PDF 先入队，经「提取 → 整理 → 复核」三段流水线（见 pipeline.ts）；
+ * 每段有自己的名额，一篇做完一段就让出名额，下一篇马上接上。一篇失败不影响其他篇。
  * 复核全程由模型和程序自行完成，不向用户暴露中间结果。
  */
 import { copyFile, mkdir, readdir, readFile, rm, writeFile, appendFile } from 'node:fs/promises'
@@ -22,33 +23,63 @@ import { extractCard } from './title'
 import { verify } from './verify'
 import { docLogger } from './doclog'
 import { ms } from './log'
+import { Pipeline, type Job, type Limits, type Stage } from './pipeline'
 
-const jobs = new Map<string, AbortController>()
-const queue: { id: string; emit: Emit; reviewOnly?: boolean }[] = []
+/** 一篇文档在三段之间传递的成果与上下文（只在内存里；落盘的部分仍支持断点续传）。 */
+interface Ctx {
+  emit: Emit
+  reviewOnly?: boolean
+  t0: number
+  settings?: Awaited<ReturnType<typeof getSettings>>
+  folder?: string
+  stem?: string
+  raw?: string
+  result?: string
+  partial?: string
+  cleanerStats?: unknown
+  stitched?: number
+}
 type Emit = (event: ConvertEvent) => void
 type ReadyHook = (id: string, file: string) => void
+type ConvertJob = Job<Ctx>
+
+const STAGE_LABEL: Record<Stage, string> = { extract: '提取', clean: '整理', review: '复核' }
+const WAIT_MESSAGE: Record<Stage, string> = { extract: '排队中', clean: '等待整理', review: '等待复核' }
+
+const pipeline = new Pipeline<Ctx>({
+  limits: async (): Promise<Limits> => {
+    const s = await getSettings()
+    return { extract: s.extractConcurrency, clean: s.concurrency, review: s.concurrency }
+  },
+  run: (stage, job) => (job.ctx.reviewOnly ? runReview(job) : stage === 'extract' ? runExtract(job) : stage === 'clean' ? runClean(job) : runFinish(job)),
+  onStart: (job, waited) => {
+    if (waited >= 50) docLogger(job.id, 'convert').info(`进入「${STAGE_LABEL[job.stage]}」，排队等了 ${Math.round(waited)}ms`)
+  },
+  onWait: (job) => {
+    docLogger(job.id, 'convert').info(`本段完成，等待「${STAGE_LABEL[job.stage]}」的名额`)
+    job.ctx.emit({ id: job.id, stage: job.stage === 'clean' ? 'cleaning' : 'reviewing', message: WAIT_MESSAGE[job.stage], waiting: true })
+  },
+  onCancelWaiting: async (job) => {
+    const { emit, reviewOnly } = job.ctx
+    await writeMeta(job.id, reviewOnly ? { stage: 'ready', reviewing: false } : { stage: 'failed', error: '已取消' })
+    docLogger(job.id, 'convert').warn('排队中被取消')
+    emit({ id: job.id, stage: 'cancelled', message: '已取消', reviewOnly })
+  },
+  onError: (job, e) => docLogger(job.id, 'convert').error(`流水线内部错误：${e instanceof Error ? (e.stack ?? e.message) : e}`)
+})
 
 let readyHook: ReadyHook | undefined
 /** 文档转换完成后的回调（用于「自动翻译」），由 index.ts 注册。 */
 export const onReady = (hook: ReadyHook) => void (readyHook = hook)
 
-export const isActive = (id: string) => jobs.has(id) || queue.some((q) => q.id === id)
+export const isActive = (id: string) => pipeline.has(id)
 
 export async function cancel(id: string) {
-  const at = queue.findIndex((q) => q.id === id)
-  if (at >= 0) {
-    const [{ emit, reviewOnly }] = queue.splice(at, 1)
-    await writeMeta(id, reviewOnly ? { stage: 'ready', reviewing: false } : { stage: 'failed', error: '已取消' })
-    docLogger(id, 'convert').warn('排队中被取消')
-    emit({ id, stage: 'cancelled', message: '已取消' })
-    return
-  }
-  jobs.get(id)?.abort()
+  await pipeline.cancel(id)
 }
 
 export async function cancelAll() {
-  for (const { id } of [...queue]) await cancel(id)
-  for (const c of jobs.values()) c.abort()
+  await pipeline.cancelAll()
 }
 
 /** 导入一批 PDF：先全部建好文档并排队，再按并发数处理。 */
@@ -78,7 +109,7 @@ export async function startMany(pdfPaths: string[], emit: Emit): Promise<{ ids: 
     enqueue(id, emit)
     ids.push(id)
   }
-  void pump()
+  void pipeline.kick()
   return { ids, reused }
 }
 
@@ -91,7 +122,7 @@ export async function retry(id: string, emit: Emit) {
   docLogger(id, 'convert').info('重试转换')
   await writeMeta(id, { stage: 'queued', error: undefined })
   enqueue(id, emit)
-  void pump()
+  void pipeline.kick()
 }
 
 /** 只重新复核：在当前整理稿上再跑一遍 Agent。 */
@@ -101,52 +132,50 @@ export async function review(id: string, emit: Emit) {
   docLogger(id, 'convert').info('重新复核')
   await writeMeta(id, { stage: 'queued', reviewing: true, error: undefined })
   enqueue(id, emit, true)
-  void pump()
+  void pipeline.kick()
 }
 
 function enqueue(id: string, emit: Emit, reviewOnly?: boolean) {
-  queue.push({ id, emit, reviewOnly })
+  pipeline.add(id, { emit, reviewOnly, t0: 0 }, reviewOnly ? 'review' : 'extract')
   emit({ id, stage: 'queued', message: '排队中', reviewOnly })
 }
 
-let pumping = false
-async function pump() {
-  if (pumping) return
-  pumping = true
-  try {
-    while (queue.length) {
-      const { concurrency } = await getSettings()
-      if (jobs.size >= concurrency) break
-      const next = queue.shift()!
-      jobs.set(next.id, new AbortController()) // 先占位，避免并发 pump 重复启动
-      void (next.reviewOnly ? runReview : run)(next.id, next.emit).finally(() => void pump())
-    }
-  } finally {
-    pumping = false
-  }
+/** 发出进度事件，并把它记进这篇文档的 stages.jsonl。 */
+async function logEvent(job: ConvertJob, event: ConvertEvent) {
+  job.ctx.emit(event)
+  if (job.ctx.folder) await appendFile(join(job.ctx.folder, 'stages.jsonl'), JSON.stringify(event) + '\n').catch(() => {})
 }
 
-async function run(id: string, emit: Emit) {
-  const controller = jobs.get(id)!
-  const { signal } = controller
-  await writeMeta(id, { stage: 'converting', error: undefined, reviewing: false })
-  const folder = await docPath(id)
+/** 任何一段出错或被取消：记下原因、标为失败，这一篇到此为止（其他篇不受影响）。 */
+async function failStage(job: ConvertJob, e: unknown): Promise<false> {
+  const dlog = docLogger(job.id, 'convert')
+  const cancelled = job.controller.signal.aborted
+  const message = cancelled ? '已取消' : e instanceof Error ? e.message : String(e)
+  const ran = Math.round(performance.now() - job.ctx.t0)
+  if (cancelled) dlog.warn(`用户取消（已运行 ${ran}ms，在「${STAGE_LABEL[job.stage]}」）`)
+  else dlog.error(`转换失败（已运行 ${ran}ms，在「${STAGE_LABEL[job.stage]}」）：${e instanceof Error ? (e.stack ?? e.message) : e}`)
+  await writeMeta(job.id, { stage: 'failed', error: message })
+  await logEvent(job, { id: job.id, stage: cancelled ? 'cancelled' : 'error', message })
+  return false
+}
+
+/** 第一段：从 PDF 提取 Markdown 与图片，存下原稿。 */
+async function runExtract(job: ConvertJob): Promise<boolean> {
+  const { id, ctx } = job
+  const { signal } = job.controller
   const dlog = docLogger(id, 'convert')
-  const t0 = performance.now()
-  const log = async (event: ConvertEvent) => {
-    emit(event)
-    await appendFile(join(folder, 'stages.jsonl'), JSON.stringify(event) + '\n').catch(() => {})
-  }
+  ctx.t0 = performance.now()
   try {
-    const settings = await getSettings()
+    await writeMeta(id, { stage: 'converting', error: undefined, reviewing: false })
+    const folder = (ctx.folder = await docPath(id))
+    const settings = (ctx.settings = await getSettings())
     const meta = await readMeta(id)
-    const stem = meta?.stem ?? meta?.title ?? 'document'
+    const stem = (ctx.stem = meta?.stem ?? meta?.title ?? 'document')
     const pdf = join(folder, '00_original.pdf')
-    const worker = { baseUrl: settings.baseUrl, model: settings.model, apiKey: settings.apiKey }
     const reviewer = agentOf(settings)
 
     dlog.info(`开始 | 模型=${settings.model} 复核=${settings.agentReview ? reviewer.model : '关'} 分块=${settings.chunkParagraphs} pipeline=${!!settings.pipelineId} keys(datalab=${!!settings.datalabKey},model=${!!settings.apiKey})`)
-    await log({ id, stage: 'extracting', message: '正在提取 PDF' })
+    await logEvent(job, { id, stage: 'extracting', message: '正在提取 PDF' })
     const tExtract = performance.now()
     // 断点续传：上次已完整提取过（原稿、图片清单与全部图片都在），直接复用，不再消耗 Datalab 额度。
     let extracted: Awaited<ReturnType<typeof extractPdf>> | null = null
@@ -171,35 +200,69 @@ async function run(id: string, emit: Emit) {
       await mkdir(join(folder, 'assets'), { recursive: true })
       for (const [name, data] of Object.entries(images)) await writeFile(join(folder, 'assets', basename(name)), data)
     }
-    const raw = localizeImageLinks(markdown, Object.keys(images))
+    const raw = (ctx.raw = localizeImageLinks(markdown, Object.keys(images)))
     await writeFile(join(folder, `${stem}_source.md`), raw, 'utf8')
-
     dlog.info(`已保存原稿 ${stem}_source.md（${raw.length} 字符）`)
-    await log({ id, stage: 'cleaning', message: '正在整理 Markdown', current: 0, total: 0 })
+    signal.throwIfAborted()
+    return true
+  } catch (e) {
+    return failStage(job, e)
+  }
+}
+
+/** 第二段：AI 清洗、断段缝合、整理。 */
+async function runClean(job: ConvertJob): Promise<boolean> {
+  const { id, ctx } = job
+  const { signal } = job.controller
+  const dlog = docLogger(id, 'convert')
+  try {
+    const { folder, stem, raw, settings } = ctx
+    if (!folder || stem === undefined || raw === undefined || !settings) throw new Error('缺少提取结果，无法整理')
+    await logEvent(job, { id, stage: 'cleaning', message: '正在整理 Markdown', current: 0, total: 0 })
     const tClean = performance.now()
-    const partial = join(folder, `${stem}_cleaned.partial.md`)
+    const partial = (ctx.partial = join(folder, `${stem}_cleaned.partial.md`))
     const cleaner = new MarkdownCleaner({
-      worker,
+      worker: { baseUrl: settings.baseUrl, model: settings.model, apiKey: settings.apiKey },
       chunkParagraphs: settings.chunkParagraphs,
       cacheDir: join(folder, '.ai-cache'),
       signal,
-      onProgress: (current, total) => emit({ id, stage: 'cleaning', message: '正在整理 Markdown', current, total })
+      onProgress: (current, total) => ctx.emit({ id, stage: 'cleaning', message: '正在整理 Markdown', current, total })
     })
     let result = await cleaner.organize(raw, (text) => atomicWrite(partial, text))
+    ctx.cleanerStats = cleaner.stats
     dlog.info(`清洗完成 ${ms(tClean)}ms：整理稿 ${result.length} 字符`)
 
     // 断段缝合：规则能确定的被图表/分栏切开的段落。
     const stitched = stitch(result)
     if (stitched.merged) result = stitched.markdown
+    ctx.stitched = stitched.merged
     dlog.info(`断段缝合：合并 ${stitched.merged} 处`)
-    result = tidy(result).markdown
+    ctx.result = tidy(result).markdown
+    signal.throwIfAborted()
+    return true
+  } catch (e) {
+    return failStage(job, e)
+  }
+}
+
+/** 第三段：Agent 复核、终检、命名、查重、归档，写入成品。 */
+async function runFinish(job: ConvertJob): Promise<boolean> {
+  const { id, ctx } = job
+  const { signal } = job.controller
+  const dlog = docLogger(id, 'convert')
+  try {
+    const { folder, stem, raw, settings, partial } = ctx
+    let result = ctx.result
+    if (!folder || stem === undefined || raw === undefined || result === undefined || !settings || !partial) throw new Error('缺少整理结果，无法复核')
+    const worker = { baseUrl: settings.baseUrl, model: settings.model, apiKey: settings.apiKey }
+    const reviewer = agentOf(settings)
 
     // Agent 复核：并行分段处理，再终审全篇；出任何问题都不影响文档。
     let review: AgentStat[] | { skipped: string } | undefined
     let checked: Awaited<ReturnType<typeof agentReview>> | undefined
     if (settings.agentReview && configured(reviewer)) {
-      await log({ id, stage: 'reviewing', message: 'Agent 正在复核', current: 0, total: 0 })
-      checked = await agentReview(id, result, raw, reviewer, signal, emit)
+      await logEvent(job, { id, stage: 'reviewing', message: 'Agent 正在复核', current: 0, total: 0 })
+      checked = await agentReview(id, result, raw, reviewer, signal, ctx.emit)
       ;({ markdown: result, review } = checked)
     }
 
@@ -213,7 +276,7 @@ async function run(id: string, emit: Emit) {
 
     // 文献卡片（原题、作者、年份、期刊、DOI）→ 命名；查重；归档到已有的合适文件夹。都是锦上添花，出错不影响文档。
     const card = await extractCard(result, new Llm(worker, { signal, cacheDir: join(folder, '.ai-cache') }), stem)
-    const latest = (await readMeta(id)) ?? meta
+    const latest = await readMeta(id)
     const title = latest?.titleLocked ? (latest.title ?? stem) : card.title
     const duplicateOf = await findDuplicate(id, card.title, card.paper.doi).catch(() => undefined)
     let filed: string | undefined
@@ -227,27 +290,22 @@ async function run(id: string, emit: Emit) {
       }
     }
     dlog.info(`文献卡片：作者 ${card.paper.authors.length} 位，年份=${card.paper.year ?? '-'}，期刊=${card.paper.venue ? '有' : '-'}，DOI=${card.paper.doi ? '有' : '-'}；重复=${duplicateOf ? '是' : '否'}；归档=${filed ? '已放入文件夹' : '未归档'}`)
+    signal.throwIfAborted()
     const cleanedFile = `${stem}_cleaned.md`
     await writeFile(join(folder, cleanedFile), result.trimEnd() + '\n', 'utf8')
     await rm(partial, { force: true })
     await writeFile(
       join(folder, 'review.json'),
-      JSON.stringify({ at: new Date().toISOString(), durationMs: Math.round(performance.now() - t0), cleaner: cleaner.stats, stitched: stitched.merged, review, final: { ok: final.ok, issues: final.issues.map((i) => i.kind), lostParagraphs: final.lost.length } }, null, 2),
+      JSON.stringify({ at: new Date().toISOString(), durationMs: Math.round(performance.now() - ctx.t0), cleaner: ctx.cleanerStats, stitched: ctx.stitched, review, final: { ok: final.ok, issues: final.issues.map((i) => i.kind), lostParagraphs: final.lost.length } }, null, 2),
       'utf8'
     )
     await writeMeta(id, { stage: 'ready', title, error: undefined, paper: card.paper, duplicateOf, ...(await reviewState(id, checked)), ...(filed ? { folder: filed } : {}) })
-    dlog.info(`全部完成，标题长度 ${title.length}，总耗时 ${ms(t0)}ms`)
-    await log({ id, stage: 'complete', incomplete: !!checked?.incomplete })
+    dlog.info(`全部完成，标题长度 ${title.length}，总耗时 ${ms(ctx.t0)}ms`)
+    await logEvent(job, { id, stage: 'complete', incomplete: !!checked?.incomplete })
     if (settings.autoTranslate) readyHook?.(id, cleanedFile)
+    return true
   } catch (e) {
-    const cancelled = signal.aborted
-    const message = cancelled ? '已取消' : e instanceof Error ? e.message : String(e)
-    if (cancelled) dlog.warn(`用户取消（已运行 ${ms(t0)}ms）`)
-    else dlog.error(`转换失败（已运行 ${ms(t0)}ms）：${e instanceof Error ? (e.stack ?? e.message) : e}`)
-    await writeMeta(id, { stage: 'failed', error: message })
-    await log({ id, stage: cancelled ? 'cancelled' : 'error', message })
-  } finally {
-    jobs.delete(id)
+    return failStage(job, e)
   }
 }
 
@@ -300,8 +358,11 @@ async function agentReview(id: string, markdown: string, raw: string, conf: Retu
   }
 }
 
-async function runReview(id: string, emit: Emit) {
-  const { signal } = jobs.get(id)!
+/** 只重新复核：在当前整理稿上再跑一遍 Agent（直接进复核段）。 */
+async function runReview(job: ConvertJob): Promise<boolean> {
+  const { id } = job
+  const { emit } = job.ctx
+  const { signal } = job.controller
   const dlog = docLogger(id, 'convert')
   try {
     await writeMeta(id, { stage: 'converting' })
@@ -326,13 +387,13 @@ async function runReview(id: string, emit: Emit) {
     }
     await writeMeta(id, { stage: 'ready', reviewing: false, ...(await reviewState(id, done)) })
     emit({ id, stage: 'complete', reviewOnly: true, incomplete: done.incomplete })
+    return true
   } catch (e) {
     const cancelled = signal.aborted
     if (cancelled) dlog.warn('用户取消复核')
     else dlog.error(`复核失败：${e instanceof Error ? (e.stack ?? e.message) : e}`)
     await writeMeta(id, { stage: 'ready', reviewing: false, ...(cancelled ? {} : { reviewIncomplete: true }) })
     emit({ id, stage: cancelled ? 'cancelled' : 'error', message: cancelled ? '已取消' : (e as Error).message, reviewOnly: true })
-  } finally {
-    jobs.delete(id)
+    return false
   }
 }

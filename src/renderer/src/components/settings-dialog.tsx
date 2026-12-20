@@ -169,8 +169,8 @@ export function SettingsDialog({ open, onOpenChange }: { open: boolean; onOpenCh
         <DialogTitle className="sr-only">设置</DialogTitle>
         <DialogDescription className="sr-only">外观、阅读、翻译、文档库、服务密钥与关于</DialogDescription>
         <Tabs value={section} onValueChange={(v) => setSection(v as Section)} orientation="vertical" className="h-full min-h-0 gap-0">
-          <TabsList variant="line" className="bg-muted/30 h-full! w-48 shrink-0 items-stretch justify-start gap-0.5 rounded-none border-r px-3 pt-6 pb-4">
-            <h2 className="px-2.5 pb-4 text-left text-base font-semibold">设置</h2>
+          <TabsList variant="line" className="bg-muted/30 h-full! w-48 shrink-0 items-stretch justify-start gap-0.5 rounded-none border-r px-3 pt-0 pb-3">
+            <h2 className="-mx-3 mb-2 flex h-12 shrink-0 items-center border-b px-[1.375rem] text-left text-sm font-semibold">设置</h2>
             {nav('general', '通用', SlidersHorizontal)}
             {nav('reading', '阅读', BookOpen)}
             {nav('services', '服务', Waypoints)}
@@ -179,15 +179,15 @@ export function SettingsDialog({ open, onOpenChange }: { open: boolean; onOpenCh
           </TabsList>
 
           <div className="flex h-full min-h-0 min-w-0 flex-1 flex-col">
-            {/* 固定标题栏：关闭按钮不再浮在滚动内容上；高度让标题与左侧「设置」对齐 */}
-            <header className="flex items-center justify-between border-b px-8 pt-6 pb-3">
-              <h3 className="text-base font-semibold">{{ general: '通用', reading: '阅读', services: '服务', about: '关于' }[section]}</h3>
+            {/* 固定标题栏：与左侧「设置」同一条 48px 横带，关闭按钮垂直居中，不随内容滚动 */}
+            <header className="flex h-12 shrink-0 items-center justify-between border-b pr-3 pl-8">
+              <h3 className="text-sm font-semibold">{{ general: '通用', reading: '阅读', services: '服务', about: '关于' }[section]}</h3>
               <DialogClose asChild>
-                <Button variant="ghost" size="icon" className="text-muted-foreground hover:text-foreground -my-1 -mr-2 size-8" aria-label="关闭设置" title="关闭（Esc）"><X /></Button>
+                <Button variant="ghost" size="icon" className="text-muted-foreground hover:text-foreground size-7" aria-label="关闭设置" title="关闭（Esc）"><X className="size-4" /></Button>
               </DialogClose>
             </header>
             <ScrollArea className="min-h-0 flex-1">
-              <div className="grid gap-7 px-8 pt-6 pb-8">
+              <div className="grid gap-6 px-8 pt-5 pb-8">
                 {section === 'general' && (
                   <>
                     <Group title="外观" note="立即生效，无需保存。">
@@ -211,7 +211,12 @@ export function SettingsDialog({ open, onOpenChange }: { open: boolean; onOpenCh
                       <Row label="转换完成后自动翻译" hint="默认关闭。批量导入时尤其会消耗较多额度。">
                         <Switch checked={value.autoTranslate} onCheckedChange={(v) => set('autoTranslate', v)} />
                       </Row>
-                      <Row label="同时处理篇数" hint="批量导入时并行转换的文档数。">
+                    </Group>
+                    <Group title="批量处理" note="一篇做完一段，下一篇马上接上，不必等整篇结束。">
+                      <Row label="同时提取" hint="同时送去提取版面的篇数。">
+                        <Input type="number" min={1} max={6} className="h-8 w-20 text-right tabular-nums" value={value.extractConcurrency} onChange={(e) => set('extractConcurrency', Number(e.target.value))} />
+                      </Row>
+                      <Row label="同时整理 / 复核" hint="整理和复核各自的篇数。会调用模型，太大可能触发限流。">
                         <Input type="number" min={1} max={6} className="h-8 w-20 text-right tabular-nums" value={value.concurrency} onChange={(e) => set('concurrency', Number(e.target.value))} />
                       </Row>
                     </Group>
@@ -280,7 +285,7 @@ export function SettingsDialog({ open, onOpenChange }: { open: boolean; onOpenCh
             </ScrollArea>
 
             {section !== 'about' && (section !== 'reading' || dirty) && (
-              <footer className="flex items-center justify-between gap-2 border-t px-8 py-3">
+              <footer className="flex h-14 shrink-0 items-center justify-between gap-2 border-t px-8">
                 <span className="text-muted-foreground text-xs">{dirty ? '有未保存的更改' : ''}</span>
                 <div className="flex gap-2">
                   <Button variant="ghost" size="sm" onClick={() => onOpenChange(false)}>取消</Button>

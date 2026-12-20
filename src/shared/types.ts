@@ -17,7 +17,9 @@ export interface Settings {
   autoFile: boolean
   /** 转换完成后自动开始翻译 */
   autoTranslate: boolean
-  /** 批量导入时同时处理的文档数 */
+  /** 批量导入时同时提取（Datalab）的文档数 */
+  extractConcurrency: number
+  /** 同时整理、同时复核的文档数（两段各自计数）；某篇做完一段就让出名额，下一篇马上接上 */
   concurrency: number
 }
 
@@ -75,6 +77,8 @@ export interface ConvertEvent {
   message?: string
   current?: number
   total?: number
+  /** 这一段做完了，在等名额（stage 是即将进入的那一段） */
+  waiting?: boolean
   /** 复核阶段各 Agent 此刻在做什么（只含页码、次数，不含正文） */
   agents?: AgentActivity[]
   /** 只重新复核（不重新提取、整理） */

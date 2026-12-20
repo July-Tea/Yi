@@ -2,7 +2,7 @@ import { createContext, useContext, useEffect, useMemo, useRef, useState, type M
 import { AnimatePresence, motion } from 'motion/react'
 import { DndContext, DragOverlay, PointerSensor, pointerWithin, useDraggable, useDroppable, useSensor, useSensors, type CollisionDetection, type DragEndEvent } from '@dnd-kit/core'
 import {
-  AlertCircle, ChevronRight, Clock, FileDown, FileText, Folder, FolderInput, FolderOpen, EyeOff, FolderPlus, Loader2, Pencil, Plus, Search, Settings, ShieldCheck, Trash2
+  AlertCircle, ChevronRight, Clock, FileDown, FileText, Folder, FolderInput, FolderOpen, EyeOff, FolderPlus, Loader2, Pencil, Plus, RotateCcw, Search, Settings, ShieldCheck, Trash2, X
 } from 'lucide-react'
 import type { DocRecord, FolderRecord } from '@shared/types'
 import { folderPath, subtreeIds } from '@shared/tree'
@@ -102,11 +102,15 @@ function BatchMenuItems({ docs }: { docs: DocRecord[] }) {
   const c = useContext(SidebarCtx)
   const reviewable = docs.filter(canReview)
   const flagged = docs.filter((d) => d.reviewIncomplete && d.stage === 'ready')
+  const retryable = docs.filter((d) => d.stage === 'failed' && d.hasPdf)
+  const cancellable = docs.filter((d) => d.stage === 'converting' || d.stage === 'queued')
   // 所在位置不一致时，任何目标（含根目录）都可选
   const current = docs.every((d) => d.folder === docs[0].folder) ? docs[0].folder : '*'
   return (
     <>
       <MoveMenu current={current} onPick={(f) => { c.onMoveDocs(docs.filter((d) => (d.folder ?? null) !== f), f); c.clearSelection() }} onCreate={() => { c.onCreateFolder(undefined, docs); c.clearSelection() }} />
+      {retryable.length > 0 && <Item onClick={() => { retryable.forEach((d) => void window.yi.convert.retry(d.id)); c.clearSelection() }}><RotateCcw /> 重试 {retryable.length} 篇</Item>}
+      {cancellable.length > 0 && <Item onClick={() => { cancellable.forEach((d) => void window.yi.convert.cancel(d.id)); c.clearSelection() }}><X /> 取消 {cancellable.length} 篇</Item>}
       {reviewable.length > 0 && <Item onClick={() => { c.onReview(reviewable); c.clearSelection() }}><ShieldCheck /> 重新复核 {reviewable.length} 篇</Item>}
       {flagged.length > 0 && <Item onClick={() => { c.onDismissReview(flagged); c.clearSelection() }}><EyeOff /> 忽略 {flagged.length} 篇的复核提示</Item>}
       <Separator />
