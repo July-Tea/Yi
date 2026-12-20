@@ -52,7 +52,9 @@ const api: YiApi = {
   translate: {
     load: (id, file) => invoke('translate:load', id, file),
     start: (id, file, indices) => invoke('translate:start', id, file, indices),
+    startMany: (items) => invoke('translate:startMany', items),
     cancel: (id, file) => invoke('translate:cancel', id, file),
+    cancelMany: (items) => invoke('translate:cancelMany', items),
     saveRow: (id, file, i, text) => invoke('translate:saveRow', id, file, i, text),
     onEvent: (listener) => {
       const handler = (_: unknown, event: TranslateEvent) => listener(event)

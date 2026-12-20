@@ -110,7 +110,9 @@ function registerIpc() {
   handle('translate:start', (_e, id: string, file: string, indices?: number[]) =>
     translator.start(id, file, emitTranslate, indices)
   )
-  handle('translate:cancel', (_e, id: string, file: string) => translator.cancel(id, file))
+  handle('translate:startMany', (_e, items: { id: string; file: string }[]) => translator.enqueue(items, emitTranslate))
+  handle('translate:cancelMany', (_e, items: { id: string; file: string }[]) => translator.cancelMany(items, emitTranslate))
+  handle('translate:cancel', (_e, id: string, file: string) => translator.cancel(id, file, emitTranslate))
   handle('translate:saveRow', (_e, id: string, file: string, i: number, text: string) =>
     translator.saveRow(id, file, i, text)
   )
@@ -131,7 +133,7 @@ function registerIpc() {
     return r.canceled ? null : r.filePaths[0]
   })
 
-  handle('library:list', () => listDocs(convert.isActive))
+  handle('library:list', () => listDocs(convert.isActive, translator.isTranslating))
   handle('library:read', async (_e, id: string, file: string) => readFile(await docPath(id, file), 'utf8'))
   handle('library:readPdf', async (_e, id: string) => readFile(await docPath(id, '00_original.pdf')))
   handle('library:write', async (_e, id: string, file: string, content: string) =>
@@ -143,7 +145,7 @@ function registerIpc() {
   handle('library:removeFolder', (_e, id: string) => removeFolder(id))
   handle('library:moveDoc', (_e, id: string, folder: string | null) => moveDoc(id, folder))
   handle('library:rename', (_e, id: string, title: string) => renameDoc(id, title))
-  handle('library:remove', (_e, id: string) => trashDoc(id))
+  handle('library:remove', async (_e, id: string) => { translator.cancelDoc(id, emitTranslate); await trashDoc(id) }) // 在翻译或排队的先停掉，免得往已删的文件夹里写
   handle('library:reveal', async (_e, id: string) => shell.showItemInFolder(await docPath(id)))
   handle('library:importMarkdown', async () => {
     const r = await dialog.showOpenDialog({ properties: ['openFile'], filters: [{ name: 'Markdown', extensions: ['md', 'markdown'] }] })

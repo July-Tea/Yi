@@ -21,7 +21,16 @@ export function useLibrary() {
     void refresh()
     // 补上订阅之前的进度；期间已收到的新事件优先。
     void window.yi.convert.progress().then((events) => setProgress((p) => ({ ...Object.fromEntries(events.map((e) => [e.id, e])), ...p })))
-    return window.yi.convert.onEvent((event) => {
+    // 翻译开始、结束时刷新列表（「翻译中」标记、是否已有译文）
+    const translating = new Set<string>()
+    const offTranslate = window.yi.translate.onEvent((e) => {
+      if (e.type === 'end') translating.delete(e.id)
+      else if (translating.has(e.id)) return
+      else translating.add(e.id)
+      window.clearTimeout(timer.current)
+      timer.current = window.setTimeout(() => void refresh(), 150)
+    })
+    const offConvert = window.yi.convert.onEvent((event) => {
       setProgress((p) => ({ ...p, [event.id]: event }))
       if ((event.stage === 'extracting' || event.stage === 'cleaning' || event.stage === 'reviewing') && event.total) return // 块级进度不刷新列表
       window.clearTimeout(timer.current)
@@ -33,6 +42,7 @@ export function useLibrary() {
       }
       if (event.stage === 'error') toast.error(what + '失败', { description: event.message })
     })
+    return () => { offTranslate(); offConvert() }
   }, [refresh])
 
   return { docs, folders, progress, loaded, refresh }

@@ -43,6 +43,17 @@ export default function App() {
   const [deleting, setDeleting] = useState<DocRecord[]>([])
   const [configured, setConfigured] = useState(true)
   useReadingKeys(useCallback(() => setSettingsOpen(true), []))
+  // 后台翻译完的文档：当前正看着的那篇由它自己的页面提示，其余在这里提示
+  const watched = useRef({ activeId, docs })
+  watched.current = { activeId, docs }
+  useEffect(() => window.yi.translate.onEvent((e) => {
+    if (e.type !== 'end' || e.cancelled || e.id === watched.current.activeId) return
+    const title = watched.current.docs.find((d) => d.id === e.id)?.title
+    if (!title) return
+    if (e.saveError) toast.error('译文没有保存到磁盘', { description: `${title}：${e.saveError}` })
+    else if (e.failed) toast.warning(`翻译完成，${e.failed} 段失败`, { description: `${title}（打开「翻译」页可重试失败的段落）` })
+    else toast.success('翻译完成', { description: title })
+  }), [])
   const lastStage = useRef<Record<string, string>>({})
   useEffect(() => {
     void window.yi.settings.get().then(async (s) => {
@@ -90,6 +101,23 @@ export default function App() {
     void refresh()
     if (open) setActiveId(open)
   }
+  const translateDocs = async (list: DocRecord[]) => {
+    const s = await window.yi.settings.get()
+    if (!s.apiKey) {
+      toast.error('请先在设置中填写模型密钥')
+      setSettingsOpen(true)
+      return
+    }
+    try {
+      await window.yi.translate.startMany(list.filter((d) => d.primary).map((d) => ({ id: d.id, file: d.primary! })))
+      toast.success(list.length > 1 ? `已加入翻译：${list.length} 篇，同时翻译 2 篇，其余排队` : '开始翻译，可在文档的「翻译」页查看进度')
+    } catch (e) { fail(e) }
+    void refresh()
+  }
+  const stopTranslate = async (list: DocRecord[]) => {
+    try { await window.yi.translate.cancelMany(list.filter((d) => d.primary).map((d) => ({ id: d.id, file: d.primary! }))) } catch (e) { fail(e) }
+    void refresh()
+  }
   const dismissReview = async (list: DocRecord[]) => { try { for (const d of list) await window.yi.convert.dismissReview(d.id) } catch (e) { fail(e) } void refresh() }
   const createFolder = (parent?: string, forDocs?: DocRecord[]) =>
     setNameRequest({
@@ -125,7 +153,7 @@ export default function App() {
       <ResizablePanel id="sidebar" defaultSize={savedWidth()} minSize={SIDEBAR_MIN} maxSize={SIDEBAR_MAX} groupResizeBehavior="preserve-pixel-size" onResize={(size) => saveWidth(Math.round(size.inPixels))}>
       <AppSidebar
         docs={docs} folders={folders} activeId={activeId} onSelect={setActiveId} onImportPdf={importPdf} onImportMarkdown={importMarkdown}
-        onOpenSettings={() => setSettingsOpen(true)} onRename={renameDoc} onDelete={setDeleting} onReview={reviewDocs} onDismissReview={dismissReview}
+        onOpenSettings={() => setSettingsOpen(true)} onRename={renameDoc} onDelete={setDeleting} onReview={reviewDocs} onTranslate={translateDocs} onStopTranslate={stopTranslate} onDismissReview={dismissReview}
         onMoveDocs={moveDocs} onMoveFolder={moveFolder} onCreateFolder={createFolder} onRenameFolder={renameFolder} onDeleteFolder={setDeletingFolder}
       />
       </ResizablePanel>

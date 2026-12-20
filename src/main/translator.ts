@@ -10,7 +10,37 @@ import { ms } from './log'
 
 const jobs = new Map<string, AbortController>()
 const key = (id: string, file: string) => id + '/' + file
-export const isTranslating = (id: string) => [...jobs.keys()].some((k) => k.startsWith(id + '/'))
+export const isTranslating = (id: string) => [...jobs.keys()].some((k) => k.startsWith(id + '/')) || queue.some((q) => q.id === id)
+
+/** 批量翻译的队列：同时只翻 DOC_LANES 篇（每篇内部本来就有 3 路并发），其余排队。 */
+const DOC_LANES = 2
+const queue: { id: string; file: string }[] = []
+const finished = new Map<string, Promise<void>>()
+let lanes = 0
+
+export function enqueue(items: { id: string; file: string }[], emit: (e: TranslateEvent) => void) {
+  for (const it of items) if (!jobs.has(key(it.id, it.file)) && !queue.some((q) => q.id === it.id && q.file === it.file)) queue.push(it)
+  pump(emit)
+}
+
+function pump(emit: (e: TranslateEvent) => void) {
+  while (lanes < DOC_LANES && queue.length) {
+    const it = queue.shift()!
+    lanes++
+    void (async () => {
+      try {
+        await start(it.id, it.file, emit)
+        await finished.get(key(it.id, it.file))
+      } catch (e) {
+        docLogger(it.id, 'translate').warn(`批量翻译未能开始：${e instanceof Error ? e.message : e}`)
+        emit({ id: it.id, file: it.file, type: 'end', cancelled: true }) // 没开成也让界面刷新状态
+      } finally {
+        lanes--
+        pump(emit)
+      }
+    })()
+  }
+}
 
 const MAX_ATTEMPTS = 5
 
@@ -55,9 +85,29 @@ export async function saveRow(id: string, file: string, index: number, text: str
   await persist(id, file, rows, language, settings.model)
 }
 
-export const cancel = (id: string, file: string) => {
+/** 一批一起停：先把排队的清掉，再停进行中的；中间不会有空出的名额被排队的补上。 */
+export function cancelMany(items: { id: string; file: string }[], emit?: (e: TranslateEvent) => void) {
+  for (const it of items) {
+    const at = queue.findIndex((q) => q.id === it.id && q.file === it.file)
+    if (at >= 0) { queue.splice(at, 1); emit?.({ id: it.id, file: it.file, type: 'end', cancelled: true }) }
+  }
+  for (const it of items) jobs.get(key(it.id, it.file))?.abort()
+}
+
+/** 文档要被删除：它的所有翻译（进行中和排队中）都停掉。 */
+export function cancelDoc(id: string, emit?: (e: TranslateEvent) => void) {
+  const files = new Set([...queue.filter((q) => q.id === id).map((q) => q.file), ...[...jobs.keys()].filter((k) => k.startsWith(id + '/')).map((k) => k.slice(id.length + 1))])
+  cancelMany([...files].map((file) => ({ id, file })), emit)
+}
+
+export const cancel = (id: string, file: string, emit?: (e: TranslateEvent) => void) => {
   if (jobs.has(key(id, file))) docLogger(id, 'translate').info('收到停止翻译请求')
   jobs.get(key(id, file))?.abort()
+  const at = queue.findIndex((q) => q.id === id && q.file === file)
+  if (at >= 0) {
+    queue.splice(at, 1) // 还在排队：直接移出
+    emit?.({ id, file, type: 'end', cancelled: true })
+  }
 }
 
 const sleep = (ms: number, signal: AbortSignal) =>
@@ -69,20 +119,32 @@ const sleep = (ms: number, signal: AbortSignal) =>
 export async function start(id: string, file: string, emit: (e: TranslateEvent) => void, indices?: number[]) {
   const k = key(id, file)
   if (jobs.has(k)) return
-  const settings = await getSettings()
-  if (!settings.apiKey || !settings.baseUrl || !settings.model) throw new Error('请先在设置中填写模型接口、模型与 API Key')
-  const { rows, language } = await load(id, file)
-  const todo = rows.filter((r) => !r.verbatim && (indices ? indices.includes(r.index) : r.status !== 'done'))
-  if (!todo.length) {
-    docLogger(id, 'translate').info('没有需要翻译的段落')
-    return
+  // 先占位再读文件：读取期间再来的请求看到的就是「已在翻译」，不会重复开工
+  const controller = new AbortController()
+  jobs.set(k, controller)
+  let settings: Awaited<ReturnType<typeof getSettings>>
+  let rows: PairRow[]
+  let language: string
+  let todo: PairRow[]
+  try {
+    settings = await getSettings()
+    if (!settings.apiKey || !settings.baseUrl || !settings.model) throw new Error('请先在设置中填写模型接口、模型与 API Key')
+    ;({ rows, language } = await load(id, file))
+    todo = rows.filter((r) => !r.verbatim && (indices ? indices.includes(r.index) : r.status !== 'done'))
+    if (!todo.length) docLogger(id, 'translate').info('没有需要翻译的段落')
+    if (!todo.length || controller.signal.aborted) {
+      jobs.delete(k)
+      emit({ id, file, type: 'end', cancelled: true }) // 没开工：让界面放下「翻译中」
+      return
+    }
+  } catch (e) {
+    jobs.delete(k)
+    throw e
   }
 
   const dlog = docLogger(id, 'translate')
   const t0 = performance.now()
   dlog.info(`开始翻译 ${file}：待译 ${todo.length}/${rows.filter((r) => !r.verbatim).length} 段（${indices ? '指定段落 ' + indices.join(',') : '全部未译'}），语言=${language} 模型=${settings.model}`)
-  const controller = new AbortController()
-  jobs.set(k, controller)
   const { signal } = controller
   const client = new OpenAI({ apiKey: settings.apiKey, baseURL: settings.baseUrl, maxRetries: 0, timeout: 180_000 })
   const extra: Record<string, unknown> = {}
@@ -186,12 +248,14 @@ export async function start(id: string, file: string, emit: (e: TranslateEvent) 
       }
     }
   }
-  void (async () => {
+  const done = (async () => {
     await Promise.all([worker(), worker(), worker()])
     await writing
     jobs.delete(k)
     const count = (st: string) => todo.filter((r) => r.status === st).length
     dlog.info(`翻译${signal.aborted ? '已停止' : '结束'} ${ms(t0)}ms：完成 ${count('done')} / 失败 ${count('failed')} / 未处理 ${todo.length - count('done') - count('failed')}`)
-    emit({ id, file, type: 'end', cancelled: signal.aborted, saveError })
+    emit({ id, file, type: 'end', cancelled: signal.aborted, saveError, failed: count('failed') })
+    finished.delete(k)
   })()
+  finished.set(k, done)
 }

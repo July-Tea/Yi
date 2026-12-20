@@ -6,6 +6,7 @@ import type { DocRecord, DocStage, FolderRecord, LibraryState, PaperCard } from 
 import { getSettings } from './settings'
 import { nameTaken, sanitize, subtreeIds } from '@shared/tree'
 import { logger } from './log'
+import { pairFiles } from './pairing'
 
 const log = logger('library')
 
@@ -68,7 +69,7 @@ export function firstHeading(markdown: string): string | undefined {
 
 const rank = (f: string) => (f.endsWith('_cleaned.md') ? 0 : f.endsWith('_source.md') ? 1 : f.endsWith('.partial.md') ? 3 : 2)
 
-export async function listDocs(isActive: (id: string) => boolean): Promise<LibraryState> {
+export async function listDocs(isActive: (id: string) => boolean, isTranslating: (id: string) => boolean = () => false): Promise<LibraryState> {
   const root = await libraryDir()
   await mkdir(root, { recursive: true })
   const out: DocRecord[] = []
@@ -109,7 +110,9 @@ export async function listDocs(isActive: (id: string) => boolean): Promise<Libra
       duplicateOf: meta?.duplicateOf,
       reviewIncomplete,
       reviewCount: meta?.reviewCount,
-      reviewing
+      reviewing,
+      translated: !!files[0] && names.includes(pairFiles(files[0]).translated),
+      translating: isTranslating(id)
     })
   }
   const folders = await readFolders()

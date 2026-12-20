@@ -101,6 +101,10 @@ export interface DocRecord {
   reviewCount?: string
   /** 正在单独重新复核 */
   reviewing?: boolean
+  /** 已有译文文件（译了一部分也算） */
+  translated?: boolean
+  /** 正在翻译，或在翻译队列里等着 */
+  translating?: boolean
 }
 
 export interface ConvertEvent {
@@ -148,7 +152,7 @@ export interface PairState {
 
 export type TranslateEvent =
   | { id: string; file: string; type: 'row'; row: Pick<PairRow, 'index' | 'status' | 'translation' | 'error' | 'manual'> }
-  | { id: string; file: string; type: 'end'; cancelled: boolean; saveError?: string }
+  | { id: string; file: string; type: 'end'; cancelled: boolean; saveError?: string; failed?: number }
 
 export interface AppInfo {
   name: string
@@ -203,7 +207,11 @@ export interface YiApi {
   translate: {
     load(id: string, file: string): Promise<PairState>
     start(id: string, file: string, indices?: number[]): Promise<void>
+    /** 批量翻译：按队列依次进行，同时只翻几篇 */
+    startMany(items: { id: string; file: string }[]): Promise<void>
     cancel(id: string, file: string): Promise<void>
+    /** 一次停掉一批：先清掉排队的，再停进行中的，不会让排队的趁机补上 */
+    cancelMany(items: { id: string; file: string }[]): Promise<void>
     saveRow(id: string, file: string, index: number, text: string): Promise<void>
     onEvent(listener: (event: TranslateEvent) => void): () => void
   }
