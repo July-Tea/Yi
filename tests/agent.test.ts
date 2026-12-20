@@ -177,3 +177,24 @@ describe('目录类内容', () => {
     expect(formatProblems(cleaned, paper).join()).not.toMatch(/目录类/)
   })
 })
+
+describe('公式里夹说明文字', () => {
+  const bad = '# T\n\n- $\\alpha = \\ln(x) : \\text{log change in integrated effective task content on the retained domain. When } \\psi \\geq 0 \\text{ then it is positive.}$\n\n正文。\n'
+  it('proseInMath：找出把整句说明塞进公式的行；短的 \\text 不算', async () => {
+    const { proseInMath } = await import('../src/main/agent/check')
+    expect(proseInMath(bad)).toEqual([{ line: 3, head: expect.stringContaining('\\alpha') }])
+    expect(proseInMath('$x = 1 \\text{ if } y > 0$\n\n$$a = \\text{for all } b$$')).toEqual([])
+    expect(proseInMath('$$\n\\text{This sentence is clearly prose and not a formula label at all.}\n$$')).toHaveLength(1)
+  })
+  it('formatProblems 报出来；拆开后通过；gate 不把拆分当成丢内容', () => {
+    const fixed = '# T\n\n- $\\alpha = \\ln(x)$: log change in integrated effective task content on the retained domain. When $\\psi \\geq 0$ then it is positive.\n\n正文。\n'
+    expect(formatProblems(bad, bad).join()).toMatch(/公式里夹着说明文字.*第 3 行/)
+    expect(formatProblems(fixed, bad).join()).not.toMatch(/公式里夹着说明文字/)
+    expect(gate(bad, fixed, bad)).toEqual([])
+  })
+})
+
+it('proseInMath：underbrace 下的短标签不算说明文字', async () => {
+  const { proseInMath } = await import('../src/main/agent/check')
+  expect(proseInMath('$$\na = \\underbrace{b}_{\\text{type-specific shifter}} + \\underbrace{c}_{\\text{firm-specific scale term}}.\n$$')).toEqual([])
+})

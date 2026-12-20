@@ -79,6 +79,35 @@ const NOTE = /^[*_]*(?:Notes?|Source|注)[*_]*\s*[.:：]/i
 const unquote = (block: string) => block.replace(/^>[ \t]?/gm, '')
 const isFloatQuote = (block: string) => block.startsWith('>') && (CAPTION.test(unquote(block)) || NOTE.test(unquote(block)))
 
+/** 公式里有一个 \text{…} 超过这个长度（一整句话，不是 underbrace 下的短标签），就当成「把说明文字也塞进了公式」 */
+const PROSE_IN_MATH = 40
+
+/** 公式里最长的一个 \text{…} 的内容长度（花括号配对）。 */
+function textLength(math: string): number {
+  let longest = 0
+  for (let i = math.indexOf('\\text{'); i >= 0; i = math.indexOf('\\text{', i + 6)) {
+    let depth = 1
+    let j = i + 6
+    while (depth && j < math.length) depth += (math[j] === '{' ? 1 : 0) - (math[j] === '}' ? 1 : 0), j++
+    longest = Math.max(longest, j - i - 7)
+  }
+  return longest
+}
+
+/**
+ * 提取时常把「公式 + 后面的说明文字」整个包进一个 $…$（说明文字放在 \text{…} 里）。
+ * 行内公式不能换行，一条就能把页面撑得能横向滚动。返回有问题的公式所在行号与开头。
+ */
+export function proseInMath(md: string): Array<{ line: number; head: string }> {
+  const found: Array<{ line: number; head: string }> = []
+  for (const m of md.matchAll(/\$\$([\s\S]*?)\$\$|(?<![\\$])\$(?!\$)([^\n$]+?)(?<!\\)\$/g)) {
+    const body = m[1] ?? m[2]
+    if (textLength(body) < PROSE_IN_MATH) continue
+    found.push({ line: md.slice(0, m.index).split('\n').length, head: excerpt(body.replace(/\s+/g, ' ')).slice(0, 50) })
+  }
+  return found
+}
+
 export function formatProblems(md: string, raw: string): string[] {
   const problems: string[] = []
   // 题注的引用块不算文首引用块
@@ -90,6 +119,8 @@ export function formatProblems(md: string, raw: string): string[] {
   if (headings(/^#{1,6}[ \t]+(?:Keywords?|关键词)\s*$/i) > 1) problems.push('关键词出现多次，只保留一份')
   const directories = directoryRanges(md)
   if (directories.length) problems.push(`还有目录类内容，连标题和条目整段删除：${directories.map((d) => `第 ${d.from + 1}–${d.to} 行「${d.title}」`).join('、')}`)
+  const prose = proseInMath(md)
+  if (prose.length) problems.push(`有 ${prose.length} 处公式里夹着说明文字（\\text{…} 过长，行内公式不能换行，会撑宽页面）：把说明文字拆到公式外，写成「$公式$: 说明文字」，说明文字里的符号单独用 $…$。位置：${prose.slice(0, 5).map((x) => `第 ${x.line} 行「${x.head}…」`).join('、')}`)
   const contacts = splitParagraphs(md).filter(isContact).length + front.split('\n').filter((l) => /[\w.+-]+@[\w-]+\.\w+/.test(l)).length
   if (contacts) problems.push(`还有 ${contacts} 处通讯作者/邮箱信息，应删除`)
 
