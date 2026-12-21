@@ -229,6 +229,7 @@ export interface ImageEdit {
 }
 
 export interface ChatRequest {
+  file?: string
   /** 发送时编辑器里的全文（Agent 在它的副本上改） */
   text: string
   /** 用户选中的内容（可选） */
@@ -258,7 +259,10 @@ export interface YiApi {
     onSmartZoom(listener: () => void): () => void
   }
   chat: {
+    active(id: string): Promise<boolean>
     send(id: string, request: ChatRequest): Promise<ChatResult>
+    recovered(id: string): Promise<{ request: ChatRequest; result: ChatResult } | null>
+    acknowledge(id: string): Promise<void>
     cancel(id: string): Promise<void>
     reset(id: string): Promise<void>
     questions(id: string): Promise<ReviewQuestion[]>

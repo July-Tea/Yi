@@ -2,36 +2,37 @@
  * 对话 Agent 的会话管理（依赖 Electron：文档库路径、设置、PDF 页面）。
  * 日志只记轮数、工具次数、耗时与状态，不记对话和稿子的内容。
  */
-import { mkdtemp, readFile, readdir, rm } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, readdir, rm, stat } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { extname, join } from 'node:path'
 import { pairChanges, paragraphDiff, rebase } from '@shared/diff'
 import type { ChatEvent, ChatRequest, ChatResult, LearnResult, Preference, StoredChatMessage } from '@shared/types'
 import { configured } from '../llm'
 import { logger } from '../log'
-import { atomicWrite, docPath } from '../library'
+import { atomicWrite, docPath, libraryDir } from '../library'
 import { readBaseline, writeBaseline } from '../baseline'
 import { listPreferences, rememberPreference } from '../memory'
 import { preferenceSection } from '../memory-store'
 import { agentOf, getSettings } from '../settings'
 import { PdfPages } from '../pdfpages'
 import { rememberTool } from './chat-tools'
-import { LEARN_SYSTEM, createChatAgent, learnPrompt, resumeNote, runTurn, type ChatAgent } from './chat-core'
+import { CHAT_SYSTEM, LEARN_SYSTEM, createChatAgent, learnPrompt, resumeNote, runTurn, type ChatAgent } from './chat-core'
 import { runAgent } from './run'
 import { pageTools } from './review'
 import { imageTools } from './image-tools'
 import { MIME, VIEWABLE, applyImage, assetFile, listImages, undoImage } from '../images'
 import { imageEngine } from '../image-engine'
+import { digest, routeWorkflow, runWorkflow, type WorkflowMode } from './workflow'
 
 const log = logger('chat')
 
 interface Session {
   chat: ChatAgent
+  conf: ReturnType<typeof agentOf>
   prefs: string
   /** 重启后第一条消息前附上的旧对话记录 */
   resume?: string
   busy: boolean
-  controller?: AbortController
 }
 
 const sessions = new Map<string, Session>()
@@ -50,7 +51,6 @@ async function open(id: string, deps: ChatDeps): Promise<Session> {
   const conf = agentOf(await getSettings())
   if (!configured(conf)) throw new Error('请先在设置中配置复核模型')
   const dir = await chatDir(id)
-  await rm(dir, { recursive: true, force: true }) // 上次运行留下的工作副本
   const prefs = preferenceSection(await listPreferences())
   const remember = rememberTool((text) => rememberPreference(text, 'chat'), (preference) => deps.emit({ id, type: 'remembered', preference }))
   const resume = resumeNote(await history(id))
@@ -69,22 +69,58 @@ async function open(id: string, deps: ChatDeps): Promise<Session> {
     undo: (file) => undoImage(folder, file, imageEngine),
     onEdited: (edit) => deps.emit({ id, type: 'image', edit })
   })
-  const session: Session = { chat: createChatAgent(conf, dir, prefs, [remember, ...images]), prefs, resume: resume || undefined, busy: false }
+  const session: Session = { conf, chat: createChatAgent(conf, dir, prefs, [remember, ...images]), prefs, resume: resume || undefined, busy: false }
   sessions.set(id, session)
   return session
 }
 
-export async function send(id: string, req: ChatRequest, deps: ChatDeps): Promise<ChatResult> {
+type Checkpoint = { req: ChatRequest; mode: Exclude<WorkflowMode, 'plain'>; version: string; state: 'running' | 'stopped' | 'done'; result?: ChatResult }
+const checkpointFile = async (id: string) => join(await chatDir(id), 'workflow.json')
+const readCheckpoint = async (id: string): Promise<Checkpoint | undefined> => readFile(await checkpointFile(id), 'utf8').then(JSON.parse).catch(() => undefined)
+const running = new Map<string, Promise<ChatResult>>()
+const controllers = new Map<string, AbortController>()
+export const isActive = (id: string) => running.has(id)
+
+async function versionOf(id: string, file?: string) {
+  if (!file || file.includes('/') || file.includes(String.fromCharCode(92)) || !file.toLowerCase().endsWith('.md')) return ''
+  const text = await readFile(await docPath(id, file), 'utf8').catch(() => null)
+  const pdf = await stat(await docPath(id, '00_original.pdf')).catch(() => null)
+  const folder = await docPath(id)
+  const source = (await readdir(folder).catch(() => [])).find((name) => name.endsWith('_source.md'))
+  const raw = source ? await readFile(join(folder, source), 'utf8').catch(() => null) : null
+  return text === null ? '' : digest(JSON.stringify([text, raw, pdf?.size, pdf?.mtimeMs]))
+}
+
+export function send(id: string, req: ChatRequest, deps: ChatDeps, resume?: Checkpoint): Promise<ChatResult> {
+  if (running.has(id)) return Promise.reject(new Error('上一条还在处理'))
+  const controller = new AbortController()
+  controllers.set(id, controller)
+  const run = execute(id, req, deps, controller, resume).finally(() => {
+    running.delete(id)
+    controllers.delete(id)
+  })
+  running.set(id, run)
+  return run
+}
+
+async function execute(id: string, req: ChatRequest, deps: ChatDeps, controller: AbortController, resume?: Checkpoint): Promise<ChatResult> {
   if (deps.busy(id)) throw new Error('这篇文档正在转换、复核或翻译，稍后再和 Agent 对话')
   if (!req.message.trim()) throw new Error('请输入内容')
   const session = await open(id, deps)
+  if (controller.signal.aborted) return { reply: '', stopped: '已停止' }
   if (session.busy) throw new Error('上一条还在处理')
   session.busy = true
-  const controller = (session.controller = new AbortController())
   const t = performance.now()
   // 看 PDF 页面要开一个隐藏窗口，只在这条消息处理期间开着
-  const pages = await PdfPages.open(id).catch(() => null)
+  let pages: PdfPages | null = null
+  let checkpoint = resume
   try {
+    if (resume && await versionOf(id, req.file) !== resume.version) {
+      const result = { reply: '', stopped: '文档版本已变化，未恢复任务' }
+      await atomicWrite(await checkpointFile(id), JSON.stringify({ ...resume, state: 'done', result }))
+      return result
+    }
+    pages = await PdfPages.open(id).catch(() => null)
     const prefs = preferenceSection(await listPreferences())
     // 用户在设置里改过偏好：告诉 Agent 最新的
     const note = (session.resume ?? '') + (prefs !== session.prefs ? `（用户当前启用的偏好已更新：${prefs.trim() || '没有偏好'}）\n\n` : '')
@@ -92,34 +128,103 @@ export async function send(id: string, req: ChatRequest, deps: ChatDeps): Promis
     session.prefs = prefs
     const folder = await docPath(id)
     const source = (await readdir(folder)).find((n) => n.endsWith('_source.md'))
-    const result = await runTurn(session.chat, {
+    const mode = resume?.mode ?? await routeWorkflow(session.conf, req.message.trim(), resumeNote(await history(id)), !!req.selection, controller.signal).catch(() => 'plain' as const)
+    controller.signal.throwIfAborted()
+    const dir = session.chat.dir
+    const sessionFile = join(dir, 'workflow.jsonl')
+    const version = resume?.version ?? await versionOf(id, req.file)
+    if (!resume) {
+      await mkdir(dir, { recursive: true })
+      await rm(sessionFile, { force: true })
+      await rm(await checkpointFile(id), { force: true })
+      if (mode !== 'plain') {
+        await atomicWrite(join(dir, 'doc.md'), req.text)
+        checkpoint = { req, mode, version, state: 'running' }
+        await atomicWrite(await checkpointFile(id), JSON.stringify(checkpoint))
+      }
+    }
+    const tools = pages ? pageTools(pages, new Map()) : []
+    let result = await runTurn(session.chat, {
       req,
-      note,
+      note: mode === 'plain' ? note : resumeNote(await history(id)),
       rawFile: source ? join(folder, source) : undefined,
-      tools: pages ? pageTools(pages, new Map()) : [],
+      tools,
+      preserveDraft: !!checkpoint,
+      run: mode === 'plain' ? undefined : (prompt, onEvent) => runWorkflow({
+        conf: session.conf, cwd: dir, sessionFile, system: CHAT_SYSTEM + prefs,
+        prompt, objective: req.message.trim(), mode, readable: source ? ['doc.md', 'raw.md'] : ['doc.md'], editable: 'doc.md',
+        tools: [...session.chat.base.filter((tool) => !['read', 'edit'].includes(tool.name)), ...tools],
+        signal: controller.signal, onEvent, onStatus: (doing) => deps.emit({ id, type: 'step', doing })
+      }),
       signal: controller.signal,
       onText: (delta) => deps.emit({ id, type: 'text', delta }),
       onStep: (doing) => deps.emit({ id, type: 'step', doing }),
       onActivity: (activity) => deps.emit({ id, type: 'activity', activity })
     })
+    if (checkpoint && version && result.proposal !== undefined && await versionOf(id, req.file) !== version) {
+      result = { ...result, proposal: undefined, stopped: '文档版本已变化，改动已过期' }
+    }
     log.info(`对话 ${Math.round(performance.now() - t)}ms：${result.turns} 轮，工具 ${JSON.stringify(result.toolCalls)}，${result.proposal ? '有改动' : '无改动'}${result.stopped ? '，' + result.stopped : ''}`)
     const { turns: _t, toolCalls: _c, ...out } = result
+    if (checkpoint && !controller.signal.aborted) {
+      await atomicWrite(await checkpointFile(id), JSON.stringify({ ...checkpoint, state: 'done', result: out }))
+    }
     return out
   } catch (e) {
-    log.warn(`对话出错：${e instanceof Error ? e.message : e}`)
-    throw e
+    if (controller.signal.aborted) return { reply: '', stopped: '已停止' }
+    if (checkpoint) await atomicWrite(await checkpointFile(id), JSON.stringify({ ...checkpoint, state: 'done', result: { reply: '', stopped: 'Pi 任务执行失败' } }))
+    log.warn('对话出错')
+    throw new Error('对话执行失败')
   } finally {
-    await pages?.close()
+    await pages?.close().catch(() => {})
     session.busy = false
-    session.controller = undefined
   }
 }
 
-export const cancel = (id: string) => (sessions.get(id)?.controller?.abort(), learners.get(id)?.abort())
+export async function recover(deps: ChatDeps) {
+  const dirs = await readdir(await libraryDir(), { withFileTypes: true }).catch(() => [])
+  for (const dir of dirs) {
+    if (!dir.isDirectory() || dir.name.startsWith('.') || isActive(dir.name) || deps.busy(dir.name)) continue
+    const saved = await readCheckpoint(dir.name)
+    if (saved?.state !== 'running') continue
+    if (!saved.version || await versionOf(dir.name, saved.req.file) !== saved.version) {
+      await atomicWrite(await checkpointFile(dir.name), JSON.stringify({ ...saved, state: 'done', result: { reply: '', stopped: '文档版本已变化，未恢复任务' } })).catch(() => {})
+      continue
+    }
+    void send(dir.name, saved.req, deps, saved).catch(() => {})
+  }
+}
+
+export async function recovered(id: string) {
+  const saved = await readCheckpoint(id)
+  if (!saved) return null
+  if (saved.state === 'running') {
+    const active = running.get(id)
+    if (active) await active.catch(() => {})
+    else return null
+  }
+  const done = await readCheckpoint(id)
+  if (!done?.result) return null
+  const result = done.result.proposal && await versionOf(id, done.req.file) !== done.version
+    ? { reply: done.result.reply, stopped: '文档版本已变化，改动已过期' } : done.result
+  return { request: done.req, result }
+}
+
+export async function acknowledge(id: string) {
+  if ((await readCheckpoint(id))?.state === 'done') await rm(await checkpointFile(id), { force: true })
+}
+
+export async function cancel(id: string) {
+  controllers.get(id)?.abort()
+  learners.get(id)?.abort()
+  await running.get(id)?.catch(() => {})
+  const saved = await readCheckpoint(id)
+  if (saved?.state === 'running') await atomicWrite(await checkpointFile(id), JSON.stringify({ ...saved, state: 'stopped', result: { reply: '', stopped: '已停止' } }))
+}
 
 /** 开始新对话：丢掉这篇的会话历史、对话记录和工作副本。 */
 export async function reset(id: string) {
-  dispose(id)
+  await dispose(id)
   await rm(await chatDir(id), { recursive: true, force: true }).catch(() => {})
   await saveHistory(id, [])
 }
@@ -200,8 +305,7 @@ export async function learn(id: string, text: string, deps: Pick<ChatDeps, 'busy
 }
 
 /** 文档被删除时释放。 */
-export function dispose(id: string) {
-  learners.get(id)?.abort()
-  sessions.get(id)?.controller?.abort()
+export async function dispose(id: string) {
+  await cancel(id)
   sessions.delete(id)
 }

@@ -4,13 +4,14 @@
  * 每段有自己的名额，一篇做完一段就让出名额，下一篇马上接上。一篇失败不影响其他篇。
  * 复核全程由模型和程序自行完成，不向用户暴露中间结果。
  */
+import { createHash } from 'node:crypto'
 import { copyFile, mkdir, readdir, readFile, rm, writeFile, appendFile } from 'node:fs/promises'
 import { basename, extname, join } from 'node:path'
 import type { ConvertEvent, ReviewQuestion } from '@shared/types'
 import { mergeQuestions } from '@shared/questions'
 import { MarkdownCleaner } from './cleaner'
 import { extractPdf } from './datalab'
-import { atomicWrite, docPath, findDocByPdfHash, findDuplicate, listFolders, newFolderName, readMeta, sha256File, writeMeta } from './library'
+import { atomicWrite, docPath, findDocByPdfHash, findDuplicate, libraryDir, listFolders, newFolderName, readMeta, sha256File, writeMeta } from './library'
 import { chooseFolder } from './filing'
 import { Llm, configured } from './llm'
 import { localizeImageLinks } from './markup'
@@ -78,12 +79,48 @@ export const onReady = (hook: ReadyHook) => void (readyHook = hook)
 
 export const isActive = (id: string) => pipeline.has(id)
 
+const recoveryFile = (id: string) => docPath(id, '.pi-review-resume.json')
+const reviewVersion = (text: string) => createHash('sha256').update(text).digest('hex')
+
 export async function cancel(id: string) {
   await pipeline.cancel(id)
+  await rm(await recoveryFile(id), { force: true }).catch(() => {})
 }
 
 export async function cancelAll() {
+  const ids = await readdir(await libraryDir()).catch(() => [])
   await pipeline.cancelAll()
+  await Promise.all(ids.map(async (id) => rm(await recoveryFile(id), { force: true }).catch(() => {})))
+}
+
+export async function recover(emit: Emit) {
+  const settings = await getSettings()
+  if (!configured(agentOf(settings))) return
+  const root = await libraryDir()
+  for (const entry of await readdir(root, { withFileTypes: true }).catch(() => [])) {
+    if (!entry.isDirectory() || entry.name.startsWith('.') || isActive(entry.name)) continue
+    const id = entry.name
+    const folder = await docPath(id)
+    const saved = await readFile(await recoveryFile(id), 'utf8').then(JSON.parse).catch(() => null)
+    const meta = await readMeta(id)
+    if (!saved || meta?.stage !== 'converting') continue
+    const names = await readdir(folder)
+    if (saved.reviewOnly === true) {
+      const file = names.find((name) => name.endsWith('_cleaned.md'))
+      const before = file && await readFile(join(folder, file), 'utf8').catch(() => null)
+      if (typeof before === 'string' && reviewVersion(before) === saved.version) enqueue(id, emit, true)
+    } else {
+      const stem = meta.stem ?? meta.title ?? 'document'
+      const partial = join(folder, stem + '_cleaned.partial.md')
+      const [result, raw] = await Promise.all([
+        readFile(partial, 'utf8'), readFile(join(folder, stem + '_source.md'), 'utf8')
+      ]).catch(() => [])
+      if (result !== undefined && raw !== undefined && reviewVersion(result) === saved.version) {
+        pipeline.add(id, { emit, t0: performance.now(), settings, folder, stem, raw, result, partial }, 'review')
+      }
+    }
+  }
+  void pipeline.kick()
 }
 
 /** 导入一批 PDF：先全部建好文档并排队，再按并发数处理。 */
@@ -298,6 +335,8 @@ async function runFinish(job: ConvertJob): Promise<boolean> {
     let checked: Awaited<ReturnType<typeof agentReview>> | undefined
     if (settings.agentReview && configured(reviewer)) {
       await logEvent(job, { id, stage: 'reviewing', message: 'Agent 正在复核', current: 0, total: 0 })
+      await atomicWrite(partial, result)
+      await atomicWrite(await recoveryFile(id), JSON.stringify({ reviewOnly: false, version: reviewVersion(result) }))
       checked = await agentReview(id, result, raw, reviewer, signal, ctx.emit)
       ;({ markdown: result, review } = checked)
     }
@@ -336,6 +375,7 @@ async function runFinish(job: ConvertJob): Promise<boolean> {
       JSON.stringify({ at: new Date().toISOString(), durationMs: Math.round(performance.now() - ctx.t0), cleaner: ctx.cleanerStats, stitched: ctx.stitched, review, final: { ok: final.ok, issues: final.issues.map((i) => i.kind), lostParagraphs: final.lost.length } }, null, 2),
       'utf8'
     )
+    await rm(await recoveryFile(id), { force: true })
     await writeMeta(id, { stage: 'ready', title, error: undefined, paper: card.paper, duplicateOf, ...(await reviewState(id, checked)), ...(filed ? { folder: filed } : {}) })
     dlog.info(`全部完成，标题长度 ${title.length}，总耗时 ${ms(ctx.t0)}ms`)
     await logEvent(job, { id, stage: 'complete', incomplete: !!checked?.incomplete })
@@ -400,10 +440,12 @@ async function agentReview(id: string, markdown: string, raw: string, conf: Retu
   try {
     pages = await PdfPages.open(id)
     // Agent 依赖很重，第一次复核时才加载，不拖慢启动
-    const [{ reviewWithAgents }, { runAgent }] = await Promise.all([import('./agent/review'), import('./agent/run')])
+    const [{ reviewWithAgents }, { runReviewWorkflow }] = await Promise.all([import('./agent/review'), import('./agent/workflow')])
+    const folder = await docPath(id)
     const reviewed = await reviewWithAgents(markdown, {
       conf,
-      run: runAgent,
+      strictCompletion: true,
+      run: (input) => runReviewWorkflow(input, join(folder, '.pi-review'), raw),
       pdf: pages,
       raw,
       workdir: join(await docPath(id), '.agent'),
@@ -419,7 +461,7 @@ async function agentReview(id: string, markdown: string, raw: string, conf: Retu
     return { markdown: reviewed.markdown, review: reviewed.agents as AgentStat[] | { skipped: string }, incomplete: failed > 0, pending: reviewed.pending as Pending | null | undefined, questions: questions as ReviewQuestion[] | undefined }
   } catch (e) {
     if (signal.aborted) throw e
-    dlog.warn(`Agent 复核跳过：${e instanceof Error ? e.message : e}`)
+    dlog.warn('Agent 复核出错，保留整理稿')
     return { markdown, review: { skipped: '复核出错' } as AgentStat[] | { skipped: string }, incomplete: true, pending: undefined as Pending | null | undefined, questions: undefined as ReviewQuestion[] | undefined }
   } finally {
     await pages?.close()
@@ -444,6 +486,7 @@ async function runReview(job: ConvertJob): Promise<boolean> {
     const source = names.find((n) => n.endsWith('_source.md'))
     const raw = source ? await readFile(join(folder, source), 'utf8') : before
     const resume: Pending | undefined = await readFile(await pendingFile(id), 'utf8').then(JSON.parse).catch(() => undefined)
+    await atomicWrite(await recoveryFile(id), JSON.stringify({ reviewOnly: true, version: reviewVersion(before) }))
     const done = await agentReview(id, before, raw, agentOf(await getSettings()), signal, emit, true, resume)
     signal.throwIfAborted()
     const after = tidy(done.markdown).markdown.trimEnd() + '\n'
@@ -454,6 +497,7 @@ async function runReview(job: ConvertJob): Promise<boolean> {
       await atomicWrite(file, after)
     }
     await writeBaseline(folder, after)
+    await rm(await recoveryFile(id), { force: true })
     await writeMeta(id, { stage: 'ready', reviewing: false, ...(await reviewState(id, done)) })
     emit({ id, stage: 'complete', reviewOnly: true, incomplete: done.incomplete })
     return true

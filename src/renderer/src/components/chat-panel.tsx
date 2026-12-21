@@ -107,11 +107,11 @@ function wire() {
   )
 }
 
-async function send(id: string, text: string, message: string, selection?: string) {
+async function send(id: string, file: string, text: string, message: string, selection?: string) {
   wire()
   update(id, (s) => ({ ...s, msgs: [...s.msgs, { role: 'user', text: message, quote: selection }, { role: 'agent', text: '', live: true }], busy: true, doing: '思考中' }))
   try {
-    const r = await window.yi.chat.send(id, { text, selection, message })
+    const r = await window.yi.chat.send(id, { file, text, selection, message })
     update(id, (s) => ({
       ...lastAgent(s, (m) => {
         let parts = m.parts ?? []
@@ -131,6 +131,7 @@ async function send(id: string, text: string, message: string, selection?: strin
       busy: false,
       doing: ''
     }))
+    if (read(id).loaded) await window.yi.chat.save(id, toStored(read(id).msgs)).then(() => window.yi.chat.acknowledge(id)).catch(() => {})
   } catch (e) {
     const error = (e instanceof Error ? e.message : String(e)).replace(/^Error invoking remote method '[^']+': (Error: )?/, '')
     update(id, (s) => ({ ...lastAgent(s, (m) => ({ ...m, live: false, error })), busy: false, doing: '' }))
@@ -139,6 +140,35 @@ async function send(id: string, text: string, message: string, selection?: strin
 
 const setMsg = (id: string, index: number, fn: (m: Msg) => Msg) =>
   update(id, (s) => ({ ...s, msgs: s.msgs.map((m, i) => (i === index ? fn(m) : m)) }))
+
+const restoring = new Set<string>()
+async function restoreWorkflow(id: string, file: string) {
+  if (restoring.has(id)) return
+  restoring.add(id)
+  let recovering = false
+  try {
+    const active = await window.yi.chat.active(id)
+    if (read(id).busy) return
+    if (active) {
+      recovering = true
+      update(id, (s) => ({ ...s, busy: true, doing: '正在恢复 Pi 任务' }))
+    }
+    const saved = await window.yi.chat.recovered(id)
+    if (!saved || saved.request.file !== file) return
+    const { request, result } = saved
+    update(id, (s) => ({ ...s, busy: false, doing: '', msgs: [...s.msgs,
+      { role: 'user', text: request.message, quote: request.selection },
+      { role: 'agent', text: result.reply, stopped: result.stopped === '已停止', error: result.stopped === '已停止' ? undefined : result.stopped,
+        proposal: result.proposal === undefined ? undefined : { base: request.text, after: result.proposal, state: 'pending' } }
+    ] }))
+    if (read(id).loaded) await window.yi.chat.save(id, toStored(read(id).msgs)).then(() => window.yi.chat.acknowledge(id))
+  } catch {
+    // 任务状态保留在文档目录，下次打开仍可读取。
+  } finally {
+    if (recovering && read(id).busy) update(id, (s) => ({ ...s, busy: false, doing: '' }))
+    restoring.delete(id)
+  }
+}
 
 /* ── 界面 ── */
 
@@ -229,14 +259,19 @@ function Questions({ list, onPick, onDismiss }: { list: ReviewQuestion[]; onPick
   )
 }
 
-export function ChatPanel({ docId, text, questionCount, onApply, onQuestions, inputPlaceholder }: { docId: string; text: string | null; questionCount?: number; inputPlaceholder?: string; onApply(base: string, after: string): boolean; onQuestions(n: number): void }) {
+export function ChatPanel({ docId, file, text, questionCount, onApply, onQuestions, inputPlaceholder }: { docId: string; file: string; text: string | null; questionCount?: number; inputPlaceholder?: string; onApply(base: string, after: string): boolean; onQuestions(n: number): void }) {
   const state = useSyncExternalStore(subscribe, () => read(docId))
   const [input, setInput] = useState('')
   const [picked, setPicked] = useState('')
   const panel = useRef<HTMLDivElement>(null)
   const scroller = useRef<HTMLDivElement>(null)
   const input$ = useRef<HTMLTextAreaElement>(null)
-  useEffect(() => ensureLoaded(docId), [docId])
+  useEffect(() => {
+    ensureLoaded(docId)
+    wire()
+    if (read(docId).busy) return
+    void restoreWorkflow(docId, file)
+  }, [docId, file])
   // 用户相对复核结果手改了几处（稿子停下 1.2 秒后再查，免得每个键都发一次）
   const [edits, setEdits] = useState(0)
   const [learning, setLearning] = useState(false)
@@ -294,7 +329,7 @@ export function ChatPanel({ docId, text, questionCount, onApply, onQuestions, in
     const message = input.trim()
     if (!message || state.busy || text === null) return
     setInput('')
-    void send(docId, text, message, picked || undefined)
+    void send(docId, file, text, message, picked || undefined)
     setPicked('')
   }
 

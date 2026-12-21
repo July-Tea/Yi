@@ -349,7 +349,7 @@ export function DocumentView({ doc, chat, chatSlot, onQuestions }: { doc: DocRec
       </div>
         {text !== null && <Outline key={rawSource ? 'raw-source' : mode} root={content} pinned={outline} source={rawSource ? text : undefined} />}
         {/* 面板在 App 里右侧独立的一栏；翻译页改的是译文，不开对话 */}
-        {chat && chatSlot && createPortal(<Suspense fallback={null}><ChatPanel docId={doc.id} text={text} inputPlaceholder={mode === 'pair' ? '询问或修改原稿…' : undefined} questionCount={doc.reviewQuestions} onQuestions={onQuestions} onApply={applyProposal} /></Suspense>, chatSlot)}
+        {chat && chatSlot && createPortal(<Suspense fallback={null}><ChatPanel docId={doc.id} file={file} text={text} inputPlaceholder={mode === 'pair' ? '询问或修改原稿…' : undefined} questionCount={doc.reviewQuestions} onQuestions={onQuestions} onApply={applyProposal} /></Suspense>, chatSlot)}
       </div>
       <HoverPreview root={content} docId={doc.id} blocks={blocksFor} references={mode === 'pair' ? pairSourceBlocks : sourceBlocks} />
       <Lightbox root={content} enabled={readingMode} />

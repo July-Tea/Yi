@@ -2,7 +2,7 @@ import { app, BrowserWindow, dialog, ipcMain, nativeTheme, net, protocol, shell 
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
-import type { ChatRequest, ConvertEvent, MarkerEvent, Settings, StoredChatMessage, TranslateEvent } from '@shared/types'
+import type { ChatEvent, ChatRequest, ConvertEvent, MarkerEvent, Settings, StoredChatMessage, TranslateEvent } from '@shared/types'
 import * as convert from './convert'
 import * as translator from './translator'
 import { atomicWrite, createFolder, docPath, importMarkdownFile, listDocs, moveDoc, moveFolder, removeFolder, renameDoc, renameFolder, trashDoc } from './library'
@@ -89,6 +89,9 @@ const emit = (event: ConvertEvent) => {
 // 对话 Agent 依赖很重，第一次对话时才加载
 let chat: typeof import('./agent/chat') | null = null
 const loadChat = async () => (chat ??= await import('./agent/chat'))
+let chatRecovery: Promise<void> | undefined
+
+const chatDeps = { busy: (id: string) => convert.isActive(id) || translator.isTranslating(id), emit: (event: ChatEvent) => BrowserWindow.getAllWindows().forEach((w) => w.webContents.send('chat:event', event)) }
 
 const emitTranslate = (event: TranslateEvent) =>
   BrowserWindow.getAllWindows().forEach((w) => w.webContents.send('translate:event', event))
@@ -98,7 +101,8 @@ function handle(channel: string, fn: (event: Electron.IpcMainInvokeEvent, ...arg
   ipcMain.handle(channel, async (event, ...args) => {
     const t = performance.now()
     // 设置、对话与偏好的内容不进日志
-    const shown = channel === 'settings:set' || /^chat:(send|save|adopt|changes|learn|history)$/.test(channel) || channel.startsWith('memory:') ? `<${channel}>` : summarize(args)
+    const privateChannel = channel.startsWith('chat:') || channel.startsWith('memory:')
+    const shown = channel === 'settings:set' || privateChannel ? `<${channel}>` : summarize(args)
     try {
       const result = await fn(event, ...args)
       ipcLog.debug(`${channel} ${JSON.stringify(shown)} → ok ${ms(t)}ms`)
@@ -106,7 +110,8 @@ function handle(channel: string, fn: (event: Electron.IpcMainInvokeEvent, ...arg
     } catch (e) {
       // 业务拒绝（同名、非法路径等）只记一行；系统错误与代码缺陷才带堆栈
       const unexpected = !(e instanceof Error) || 'code' in e || e instanceof TypeError || e instanceof RangeError || e instanceof ReferenceError
-      if (unexpected) ipcLog.error(`${channel} ${JSON.stringify(shown)} → 失败 ${ms(t)}ms: ${e instanceof Error ? e.stack : e}`)
+      if (privateChannel) ipcLog.warn(`${channel} → 失败 ${ms(t)}ms`)
+      else if (unexpected) ipcLog.error(`${channel} ${JSON.stringify(shown)} → 失败 ${ms(t)}ms: ${e instanceof Error ? e.stack : e}`)
       else ipcLog.warn(`${channel} ${JSON.stringify(shown)} → 拒绝 ${ms(t)}ms: ${(e as Error).message}`)
       throw e
     }
@@ -134,7 +139,10 @@ function registerIpc() {
     packaged: app.isPackaged
   }))
   handle('app:reveal', (_e, what: 'log' | 'config') => (what === 'log' ? shell.showItemInFolder(logPath()) : shell.openPath(app.getPath('userData'))))
-  handle('chat:send', async (_e, id: string, req: ChatRequest) => (await loadChat()).send(id, req, { busy: (d) => convert.isActive(d) || translator.isTranslating(d), emit: (event) => BrowserWindow.getAllWindows().forEach((w) => w.webContents.send('chat:event', event)) }))
+  handle('chat:send', async (_e, id: string, req: ChatRequest) => (await loadChat()).send(id, req, chatDeps))
+  handle('chat:active', async (_e, id: string) => { await chatRecovery; return chat?.isActive(id) ?? false })
+  handle('chat:recovered', async (_e, id: string) => { await chatRecovery; return (await loadChat()).recovered(id) })
+  handle('chat:acknowledge', async (_e, id: string) => (await loadChat()).acknowledge(id))
   handle('chat:cancel', (_e, id: string) => chat?.cancel(id))
   handle('chat:reset', (_e, id: string) => chat?.reset(id))
   handle('chat:questions', (_e, id: string) => convert.readQuestions(id))
@@ -169,7 +177,7 @@ function registerIpc() {
   handle('library:removeFolder', (_e, id: string) => removeFolder(id))
   handle('library:moveDoc', (_e, id: string, folder: string | null) => moveDoc(id, folder))
   handle('library:rename', (_e, id: string, title: string) => renameDoc(id, title))
-  handle('library:remove', async (_e, id: string) => { translator.cancelDoc(id, emitTranslate); chat?.dispose(id); await trashDoc(id) }) // 在翻译或排队的先停掉，免得往已删的文件夹里写
+  handle('library:remove', async (_e, id: string) => { translator.cancelDoc(id, emitTranslate); await chat?.dispose(id); await convert.cancel(id); await trashDoc(id) }) // 在翻译或排队的先停掉，免得往已删的文件夹里写
   handle('library:reveal', async (_e, id: string) => shell.showItemInFolder(await docPath(id)))
   handle('library:importMarkdown', async () => {
     const r = await dialog.showOpenDialog({ properties: ['openFile'], filters: [{ name: 'Markdown', extensions: ['md', 'markdown'] }] })
@@ -185,7 +193,10 @@ function registerIpc() {
   handle('convert:start', (_e, pdf: string) => convert.start(pdf, emit))
   handle('convert:retry', (_e, id: string) => convert.retry(id, emit))
   handle('convert:cancel', (_e, id: string) => convert.cancel(id))
-  handle('convert:review', (_e, id: string) => convert.review(id, emit))
+  handle('convert:review', (_e, id: string) => {
+    if (chat?.isActive(id)) throw new Error('这篇文档正在处理对话请求')
+    return convert.review(id, emit)
+  })
   handle('convert:dismissReview', (_e, id: string) => convert.dismissReview(id))
   handle('convert:progress', () => [...convertProgress.values()])
 
@@ -229,6 +240,8 @@ app.whenReady().then(() => {
   // 「自动翻译」打开时，转换完成后接着翻译（默认关闭）。
   convert.onReady((id, file) => void translator.start(id, file, emitTranslate).catch((e) => log.warn(`自动翻译未启动 ${id}: ${e instanceof Error ? e.message : e}`)))
   // 先开窗口，页面加载与下面的日志并行；启动信息不挡界面
+  const recovering = convert.recover(emit).catch(() => log.warn('恢复复核失败'))
+  chatRecovery = recovering.then(loadChat).then((mod) => mod.recover(chatDeps)).catch(() => log.warn('恢复对话任务失败'))
   createWindow()
   app.on('activate', () => (mainWindow ? mainWindow.show() : createWindow()))
   void (async () => {

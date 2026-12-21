@@ -58,7 +58,8 @@ vi.mock('../src/main/settings', () => ({
 vi.mock('../src/main/library', async () => {
   const { copyFile, rename, writeFile } = await import('node:fs/promises')
   return {
-    docPath: async (id: string) => join(h.state.root, id),
+    docPath: async (id: string, file = '') => join(h.state.root, id, file),
+    libraryDir: async () => h.state.root,
     readMeta: async (id: string) => h.state.metas.get(id),
     writeMeta: async (id: string, patch: Record<string, unknown>) => void h.state.metas.set(id, { ...h.state.metas.get(id), ...patch }),
     atomicWrite: async (file: string, text: string) => {
@@ -118,7 +119,7 @@ vi.mock('../src/main/agent/review', () => ({
     return { markdown, agents: [], pending: null }
   }
 }))
-vi.mock('../src/main/agent/run', () => ({ runAgent: async () => ({}) }))
+vi.mock('../src/main/agent/workflow', () => ({ runReviewWorkflow: async () => ({}) }))
 vi.mock('../src/main/pdfpages', () => ({
   PdfPages: {
     open: async () => {

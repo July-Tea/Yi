@@ -2,8 +2,8 @@
  * 对话 Agent 的核心：提示词与「一轮对话」的运行。不依赖 Electron，能在 Node 里直接测。
  * 它只改工作副本 doc.md；改动由用户在界面上看过之后再采纳，所以没有「丢正文」的护栏，用户自己就是护栏。
  */
-import { Agent } from '@earendil-works/pi-agent-core'
-import { copyFile, mkdir, readFile, writeFile } from 'node:fs/promises'
+import { Agent, type AgentEvent } from '@earendil-works/pi-agent-core'
+import { copyFile, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { Change } from '@shared/diff'
 import type { ChatActivity, ChatRequest, ChatResult, StoredChatMessage } from '@shared/types'
@@ -55,6 +55,8 @@ export interface TurnInput {
   /** 这条消息期间额外可用的工具（看 PDF 页面） */
   tools?: AgentTool[]
   signal: AbortSignal
+  preserveDraft?: boolean
+  run?: (prompt: string, onEvent: (event: AgentEvent) => void) => Promise<{ reply: string; stopped?: string }>
   onText?(delta: string): void
   onStep?(doing: string): void
   onActivity?(activity: ChatActivity): void
@@ -82,7 +84,7 @@ export async function runTurn(chat: ChatAgent, input: TurnInput): Promise<ChatRe
     active.delete(key)
     input.onActivity?.({ ...activity, status, finishedAt: Date.now() })
   }
-  const unsubscribe = agent.subscribe((event) => {
+  const onEvent = (event: AgentEvent) => {
     if (event.type === 'turn_start') {
       turns++
       reply = '' // 只留最后一轮的话；前几轮是调用工具前的铺垫
@@ -108,22 +110,26 @@ export async function runTurn(chat: ChatAgent, input: TurnInput): Promise<ChatRe
       finish('tool:' + event.toolCallId, signal.aborted ? 'interrupted' : event.isError ? 'failed' : 'succeeded')
     }
     if (event.type === 'turn_end') {
-      const m = event.message as { stopReason?: string; errorMessage?: string }
+      const m = event.message as { stopReason?: string }
       finish('turn:' + turns, signal.aborted ? 'interrupted' : m.stopReason === 'error' ? 'failed' : 'succeeded')
-      if (m.stopReason === 'error') stopped = `模型接口出错：${(m.errorMessage ?? '').slice(0, 120)}`
+      if (m.stopReason === 'error') stopped = '模型接口出错'
     }
-  })
+  }
+  const unsubscribe = input.run ? () => {} : agent.subscribe(onEvent)
   const abort = () => agent.abort()
   signal.addEventListener('abort', abort)
   try {
     // 复核结束会清掉 .agent，对话目录每次都重建，不依赖上次留下的东西
     await mkdir(dir, { recursive: true })
     const docFile = join(dir, 'doc.md')
-    await writeFile(docFile, req.text, 'utf8')
+    if (!input.preserveDraft) await writeFile(docFile, req.text, 'utf8')
     if (input.rawFile) await copyFile(input.rawFile, join(dir, 'raw.md'))
+    else await rm(join(dir, 'raw.md'), { force: true })
     const quote = req.selection?.trim() ? `用户选中的内容：\n"""\n${req.selection.trim()}\n"""\n\n` : ''
     signal.throwIfAborted()
-    await agent.prompt(`${input.note ?? ''}${quote}${req.message.trim()}`)
+    const prompt = `${input.note ?? ''}${quote}${req.message.trim()}`
+    if (input.run) ({ reply, stopped } = await input.run(prompt, onEvent))
+    else await agent.prompt(prompt)
     signal.throwIfAborted()
     const after = await readFile(docFile, 'utf8')
     return { reply: reply.trim(), ...(after !== req.text ? { proposal: after } : {}), ...(stopped ? { stopped } : {}), turns, toolCalls }
