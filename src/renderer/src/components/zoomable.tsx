@@ -17,29 +17,10 @@ const PAD = 16
 type Span = { l: number; r: number }
 
 /** 某些元素在版面里横向占的范围（倍率为 1 时的坐标，从版面左缘算起）。 */
-function spanOf(stage: HTMLElement, els: Iterable<Element>, zoom: number): Span | null {
+function spanOf(stage: HTMLElement, el: Element, zoom: number): Span | null {
   const origin = stage.getBoundingClientRect().left
-  let l = Infinity
-  let r = -Infinity
-  for (const el of els) {
-    const b = el.getBoundingClientRect()
-    if (!b.width) continue
-    l = Math.min(l, (b.left - origin) / zoom)
-    r = Math.max(r, (b.right - origin) / zoom)
-  }
-  return r > l ? { l, r } : null
-}
-
-/** 点在空白处时认指针所在那一栏里最近的一块（先比横向，再比纵向），别跑到另一栏去。 */
-function nearest(els: Iterable<Element>, x: number, y: number): Element | null {
-  let best: Element | null = null
-  let score = Infinity
-  for (const el of els) {
-    const b = el.getBoundingClientRect()
-    const d = Math.max(b.left - x, 0, x - b.right) * 1e6 + Math.max(b.top - y, 0, y - b.bottom)
-    if (b.width && d < score) [best, score] = [el, d]
-  }
-  return best
+  const box = el.getBoundingClientRect()
+  return box.width ? { l: (box.left - origin) / zoom, r: (box.right - origin) / zoom } : null
 }
 
 /**
@@ -51,6 +32,11 @@ function arrange(span: Span, zoom: number, view: number) {
   return w <= view - 1
     ? { total: view, shift: view / 2 - ((span.l + span.r) / 2) * zoom }
     : { total: w + PAD * 2, shift: PAD - span.l * zoom }
+}
+
+function centeredScroll(span: Span, zoom: number, view: number, place: ReturnType<typeof arrange>) {
+  const center = place.shift + (span.l + span.r) * zoom / 2 - view / 2
+  return Math.min(Math.max(0, center), place.total - view)
 }
 
 /** 一个页面里的几栏共用一个倍率。⌘0 复位。 */
@@ -87,16 +73,15 @@ export function Zoomable({ zoom: { zoom, setZoom }, memory, ref, className, expa
   // width：版面排版宽度（放大期间保持不变，换行位置才不变）；view：可视区宽度
   const [width, setWidth] = useState(0)
   const [view, setView] = useState(0)
-  const [opening, setOpening] = useState(false) // 正在展开并放大
   const openingRef = useRef(false)
-  const expanded = !!expandable && (zoom !== 1 || opening)
+  const expanded = !!expandable && zoom !== 1
   const level = useRef(zoom)
   const applied = useRef(zoom)
   level.current = zoom
   const frame = useRef<HTMLDivElement>(null)
   // px：指尖下那一点在版面里的横坐标（倍率为 1）
   const gesture = useRef<{ scale: number; px: number; oy: number; cx: number; cy: number; x: number; timer?: number } | null>(null)
-  const anchor = useRef<{ px: number; oy: number; cx: number; cy: number; x?: number } | null>(null)
+  const anchor = useRef<{ px: number; oy: number; cx: number; cy: number; x?: number; range?: Span | null; viewportWidth?: number } | null>(null)
   // 智能缩放指定的横向范围
   const focus = useRef<Span | null>(null)
   // 挂载时就可能带着倍率（切页签、切联动），宽度要在第一帧之前量好
@@ -129,7 +114,7 @@ export function Zoomable({ zoom: { zoom, setZoom }, memory, ref, className, expa
     const onWheel = (e: WheelEvent) => {
       if (!e.ctrlKey) return // 普通滚动交给浏览器；双指捏合会以带 ctrlKey 的滚轮事件到达
       e.preventDefault()
-      if (!e.deltaY) return
+      if (!e.deltaY || animating) return
       const content = stage.current!
       let g = gesture.current
       if (!g) {
@@ -154,45 +139,58 @@ export function Zoomable({ zoom: { zoom, setZoom }, memory, ref, className, expa
       const { x, y } = (e as CustomEvent<{ x: number; y: number }>).detail
       const content = stage.current!
       const from = level.current
-      const block = from === 1 ? ((e.target as Element).closest('img, table, pre, .katex-display, p, li, blockquote, h1, h2, h3, h4') ?? nearest(content.querySelectorAll('.reading'), x, y)) : null
+      const target = e.target as Element
+      const block = from === 1 ? target.closest('img, table, pre, .katex-display, p, li, blockquote, h1, h2, h3, h4, .reading')
+        ?? target.closest('[data-col]')?.querySelector('.reading') ?? content.querySelector('.reading-column > .reading') : null
       if (from === 1 && !block) return
-      // 这一栏在页面里原来的位置
-      const cell = el.parentElement!.getBoundingClientRect()
-      if (expandable && from === 1) {
-        openingRef.current = true
-        flushSync(() => setOpening(true))
-      }
+      const immediate = matchMedia('(prefers-reduced-motion: reduce)').matches
       const box = el.getBoundingClientRect()
-      const offset = expandable ? cell.left - box.left : 0
-      // 刚铺开时版面还停在原来那一栏的位置，看不出跳动
-      if (expandable && from === 1) content.style.marginLeft = `${offset}px`
+      const opening = !!expandable && from === 1
+      const viewport = opening && el.offsetParent instanceof HTMLElement ? el.offsetParent : el
+      const viewportBox = opening ? viewport.getBoundingClientRect() : box
       const cy = y - box.top
-      const span = block ? spanOf(content, [block], 1) : null
-      const fit = span ? (el.clientWidth - PAD * 2) / (span.r - span.l) : 1
+      const span = block ? spanOf(content, block, 1) : null
+      const viewportWidth = viewport.clientWidth
+      const fit = span ? (viewportWidth - PAD * 2) / (span.r - span.l) : 1
       let to = span ? Math.round(Math.min(SMART.max, Math.max(1, fit)) * 100) / 100 : 1
       if (to < 1.04) to = 1
-      const settle = () => { openingRef.current = false; setOpening(false) }
-      if (to === from) {
-        content.style.marginLeft = ''
-        return flushSync(settle)
-      }
+      if (to === from) return
       const s = to / from
       // 纵向让指尖下的内容留在原处
       const top = Math.min(Math.max(0, (el.scrollTop + cy) * s - cy), Math.max(0, el.scrollHeight * s - el.clientHeight))
+      // 排版宽度在放大时固定，倍率提交前就能量好横向范围。
+      const range = to === 1 ? null : spanOf(content, content.querySelector('.reading-column > .reading') ?? content, from)
+      const scrollTop = el.scrollTop
       const commit = () => {
         animating = 0
-        content.style.transform = content.style.transition = content.style.willChange = content.style.marginLeft = ''
+        content.style.transform = content.style.transition = content.style.clipPath = content.style.marginLeft = ''
+        if (opening) content.style.width = ''
+        openingRef.current = false
+        delete el.dataset.zoomOpening
         focus.current = to === 1 ? null : span
-        anchor.current = { px: 0, oy: top, cx: 0, cy: 0 }
-        flushSync(() => { settle(); setZoom(to) })
-        el.scrollTop = top
+        anchor.current = { px: 0, oy: top, cx: 0, cy: 0, range, viewportWidth }
+        flushSync(() => setZoom(to))
       }
-      if (matchMedia('(prefers-reduced-motion: reduce)').matches) return commit()
+      if (immediate) return commit()
       // 动画起点与终点：版面左缘在可视区里的位置
-      const x1 = content.getBoundingClientRect().left - box.left
-      const x2 = to === 1 ? offset : arrange(span!, to, el.clientWidth).shift
+      const x1 = content.getBoundingClientRect().left - viewportBox.left
+      let x2 = expandable ? el.parentElement!.getBoundingClientRect().left - box.left : 0
+      if (span && range) {
+        const place = arrange(range, to, viewportWidth)
+        x2 = place.shift - centeredScroll(span, to, viewportWidth, place)
+      }
+      // 只把起止视口需要的区域交给合成器，避免放大时为整篇长文生成动画图层。
+      const clipTop = Math.max(0, Math.min(scrollTop / from, top / to) - box.height / from)
+      const clipBottom = Math.max((scrollTop + box.height) / from, (top + box.height) / to) + box.height / to
+      const contentHeight = content.offsetHeight
+      content.style.clipPath = 'inset(' + clipTop + 'px 0 ' + Math.max(0, contentHeight - clipBottom) + 'px 0)'
+      if (opening) {
+        openingRef.current = true
+        content.style.width = el.clientWidth + 'px'
+        content.style.marginLeft = box.left - viewportBox.left + 'px'
+        el.dataset.zoomOpening = ''
+      }
       content.style.transformOrigin = '0 0'
-      content.style.willChange = 'transform'
       content.style.transition = `transform ${SMART.ms}ms cubic-bezier(.2,.7,.2,1)`
       // stage 自带 CSS zoom，里面的长度会被再乘一次
       content.style.transform = `translate(${(x2 - x1) / from}px, ${(el.scrollTop - top) / from}px) scale(${s})`
@@ -223,11 +221,15 @@ export function Zoomable({ zoom: { zoom, setZoom }, memory, ref, className, expa
     const span = focus.current
     box.style.width = box.style.overflowX = content.style.marginLeft = ''
     let shift = 0
+    let centered = 0
     if (zoom !== 1) {
-      const range = span ?? spanOf(content, content.querySelectorAll('.reading'), zoom)
+      // 只量固定排版容器，避免读屏外段落的几何信息，触发懒排版。
+      const range = a?.range ?? spanOf(content, content.querySelector('.reading-column > .reading') ?? content, zoom)
       if (range) {
-        const place = arrange(range, zoom, el.clientWidth)
+        const viewportWidth = a?.viewportWidth ?? el.clientWidth
+        const place = arrange(range, zoom, viewportWidth)
         shift = place.shift
+        if (span) centered = centeredScroll(span, zoom, viewportWidth, place)
         box.style.width = `${place.total}px`
         box.style.overflowX = 'clip'
         content.style.marginLeft = `${shift / zoom}px`
@@ -237,18 +239,18 @@ export function Zoomable({ zoom: { zoom, setZoom }, memory, ref, className, expa
     const ratio = zoom / before
     const { px, oy, cx, cy, x } = a ?? { px: el.scrollLeft / before, oy: el.scrollTop, cx: 0, cy: 0, x: undefined }
     // 捏合让这一栏铺开后，指尖相对可视区左缘的距离变了
-    el.scrollLeft = span ? 0 : shift + px * zoom - (x === undefined ? cx : x - el.getBoundingClientRect().left)
-    el.scrollTop = a && span ? oy : oy * ratio - cy
+    el.scrollLeft = span && zoom !== 1 ? centered : shift + px * zoom - (x === undefined ? cx : x - el.getBoundingClientRect().left)
+    el.scrollTop = a?.viewportWidth !== undefined ? oy : oy * ratio - cy
   }, [zoom, view])
 
   // 复位（⌘0、点百分比、别的栏复位）后忘掉智能缩放的状态
   useEffect(() => { if (zoom === 1) focus.current = null }, [zoom])
 
   return (
-    <div ref={scroller} className={cn('overflow-auto', className, expanded && 'bg-background absolute inset-0 z-10')} {...rest}>
+    <div ref={scroller} className={cn('overflow-auto data-[zoom-opening]:absolute data-[zoom-opening]:inset-0 data-[zoom-opening]:z-10 data-[zoom-opening]:bg-background', className, expanded && 'bg-background absolute inset-0 z-10')} {...rest}>
       <div ref={frame} data-stage="" className="grid min-h-full grid-cols-[minmax(0,1fr)]">
         {/* 放大后宽度固定为原来的栏宽，换行位置不变 */}
-        <div ref={stage} data-stage="" style={zoom === 1 && !opening ? undefined : { width, zoom }}>{children}</div>
+        <div ref={stage} data-stage="" style={zoom === 1 ? undefined : { width, zoom }}>{children}</div>
       </div>
     </div>
   )

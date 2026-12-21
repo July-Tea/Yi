@@ -75,7 +75,7 @@ export function RowEditor({ docId, text, onChange, linked, history, inline, reve
   const previewCol = useRef<HTMLDivElement>(null)
   const [narrow, setNarrow] = useState(false)
   const [generation, setGeneration] = useState(0) // 撤销/重做后重建编辑器
-  const zoom = useZoom() // 只有阅读版式用得到
+  const zoom = useZoom()
   const Cell = useCell()
 
   useEffect(() => {
@@ -304,9 +304,10 @@ export function RowEditor({ docId, text, onChange, linked, history, inline, reve
   return (
     <div ref={attach} className="relative h-full" {...columnSelect}>
       {selection.element}
-      {!narrow && <SplitHandle split={split} />}
+      {!narrow && zoom.zoom === 1 && <SplitHandle split={split} />}
+      <ZoomBadge zoom={zoom} />
       {aligned ? (
-        <div className="h-full overflow-auto">
+        <Zoomable zoom={zoom} className="h-full">
           {blocks.map((b, i) => (
             <section key={i} data-row={i} style={narrow ? undefined : split.rows} className={cn(rowCls, narrow ? 'flex flex-col' : 'grid')}>
               {narrow ? (
@@ -323,7 +324,7 @@ export function RowEditor({ docId, text, onChange, linked, history, inline, reve
             </section>
           ))}
           <div className="h-24" />
-        </div>
+        </Zoomable>
       ) : (
         <div className="grid h-full" style={split.columns}>
           <div data-col="a" className="min-h-0 overflow-auto">
@@ -335,14 +336,14 @@ export function RowEditor({ docId, text, onChange, linked, history, inline, reve
             ))}
             <div className="h-24" />
           </div>
-          <div ref={previewCol} data-col="b" className="min-h-0 overflow-auto border-l">
+          <Zoomable ref={previewCol} zoom={zoom} expandable data-col="b" className="min-h-0 border-l">
             {blocks.map((b, i) => (
               <div key={i} data-row={i} className={cn('cursor-text px-6 py-4', lazy)} onClick={() => { if (!selection.justDragged() && window.getSelection()?.isCollapsed !== false) activate(i, -1) }}>
                 <Preview docId={docId} text={b} />
               </div>
             ))}
             <div className="h-24" />
-          </div>
+          </Zoomable>
         </div>
       )}
     </div>

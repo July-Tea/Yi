@@ -1,11 +1,16 @@
-import { memo, useMemo } from 'react'
-import ReactMarkdown, { defaultUrlTransform } from 'react-markdown'
+import { Fragment, memo, useMemo, type ReactElement } from 'react'
+import { jsx, jsxs } from 'react/jsx-runtime'
+import { defaultUrlTransform } from 'react-markdown'
+import { unified } from 'unified'
+import remarkParse from 'remark-parse'
+import remarkRehype from 'remark-rehype'
+import { toJsxRuntime } from 'hast-util-to-jsx-runtime'
 import remarkGfm from 'remark-gfm'
 import remarkMath from 'remark-math'
 import remarkBreaks from 'remark-breaks'
 import rehypeKatex from 'rehype-katex'
 import rehypeRaw from 'rehype-raw'
-import rehypeSanitize, { defaultSchema } from 'rehype-sanitize'
+import rehypeSanitize, { defaultSchema, type Options as Schema } from 'rehype-sanitize'
 import { toParse5 } from 'hast-util-to-parse5'
 import { serializeOuter } from 'parse5'
 import type { Root } from 'hast'
@@ -26,7 +31,7 @@ function protectSvgBlankLines(text: string): string {
 }
 
 // 允许文档里的行内 HTML（sup、br、表格、img 等），但过滤脚本与事件属性；保留 remark-math 产生的 class 供 KaTeX 使用。
-const schema = {
+const schema: Schema = {
   ...defaultSchema,
   tagNames: [...(defaultSchema.tagNames ?? []), 'caption', 'colgroup', 'col'],
   protocols: { ...defaultSchema.protocols, src: [...(defaultSchema.protocols?.src ?? []), 'data'] },
@@ -67,7 +72,7 @@ function rehypeSvgImages() {
         const titleText = title?.type === 'element' ? title.children.map((child) => child.type === 'text' ? child.value : '').join('') : ''
         return {
           type: 'element', tagName: 'img', children: [], position: node.position,
-          properties: { src: SVG_IMAGE + encodeURIComponent(svg), alt: String(node.properties.ariaLabel || titleText || 'SVG 图') }
+          properties: { src: SVG_IMAGE + encodeURIComponent(svg), alt: String(node.properties.ariaLabel || titleText || 'SVG 图'), decoding: 'async' }
         }
       })
     }
@@ -91,9 +96,54 @@ function remarkHtmlPreviews() {
     })
   }
 }
-const remarkPlugins = [remarkGfm, remarkMath, remarkBreaks, remarkHtmlPreviews]
-const remarkRehypeOptions = { footnoteLabel: '注释', footnoteLabelProperties: {} }
-const rehypePlugins = [rehypeRaw, rehypeSvgImages, [rehypeSanitize, schema], rehypeLines, rehypeKatex] as NonNullable<React.ComponentProps<typeof ReactMarkdown>['rehypePlugins']>
+const parser = unified().use(remarkParse).use(remarkGfm).use(remarkMath).use(remarkBreaks)
+  .use(remarkHtmlPreviews).use(remarkRehype, { allowDangerousHtml: true, footnoteLabel: '注释', footnoteLabelProperties: {} })
+
+// 纯 Markdown 生成的树不必绕经 HTML 解析器。两条路径都经过同一套安全过滤。
+const plain = parser().use(rehypeSanitize, schema).use(rehypeLines).use(rehypeKatex).freeze()
+const rich = parser().use(rehypeRaw).use(rehypeSvgImages).use(rehypeSanitize, schema).use(rehypeLines).use(rehypeKatex).freeze()
+
+// 页签会卸载正文。缓存同步 Markdown 渲染器的结果，切回时直接复用。
+// 同时限制条目数和源码体积，避免长时间阅读后无限积累。
+const rendered = new Map<string, { element: ReactElement; size: number }>()
+let cachedSize = 0
+const MAX_CACHE_SIZE = 3_000_000
+const MAX_CACHE_ENTRIES = 4_000
+
+function renderMarkdown(text: string, docId: string, version: number) {
+  const key = docId + '\0' + version + '\0' + text
+  const entry = rendered.get(key)
+  if (entry) {
+    rendered.delete(key)
+    rendered.set(key, entry)
+    return entry.element
+  }
+  const hasHtml = text.includes('<') || /^[ \t]*(?:`{3,}|~{3,})[ \t]*html?\b/im.test(text)
+  const processor = hasHtml ? rich : plain
+  const tree = processor.runSync(processor.parse(hasHtml ? protectSvgBlankLines(text) : text))
+  const resolveUrls = (node: Root | Root['children'][number]) => {
+    if (node.type === 'element') {
+      if (typeof node.properties.href === 'string') node.properties.href = defaultUrlTransform(node.properties.href)
+      const src = node.properties.src
+      if (typeof src === 'string' && !(node.tagName === 'img' && src.startsWith(SVG_IMAGE))) {
+        node.properties.src = src && isRelative(src) ? assetUrl(docId, src) : defaultUrlTransform(src)
+      }
+    }
+    if ('children' in node) node.children.forEach(resolveUrls)
+  }
+  resolveUrls(tree)
+  const element = toJsxRuntime(tree, { Fragment, jsx, jsxs, passKeys: true, ignoreInvalidStyle: true })
+  if (key.length <= MAX_CACHE_SIZE) {
+    rendered.set(key, { element, size: key.length })
+    cachedSize += key.length
+    while (rendered.size > MAX_CACHE_ENTRIES || cachedSize > MAX_CACHE_SIZE) {
+      const oldest = rendered.keys().next().value!
+      cachedSize -= rendered.get(oldest)!.size
+      rendered.delete(oldest)
+    }
+  }
+  return element
+}
 
 /** 带公式、表格与本地图片（yi-asset 协议）的 Markdown 渲染。内容没变就不重新解析：长文档里别处的状态变化（保存、翻译进度、缩放）不会再牵动每一段。 */
 export const Markdown = memo(function Markdown({ docId, children, className, fragment, sidebar }: { docId: string; children: string; className?: string; fragment?: boolean; sidebar?: boolean }) {
@@ -101,19 +151,10 @@ export const Markdown = memo(function Markdown({ docId, children, className, fra
   const lang = useMemo(() => ((children.match(/[\u3400-\u9fff]/g)?.length ?? 0) > children.length * 0.08 ? 'zh-CN' : 'en'), [children])
   // 图片被 Agent 改过后版本号变，地址随之变化，图才会重新加载
   const version = useAssetVersion(docId)
-  const urlTransform = useMemo(
-    () => (url: string, key: string, node: { tagName: string }) => {
-      if (key === 'src' && node.tagName === 'img' && url.startsWith(SVG_IMAGE)) return url
-      return key === 'src' && url && isRelative(url) ? assetUrl(docId, url) : defaultUrlTransform(url)
-    },
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [docId, version]
-  )
+  const body = renderMarkdown(fragment ? renderableFragment(children) : children, docId, version)
   return (
     <div lang={lang} className={cn('reading prose prose-neutral dark:prose-invert max-w-none', sidebar && 'sidebar-markdown', fragment && isFootnoteBlock(children) && 'footnote-def', className)}>
-      <ReactMarkdown remarkPlugins={remarkPlugins} remarkRehypeOptions={remarkRehypeOptions} rehypePlugins={rehypePlugins} urlTransform={urlTransform}>
-        {protectSvgBlankLines(fragment ? renderableFragment(children) : children)}
-      </ReactMarkdown>
+      {body}
     </div>
   )
 })

@@ -238,6 +238,15 @@ assert(shown.x >= pane.x - 1 && shown.x + shown.width <= pane.x + pane.width + 1
 await shot('21-smart-zoom')
 await smart(); await wait(700)
 assert.equal((await metrics(PREVIEW)).sw, s0.sw, '再点两下复原')
+// 系统事件和后备滚轮属于同一次手势，即使主线程忙、两者迟到也只切换一次。
+await wait(500)
+await para.hover()
+await smart()
+await wait(450)
+await pinch(PREVIEW, 0, 1)
+await wait(450)
+assert.equal(await page.locator('button[aria-label="恢复原大小"]').count(), 1, '迟到的后备事件不能复原刚放大的页面')
+await page.keyboard.press('Meta+0'); await wait(300)
 // 后备路径：页面里只收到位移为零的 ctrl 滚轮事件
 await wait(500); await pinch(PREVIEW, 0, 1); await wait(900)
 assert.equal(await page.locator('button[aria-label="恢复原大小"]').count(), 1)
@@ -444,6 +453,24 @@ for (const mode of ['预览', '编辑', '原文', '翻译']) {
   const source = decodeURIComponent((await graph.getAttribute('src')).split(',')[1])
   assert.ok(source.includes('stroke:#2875ad') && source.includes('M5 10 L80 45 L155 25'), mode + ' 保留图形和样式')
   assert.equal(await page.locator('.yi-paper .reading').filter({ hasText: '.series{stroke:' }).count(), 0, mode + ' 没有泄漏样式文字')
+  if (mode === '编辑') {
+    await graph.scrollIntoViewIfNeeded()
+    await graph.hover()
+    const before = (await graph.boundingBox()).width
+    await smart()
+    await page.getByRole('button', { name: '恢复原大小' }).waitFor()
+    assert.ok((await graph.boundingBox()).width > before * 1.1, '编辑页的 SVG 图可以智能放大')
+    const zoomed = page.locator('.yi-paper [data-stage]').first().locator('..')
+    const pan = await zoomed.evaluate((el) => {
+      el.scrollLeft = 0
+      el.scrollLeft = el.scrollWidth
+      return el.scrollLeft
+    })
+    assert.ok(pan > 20, '放大 SVG 后可以平移到同一栏的更宽内容')
+    await wait(450)
+    await page.keyboard.press('Meta+0')
+    await page.getByRole('button', { name: '恢复原大小' }).waitFor({ state: 'hidden' })
+  }
 }
 
 assert.deepEqual(errors, [])
