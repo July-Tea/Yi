@@ -381,6 +381,57 @@ await test('编辑中输入空行后直接扩选：先拆段，选区仍对得�
 
 // 长文档与其他版面
 const LONG = doc(...Array.from({ length: 120 }, (_, i) => `Paragraph ${i + 1} lorem ipsum dolor sit amet, consectetur adipiscing elit.`))
+await test('独立滚动：左右互跳时，对应文字与点击高度对齐', async () => {
+  const phrase = 'A paragraph with **bold text**, followed by enough words to wrap across several visual lines. '
+  await open('编辑', doc(...Array.from({ length: 40 }, (_, i) => `Row ${i}. ${phrase.repeat(5).trim()}`)))
+  await page.click('button[aria-label="联动滚动"]')
+  const left = page.locator('[data-col="a"]').first()
+  const right = page.locator('[data-col="b"]').first()
+  const row = 19
+  const offset = (`Row ${row}. ` + phrase.repeat(3)).length
+  await pre(row).scrollIntoViewIfNeeded()
+  await wait()
+  const click = await charPoint(row, offset)
+  assert.equal(await page.evaluate(({ x, y }) => document.elementFromPoint(x, y)?.closest('[data-src]')?.getAttribute('data-src'), click), String(row))
+  const leftBefore = await left.evaluate((el) => el.scrollTop)
+  await page.mouse.click(click.x, click.y)
+  const previewPoint = () => page.locator(`[data-row="${row}"] .reading p`).evaluate((el) => {
+    const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT)
+    let remaining = 3
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+      const start = node.textContent.indexOf('A paragraph')
+      if (start === -1 || remaining-- > 0) continue
+      const range = document.createRange()
+      range.setStart(node, start)
+      range.setEnd(node, start + 1)
+      const r = range.getBoundingClientRect()
+      return { x: r.left + 0.5, y: r.top + r.height / 2 }
+    }
+    throw new Error('缺少用于定位的文字')
+  })
+  await wait()
+  const preview = await previewPoint()
+  assert.ok(Math.abs(preview.y - click.y) < 3, JSON.stringify({ preview, click }))
+  assert.equal(await left.evaluate((el) => el.scrollTop), leftBefore)
+
+  await pre(row - 1).scrollIntoViewIfNeeded()
+  await pre(row - 1).click()
+  await wait()
+  await right.evaluate((el, top) => { el.scrollTop = top }, await right.evaluate((el) => el.scrollTop) + (await previewPoint()).y - preview.y)
+  await wait()
+  const reverseClick = await previewPoint()
+  await left.evaluate((el) => { el.scrollTop = 0 })
+  const rightBefore = await right.evaluate((el) => el.scrollTop)
+  await page.mouse.click(reverseClick.x, reverseClick.y)
+  await wait()
+  const caretY = await page.locator('.yi-row-cm .cm-cursor-primary').evaluate((el) => {
+    const r = el.getBoundingClientRect()
+    return r.top + r.height / 2
+  })
+  assert.ok(Math.abs(caretY - reverseClick.y) < 3, JSON.stringify({ caretY, reverseClick }))
+  assert.equal(await right.evaluate((el) => el.scrollTop), rightBefore)
+  await page.click('button[aria-label="联动滚动"]')
+})
 await test('长文档：拖到底边自动滚动继续选', async () => {
   await open('编辑', LONG)
   const from = await charPoint(1, 0)

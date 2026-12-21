@@ -4,6 +4,7 @@ import { footnotesLast } from '@shared/footnotes'
 import { splitParagraphs } from '@shared/paragraphs'
 import { joinBlocks, mergeUp, replaceSelection, settleRow, orderedRange, type Point, type Sel } from '@shared/rows'
 import { useRowSelection } from '@/components/row-selection'
+import { caretRect, renderedCaretY, renderedOffset } from '@/lib/caret'
 import { documentOwnsKeys, isSelectAll } from '@/lib/keys'
 import { Markdown } from '@/components/markdown'
 import { cn } from '@/lib/utils'
@@ -59,6 +60,22 @@ function caretFromPoint(target: HTMLElement, x: number, y: number): number {
 
 type Cursor = { index: number; caret: number } | null
 type Step = { blocks: string[]; active: Cursor }
+
+/** 屏外段落还没有排版。只展开要测量的这一段，并且只滚动目标栏。 */
+function alignAtY(column: HTMLElement, row: HTMLElement, y: number, anchorY: () => number, frame: { current: number }) {
+  const visibility = row.style.contentVisibility
+  let attempts = 0
+  const align = () => {
+    if (!column.contains(row)) return
+    row.style.contentVisibility = 'visible'
+    const delta = anchorY() - y
+    if (Math.abs(delta) > 1) column.scrollBy({ top: delta, behavior: 'instant' })
+    row.style.contentVisibility = visibility
+    // 跳转会让相邻的屏外段落开始排版，可能再次改变目标的高度。
+    if (++attempts < 5) frame.current = requestAnimationFrame(align)
+  }
+  align()
+}
 /** 整篇文档的撤销历史（跨段落）；text 是历史对应的最新内容，对不上说明被别处改过。 */
 export type History = { undo: Step[]; redo: Step[]; text: string | null; typing: { row: number; at: number } | null }
 export const newHistory = (): History => ({ undo: [], redo: [], text: null, typing: null })
@@ -72,7 +89,9 @@ export function RowEditor({ docId, text, onChange, linked, history, inline, reve
   const [wrapEl, setWrapEl] = useState<HTMLDivElement | null>(null) // 空文档开始写之后会换一个容器
   const attach = useCallback((el: HTMLDivElement | null) => { wrap.current = el; setWrapEl(el) }, [])
   const view = useRef<EditorView | null>(null)
+  const sourceCol = useRef<HTMLDivElement>(null)
   const previewCol = useRef<HTMLDivElement>(null)
+  const jumpFrame = useRef(0)
   const [narrow, setNarrow] = useState(false)
   const [generation, setGeneration] = useState(0) // 撤销/重做后重建编辑器
   const zoom = useZoom()
@@ -100,6 +119,7 @@ export function RowEditor({ docId, text, onChange, linked, history, inline, reve
   }, [wrapEl])
   const aligned = linked || narrow
   const split = useSplit()
+  useEffect(() => () => cancelAnimationFrame(jumpFrame.current), [aligned, docId])
 
   const emit = useCallback((next: string[]) => {
     const full = joinBlocks(next)
@@ -154,13 +174,59 @@ export function RowEditor({ docId, text, onChange, linked, history, inline, reve
     return { blocks: r.blocks, order: shownOrder(r.blocks), map: r.map }
   }
 
-  const activate = (j: number, caret: number) => {
+  const jumpPreview = (row: number, source: string, caret: number, y?: number) => {
+    cancelAnimationFrame(jumpFrame.current)
+    jumpFrame.current = requestAnimationFrame(() => {
+      const column = previewCol.current
+      const target = column?.querySelector<HTMLElement>(`[data-row="${row}"]`)
+      if (!column || !target) return
+      if (y === undefined) {
+        target.scrollIntoView({ block: 'start', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth' })
+      } else {
+        const content = target.querySelector<HTMLElement>('.reading') ?? target
+        alignAtY(column, target, y, () => renderedCaretY(content, source, caret), jumpFrame)
+      }
+    })
+  }
+
+  const activate = (j: number, caret: number, origin?: { side: 'source' | 'preview'; y: number }) => {
     if (active?.index === j) return
     selection.clear()
     let target: Point = { row: j, off: caret }
-    if (active) target = finishEditing().map({ row: j, off: Math.max(0, caret) })
+    let next = blocks
+    if (active) {
+      const done = finishEditing()
+      next = done.blocks
+      target = done.map({ row: j, off: Math.max(0, caret) })
+    }
     setActive({ index: target.row, caret: caret < 0 ? caret : target.off })
-    if (!aligned) requestAnimationFrame(() => previewCol.current?.querySelector(`[data-row="${target.row}"]`)?.scrollIntoView({ block: 'start', behavior: 'smooth' }))
+    if (!aligned && !inline && origin?.side !== 'preview') jumpPreview(target.row, next[target.row], target.off, origin?.y)
+  }
+
+  const jumpSource = (i: number, e: React.MouseEvent<HTMLDivElement>) => {
+    if (selection.justDragged() || e.shiftKey || (e.target as Element).closest('a, button, input') || window.getSelection()?.isCollapsed === false) return
+    cancelAnimationFrame(jumpFrame.current)
+    const column = sourceCol.current
+    const target = column?.querySelector<HTMLElement>(`[data-src="${i}"]`)
+    if (!column || !target) return
+    const content = e.currentTarget.querySelector<HTMLElement>('.reading') ?? e.currentTarget
+    const caret = renderedOffset(content, blocks[i], e.clientX, e.clientY)
+    const pre = target.querySelector<HTMLElement>('pre[data-pre]')
+    const editor = view.current
+    if (active?.index === i && editor && target.contains(editor.dom)) {
+      editor.dispatch({ selection: { anchor: caret } })
+      editor.focus()
+    } else if (active?.index !== i) {
+      activate(i, caret, { side: 'preview', y: e.clientY })
+    } else {
+      setActive({ index: i, caret })
+    }
+    alignAtY(column, target, e.clientY, () => {
+      const current = view.current
+      const plain = pre?.isConnected ? pre : target.querySelector<HTMLElement>('pre[data-pre]')
+      const rect = plain ? caretRect(plain, caret) : current && target.contains(current.dom) ? current.coordsAtPos(caret) : null
+      return rect ? (rect.top + rect.bottom) / 2 : target.getBoundingClientRect().top + 16
+    }, jumpFrame)
   }
   const scrollToRow = (j: number) => requestAnimationFrame(() => wrap.current?.querySelector(`[data-src="${j}"]`)?.scrollIntoView({ block: 'nearest' }))
 
@@ -258,7 +324,7 @@ export function RowEditor({ docId, text, onChange, linked, history, inline, reve
       <pre
         data-pre={i}
         className="yi-row-src cursor-text"
-        onClick={(e) => { if (!selection.justDragged()) activate(i, caretFromPoint(e.currentTarget, e.clientX, e.clientY)) }}
+        onClick={(e) => { if (!selection.justDragged()) activate(i, caretFromPoint(e.currentTarget, e.clientX, e.clientY), { side: 'source', y: e.clientY }) }}
       >{text}</pre>
     )
 
@@ -327,18 +393,23 @@ export function RowEditor({ docId, text, onChange, linked, history, inline, reve
         </Zoomable>
       ) : (
         <div className="grid h-full" style={split.columns}>
-          <div data-col="a" className="min-h-0 overflow-auto">
+          <div ref={sourceCol} data-col="a" className="min-h-0 overflow-auto">
             {blocks.map((b, i) => (
               <div key={i} data-src={i} className={cn('flex pr-6', lazy)}>
                 <Gutter index={i} active={active?.index === i} />
-                <div className="min-w-0 flex-1 py-4">{source(b, i)}</div>
+                <div className="min-w-0 flex-1 py-4" onClick={(e) => {
+                  const editor = view.current
+                  if (active?.index !== i || !editor?.contentDOM.contains(e.target as Node) || selection.justDragged() || e.shiftKey || e.detail > 1 || !editor.state.selection.main.empty) return
+                  const caret = editor.posAtCoords({ x: e.clientX, y: e.clientY })
+                  if (caret !== null) jumpPreview(i, b, caret, e.clientY)
+                }}>{source(b, i)}</div>
               </div>
             ))}
             <div className="h-24" />
           </div>
           <Zoomable ref={previewCol} zoom={zoom} expandable data-col="b" className="min-h-0 border-l">
             {blocks.map((b, i) => (
-              <div key={i} data-row={i} className={cn('cursor-text px-6 py-4', lazy)} onClick={() => { if (!selection.justDragged() && window.getSelection()?.isCollapsed !== false) activate(i, -1) }}>
+              <div key={i} data-row={i} className={cn('cursor-text px-6 py-4', lazy)} onClick={(e) => jumpSource(i, e)}>
                 <Preview docId={docId} text={b} />
               </div>
             ))}

@@ -36,7 +36,7 @@ export function PairControls({ pairs, mode, linked, onLinkedChange, onStarted, t
         </TooltipTrigger>
         <TooltipContent>
           {mode === 'edit'
-            ? linked ? '联动滚动：左右按段落对齐、一起滚动（点击改为独立滚动）' : '独立滚动：两栏各自滚动，点击某段会让右侧跳到对应位置（点击改为联动）'
+            ? linked ? '联动滚动：左右按段落对齐、一起滚动（点击改为独立滚动）' : '独立滚动：两栏各自滚动，点击任一栏，对应内容会滚到同一高度（点击改为联动）'
             : linked ? '联动滚动：按段落对齐（点击改为独立滚动）' : '独立滚动：两栏各自滚动（点击改为联动）'}
         </TooltipContent>
       </Tooltip>}

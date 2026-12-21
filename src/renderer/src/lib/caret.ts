@@ -1,3 +1,5 @@
+import { sourceOffset, visibleOffset } from '@shared/source-offset'
+
 /** 源码段落（单个文本节点的 pre）里的光标几何。 */
 const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v))
 
@@ -29,6 +31,48 @@ export function caretRect(pre: HTMLElement, off: number): DOMRect {
   }
   const found = off < text.length && text[off] !== '\n' ? edge(off, false) : off > 0 && text[off - 1] !== '\n' ? edge(off - 1, true) : off < text.length ? edge(off, false) : undefined
   return found ?? pre.getBoundingClientRect()
+}
+
+/** 渲染文字上的点击位置 → 源码光标。 */
+export function renderedOffset(el: HTMLElement, source: string, x: number, y: number): number {
+  const hit = document.caretRangeFromPoint(x, y)
+  const box = el.getBoundingClientRect()
+  if (!hit || !el.contains(hit.startContainer)) return y < box.top + box.height / 2 ? 0 : source.length
+  const visible = (set: (r: Range) => void) => {
+    const r = document.createRange()
+    r.selectNodeContents(el)
+    set(r)
+    const part = r.cloneContents()
+    part.querySelectorAll('.katex').forEach((k) => k.remove())
+    return part.textContent ?? ''
+  }
+  return sourceOffset(source, visible((r) => r.setEnd(hit.startContainer, hit.startOffset)), visible((r) => r.setStart(hit.startContainer, hit.startOffset)), 'end')
+}
+
+/** 源码光标对应的预览文字高度，按视觉换行取坐标。 */
+export function renderedCaretY(el: HTMLElement, source: string, caret: number): number {
+  const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT, {
+    acceptNode: (node) => node.parentElement?.closest('.katex') ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT
+  })
+  const nodes: Text[] = []
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) nodes.push(node as Text)
+  let offset = visibleOffset(source, nodes.map((node) => node.data).join(''), caret)
+  if (offset !== undefined) {
+    for (const node of nodes) {
+      if (offset < node.length) {
+        const range = document.createRange()
+        const length = (node.data.codePointAt(offset) ?? 0) > 0xffff ? 2 : 1
+        range.setStart(node, offset)
+        range.setEnd(node, offset + length)
+        const rect = range.getBoundingClientRect()
+        if (rect.height) return rect.top + rect.height / 2
+        break
+      }
+      offset -= node.length
+    }
+  }
+  const rect = el.getBoundingClientRect()
+  return rect.top + rect.height / 2
 }
 
 export function scrollerOf(el: Element | null): HTMLElement | null {

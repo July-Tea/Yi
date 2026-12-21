@@ -4,9 +4,8 @@
  * 打字、输入法、复制、剪切、粘贴都走浏览器原生行为，焦点一离开选区即作废——不在全局监听按键改文档。
  */
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type RefObject } from 'react'
-import { caretRect, lineHeight, offsetAt, scrollerOf, showCaret, stepOffset } from '@/lib/caret'
+import { caretRect, lineHeight, offsetAt, renderedOffset, scrollerOf, showCaret, stepOffset } from '@/lib/caret'
 import { documentOwnsKeys } from '@/lib/keys'
-import { sourceOffset } from '@shared/source-offset'
 import { orderedRange, selectionText, type Point, type Sel } from '@shared/rows'
 
 type Move = { key: string; alt: boolean; meta: boolean }
@@ -27,22 +26,6 @@ export interface Rows {
 const HIGHLIGHT = 'yi-select'
 const preIn = (wrap: HTMLElement | null, row: number) => wrap?.querySelector<HTMLElement>(`pre[data-pre="${row}"]`) ?? null
 const same = (a: Point, b: Point) => a.row === b.row && a.off === b.off
-
-/** 阅读版式里渲染结果上的一点 → 源码偏移。 */
-function renderedOffset(el: HTMLElement, source: string, x: number, y: number): number {
-  const hit = document.caretRangeFromPoint(x, y)
-  const box = el.getBoundingClientRect()
-  if (!hit || !el.contains(hit.startContainer)) return y < box.top + box.height / 2 ? 0 : source.length
-  const visible = (set: (r: Range) => void) => {
-    const r = document.createRange()
-    r.selectNodeContents(el)
-    set(r)
-    const part = r.cloneContents()
-    part.querySelectorAll('.katex').forEach((k) => k.remove())
-    return part.textContent ?? ''
-  }
-  return sourceOffset(source, visible((r) => r.setEnd(hit.startContainer, hit.startOffset)), visible((r) => r.setStart(hit.startContainer, hit.startOffset)), 'end')
-}
 
 export function useRowSelection(rows: Rows) {
   const [sel, setSel] = useState<Sel | null>(null)
