@@ -42,7 +42,7 @@ function Command({ text }: { text: string }) {
   return (
     <span className="bg-muted inline-flex w-fit max-w-full items-center gap-2 justify-self-start rounded-md py-1 pr-1.5 pl-2.5">
       <code className="truncate font-mono text-xs">{text}</code>
-      <button type="button" onClick={() => void copy()} className="text-muted-foreground hover:text-foreground focus-visible:ring-ring shrink-0 rounded p-0.5 outline-none focus-visible:ring-2" aria-label={`复制命令：${text}`} title="复制命令">
+      <button type="button" onClick={() => void copy()} className="text-muted-foreground hover:text-foreground focus-visible:ring-ring shrink-0 rounded p-0.5 outline-none focus-visible:ring-2" aria-label={`复制命令：${text}`}>
         <Copy className="size-3.5" />
       </button>
     </span>

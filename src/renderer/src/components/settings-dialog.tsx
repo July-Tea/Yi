@@ -186,7 +186,7 @@ export function SettingsDialog({ open, onOpenChange }: { open: boolean; onOpenCh
             <header className="flex h-12 shrink-0 items-center justify-between border-b pr-3 pl-8">
               <h3 className="text-sm font-semibold">{{ general: '通用', reading: '阅读', services: '服务', memory: '偏好', about: '关于' }[section]}</h3>
               <DialogClose asChild>
-                <Button variant="ghost" size="icon" className="text-muted-foreground hover:text-foreground size-7" aria-label="关闭设置" title="关闭（Esc）"><X className="size-4" /></Button>
+                <Button variant="ghost" size="icon" className="text-muted-foreground hover:text-foreground size-7" aria-label="关闭设置"><X className="size-4" /></Button>
               </DialogClose>
             </header>
             <ScrollArea className="min-h-0 flex-1">

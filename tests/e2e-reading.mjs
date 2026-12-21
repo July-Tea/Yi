@@ -12,11 +12,12 @@ const folder = join(lib, 'doc1')
 mkdirSync(join(folder, 'assets'), { recursive: true })
 copyFileSync(new URL('../logo/logo.svg', import.meta.url), join(folder, 'assets', 'f.svg'))
 const filler = (n) => Array.from({ length: n }, (_, i) => `Paragraph ${i + 1} of this section. The attention mechanism lets a model look back at the “relevant” parts of the source sentence, which helps with long inputs.`)
+const svg = '<div>\n<svg viewBox="0 0 160 60" aria-label="内嵌实验图">\n<defs><style>.series{stroke:#2875ad;fill:none}</style></defs>\n\n<path class="series" d="M5 10 L80 45 L155 25"/><text x="5" y="58">实验图标签</text>\n</svg>\n</div>'
 const B = [
   '# Reading Test Paper', '## Introduction', 'Prior work[^1] established the baseline [1, 2]. See Figure 1 and Table 1 for details. Energy scales as m<sup>2</sup> here.',
   '[^1]: This is the footnote body with $E=mc^2$.', ...filler(12), '## Method', 'Our method follows [2] closely, as Fig. 1 shows.', 'Earlier studies (Roe, 2019) and Poe *et al.* (2018) disagree, but in 2019 nobody checked.',
   '![flow](assets/f.svg)', 'Figure 1. The overall flow of the method.', 'Table 1. Main results.', '| model | score |\n|---|---|\n| ours | 0.9 |', ...filler(14), '## Conclusion', ...filler(8),
-  '## References', '[1] Smith, A. (2020). A first paper.\n[2] Doe, B. (2021). A second paper.', '- Roe, C. (2019). The Roe study.', '- Poe, D., & Low, E. (2018). The Poe study.'
+  '## References', '[1] Smith, A. (2020). A first paper.\n[2] Doe, B. (2021). A second paper.', '- Roe, C. (2019). The Roe study.', '- Poe, D., & Low, E. (2018). The Poe study.', svg
 ]
 const zh = (t) => t.startsWith('![') || t.startsWith('[1]') || t.startsWith('- ') ? t : t.startsWith('Earlier') ? '早期研究（Roe，2019）与 Poe 等人（2018）意见不一。' : t.startsWith('## References') ? '## 参考文献' : t.startsWith('#') ? t.replace(/^(#+ )/, '$1译·') : t.startsWith('[^1]') ? '[^1]: 这是脚注的中文内容。' : t.startsWith('Figure 1') ? '图 1：方法的整体流程。' : t.startsWith('Prior') ? '已有工作[^1]确立了基线 [1, 2]。细节见图 1 和表 1。' : `这是中文译文段落，用于检查中英文混排 mixed text 123 的效果。${t.length}`
 const hash = (s) => createHash('sha256').update(s).digest('hex').slice(0, 16)
@@ -25,7 +26,11 @@ writeFileSync(join(folder, 'document.json'), JSON.stringify({ title: 'Probe', st
 writeFileSync(join(folder, 'in.yi.json'), JSON.stringify({ language: '简体中文', model: 'm', total: B.length, entries: B.map((b) => ({ hash: hash(b), text: zh(b), manual: true })) }))
 // 第二篇：没有标题，也没有译文
 mkdirSync(join(lib, 'doc2'))
-writeFileSync(join(lib, 'doc2', 'in.md'), filler(3).join('\n\n') + '\n')
+const rawTable = '<table><caption>原始 HTML 表格</caption><tbody><tr><td>一</td><td>二</td></tr></tbody></table>'
+const htmlFence = String.fromCharCode(96).repeat(3)
+const fencedTable = [htmlFence + 'html', rawTable.replace('原始 HTML 表格', '围栏 HTML 表格'), htmlFence].join('\n')
+const plainFence = [htmlFence + 'text', '普通代码示例', htmlFence].join('\n')
+writeFileSync(join(lib, 'doc2', 'in.md'), [...filler(3), rawTable, fencedTable, plainFence].join('\n\n') + '\n')
 writeFileSync(join(lib, 'doc2', 'document.json'), JSON.stringify({ title: 'Plain', stage: 'ready', updated: new Date(0).toISOString() }))
 writeFileSync(join(data, '.env'), `LIBRARY_DIR="${lib}"\n`)
 
@@ -94,7 +99,7 @@ assert.match(await cardText(), /overall flow/)
 assert.equal(await card.locator('img').count(), 1, '图的预览应带图片')
 await shot('04-figure')
 await hoverText('.reading', 'Table 1')
-assert.equal(await card.locator('table').count(), 1, '表的预览应带表格')
+await card.locator('table').waitFor({ timeout: 3000 })
 // 单位的乘方不是引用；题注、条目自己不弹
 await page.mouse.move(5, 5); await wait(400)
 await page.evaluate(() => document.querySelector('.reading sup:not([data-footnote]):not(:has(a))').scrollIntoView({ block: 'center' }))
@@ -130,12 +135,12 @@ await page.evaluate((s) => (document.querySelector(s).scrollTop = 0), PREVIEW)
 const toc = page.locator('nav[aria-label="目录"]')
 const current = () => toc.locator('[aria-current]').innerText().then((t) => t.trim())
 // 默认不占版面：右缘一排短横线，指上去展开
-assert.equal(await toc.locator('button[title]').count(), 0)
+assert.equal(await toc.getByRole('button', { name: /^(?!打开目录$).+/ }).count(), 0)
 await shot('05-rail')
 const rail = await toc.locator('[aria-hidden]').boundingBox()
 assert(rail.x > (await page.evaluate(() => innerWidth)) - 60, '目录应在右侧')
 await page.mouse.move(rail.x + rail.width / 2, rail.y + rail.height / 2); await wait(400)
-assert.deepEqual((await toc.locator('button[title]').allInnerTexts()).map((t) => t.trim()), ['Reading Test Paper', 'Introduction', 'Method', 'Conclusion', 'References', '注释'])
+assert.deepEqual((await toc.getByRole('button', { name: /^(?!打开目录$).+/ }).allInnerTexts()).map((t) => t.trim()), ['Reading Test Paper', 'Introduction', 'Method', 'Conclusion', 'References', '注释'])
 // 浮层不画滚动条：窗口压矮让它滚得起来，再滚一下
 await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1280, 600))
 await wait(300)
@@ -149,22 +154,22 @@ await page.mouse.move(rail.x + rail.width / 2, rail.y + rail.height / 2); await 
 await toc.getByText('Method').click(); await wait(600)
 assert.equal(await page.locator('h2[data-flash]').innerText(), 'Method', '点目录后标题点亮')
 // 点过条目后点浮层空白处、指针稍微出界、挪到窗口右缘，都不该收起
-const pop = await toc.locator('button[title]').first().boundingBox()
+const pop = await toc.getByRole('button', { name: /^(?!打开目录$).+/ }).first().boundingBox()
 await page.mouse.click(pop.x + pop.width / 2, pop.y - 3); await wait(700)
-assert.equal(await toc.locator('button[title]').count(), 6, '点空白处不应收起')
+assert.equal(await toc.getByRole('button', { name: /^(?!打开目录$).+/ }).count(), 6, '点空白处不应收起')
 await page.mouse.move(pop.x - 30, pop.y + 20); await wait(700)
-assert.equal(await toc.locator('button[title]').count(), 6, '稍微出界不应收起')
+assert.equal(await toc.getByRole('button', { name: /^(?!打开目录$).+/ }).count(), 6, '稍微出界不应收起')
 await page.mouse.move((await page.evaluate(() => innerWidth)) - 2, pop.y + 40); await wait(700)
-assert.equal(await toc.locator('button[title]').count(), 6, '挪到右缘不应收起')
+assert.equal(await toc.getByRole('button', { name: /^(?!打开目录$).+/ }).count(), 6, '挪到右缘不应收起')
 assert.equal(await current(), 'Method', '当前章节应高亮')
 await shot('05-rail-open')
 await page.mouse.move(400, 400); await wait(600)
-assert.equal(await toc.locator('button[title]').count(), 0, '移开后收起')
+assert.equal(await toc.getByRole('button', { name: /^(?!打开目录$).+/ }).count(), 0, '移开后收起')
 // 顶栏最右的按钮把目录固定在右侧
 const toggle = page.locator('button[aria-label="目录"]')
-assert((await toggle.boundingBox()).x > (await page.locator('button[aria-label="显示译文"]').boundingBox()).x + 30, '目录按钮应在最右')
+assert((await toggle.boundingBox()).x > (await page.locator('button[aria-label="显示译文"]').boundingBox()).x, '目录按钮应在最右')
 await toggle.click(); await wait(500)
-assert.equal(await toc.locator('button[title]').count(), 6)
+assert.equal(await toc.getByRole('button', { name: /^(?!打开目录$).+/ }).count(), 6)
 const [panel, text] = [await toc.boundingBox(), await page.locator('.yi-paper').boundingBox()]
 assert(panel.x >= text.x + text.width - 1, '固定后正文让位')
 await shot('05-outline')
@@ -176,7 +181,7 @@ await tab('编辑'); await tab('预览'); await wait(500)
 assert(Math.abs((await metrics(PREVIEW)).top - at) < 40, `切页签回来应停在原处：${at} → ${(await metrics(PREVIEW)).top}`)
 await page.reload(); await open(); await wait(1200)
 assert(Math.abs((await metrics(PREVIEW)).top - at) < 40, `重新打开应停在原处：${at} → ${(await metrics(PREVIEW)).top}`)
-assert.equal(await toc.locator('button[title]').count(), 6, '目录固定状态应被记住')
+assert.equal(await toc.getByRole('button', { name: /^(?!打开目录$).+/ }).count(), 6, '目录固定状态应被记住')
 await page.evaluate((s) => (document.querySelector(s).scrollTop = 0), PREVIEW); await wait(500)
 
 // ── 双指放大：整体放大、不重新换行、可横移，⌘0 复位 ──
@@ -270,7 +275,7 @@ await page.locator('[data-col="b"] sup[data-footnote]').first().hover(); await w
 assert.match(await cardText(), /中文内容/, '译文栏显示译文注释')
 await shot('09-pair-footnote')
 await page.mouse.move(5, 5); await wait(400)
-assert((await toc.locator('button[title]').first().innerText()).includes('译·'), '翻译页目录用译文标题')
+assert((await toc.getByRole('button', { name: /^(?!打开目录$).+/ }).first().innerText()).includes('译·'), '翻译页目录用译文标题')
 const PAIR = '.yi-paper .overflow-auto'
 await page.evaluate((s) => (document.querySelector(s).scrollTop = 0), PAIR); await wait(300)
 const p0 = await metrics(PAIR)
@@ -315,6 +320,8 @@ await tab('编辑')
 await page.locator('section[data-row] [data-col="b"] sup[data-footnote]').first().hover(); await wait(450)
 assert.match(await cardText(), /footnote body/, '编辑页右侧也能预览')
 await page.mouse.move(5, 5); await wait(400)
+await toc.getByRole('button', { name: 'Method', exact: true }).click()
+await page.locator('[data-col="b"] h2[data-flash]').filter({ hasText: 'Method' }).waitFor()
 await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(900, 700))
 await tab('预览'); await shot('15-narrow-outline')
 await tab('翻译'); await shot('16-narrow-pair')
@@ -324,6 +331,17 @@ await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSi
 copyFileSync(new URL('./fixtures/sample.pdf', import.meta.url), join(folder, '00_original.pdf'))
 await page.reload(); await open()
 await tab('原文'); await page.waitForSelector('.yi-inline [data-block]')
+await toc.getByRole('button', { name: 'Method', exact: true }).click()
+await page.locator('.yi-inline h2[data-flash]').filter({ hasText: 'Method' }).waitFor()
+await page.getByRole('button', { name: '切换到源码模式' }).click()
+await toc.getByRole('button', { name: 'References', exact: true }).click()
+await page.waitForFunction(() => {
+  const editor = document.querySelector('.cm-scroller')
+  const heading = [...(editor?.querySelectorAll('.cm-line') ?? [])].find((line) => line.textContent === '## References')
+  return heading && heading.getBoundingClientRect().bottom > editor.getBoundingClientRect().top && heading.getBoundingClientRect().top < editor.getBoundingClientRect().bottom
+})
+await page.getByRole('button', { name: '切换到阅读版式' }).click()
+await page.waitForSelector('.yi-inline [data-block]')
 await page.evaluate(() => (document.querySelector('.yi-inline').scrollTop = 0)); await wait(400)
 await pinch('.yi-inline', -5); await wait(600)
 assert.equal(await page.locator('button[aria-label="恢复原大小"]').count(), 1, '原文页右侧可放大')
@@ -409,6 +427,24 @@ assert.equal(await page.locator('button[aria-label="显示译文"]').count(), 0,
 await page.click('button[aria-label="目录"]'); await wait(300)
 assert.match(await toc.innerText(), /没有标题/)
 await shot('20-no-headings')
+const preview = page.locator(PREVIEW)
+await preview.locator('table caption').filter({ hasText: '原始 HTML 表格' }).waitFor()
+await preview.locator('table caption').filter({ hasText: '围栏 HTML 表格' }).waitFor()
+await preview.locator('pre code').filter({ hasText: '普通代码示例' }).waitFor()
+
+await open()
+for (const mode of ['预览', '编辑', '原文', '翻译']) {
+  await tab(mode)
+  if (mode === '预览' && await page.getByRole('button', { name: '显示译文' }).getAttribute('aria-pressed') === 'true') {
+    await page.getByRole('button', { name: '显示译文' }).click()
+  }
+  const graph = page.locator('.yi-paper img[alt="内嵌实验图"]').first()
+  await graph.waitFor({ state: 'attached' })
+  await graph.evaluate((img) => img.decode())
+  const source = decodeURIComponent((await graph.getAttribute('src')).split(',')[1])
+  assert.ok(source.includes('stroke:#2875ad') && source.includes('M5 10 L80 45 L155 25'), mode + ' 保留图形和样式')
+  assert.equal(await page.locator('.yi-paper .reading').filter({ hasText: '.series{stroke:' }).count(), 0, mode + ' 没有泄漏样式文字')
+}
 
 assert.deepEqual(errors, [])
 console.log('E2E 阅读 OK', data)

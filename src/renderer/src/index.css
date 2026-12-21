@@ -5,6 +5,21 @@
 
 @custom-variant dark (&:is(.dark *));
 
+@media (prefers-reduced-motion: no-preference) and (forced-colors: none) {
+  .agent-activity-shimmer {
+    background: linear-gradient(90deg, var(--muted-foreground) 30%, var(--foreground) 50%, var(--muted-foreground) 70%);
+    background-size: 400% 100%;
+    background-clip: text;
+    -webkit-text-fill-color: transparent;
+    animation: agent-activity-shimmer 2s steps(60, end) infinite;
+  }
+}
+
+@keyframes agent-activity-shimmer {
+  from { background-position: 120% 0; }
+  to { background-position: -120% 0; }
+}
+
 :root {
   --radius: 0.5rem;
   --background: oklch(0.995 0 0);
@@ -238,6 +253,11 @@
 [data-card-body] .reading > :last-child { margin-bottom: 0; }
 [data-card-body] .reading blockquote { border: 0; padding: 0; margin: .5em 0; }
 [data-card-body] .reading :is(th, td) { padding: .3rem .5rem; }
+
+.sidebar-markdown.reading { min-width: 0; font-size: .875rem; line-height: 1.65; overflow-wrap: anywhere; }
+.sidebar-markdown.reading table { max-width: 100%; }
+.sidebar-markdown.reading :is(th, td) { padding: .35rem .5rem; min-width: 4.5rem; }
+.sidebar-markdown.reading pre { max-width: 100%; overflow-x: auto; }
 /* 跳转到达后的提示 */
 @keyframes yi-flash {
   0%, 55% { background-color: color-mix(in oklab, var(--signal) 18%, transparent); box-shadow: 0 0 0 6px color-mix(in oklab, var(--signal) 18%, transparent); }
@@ -261,6 +281,11 @@
 [data-dragging], [data-dragging] * { user-select: none !important; -webkit-user-select: none !important; }
 /* 不显示键盘聚焦框（编辑器的光标不受影响） */
 *:focus, *:focus-visible, .cm-editor.cm-focused { outline: none !important; }
+*:focus-within {
+  --tw-ring-shadow: 0 0 #0000 !important;
+  --tw-ring-offset-shadow: 0 0 #0000 !important;
+  --tw-inset-ring-shadow: 0 0 #0000 !important;
+}
 /* 双栏拖选：只选按下鼠标的那一栏 */
 [data-selecting="a"] [data-col="b"], [data-selecting="b"] [data-col="a"] { user-select: none; -webkit-user-select: none; }
 *::-webkit-scrollbar { display: none; width: 0; height: 0; }

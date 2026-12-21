@@ -1,7 +1,8 @@
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
 import { AnimatePresence, motion } from 'motion/react'
 import { useDropzone } from 'react-dropzone'
-import { FileDown, FileUp, KeyRound } from 'lucide-react'
+import { FileDown, FileUp, KeyRound, MessageSquare } from 'lucide-react'
+import { usePanelRef } from 'react-resizable-panels'
 import { toast } from 'sonner'
 import type { DocRecord, FolderRecord } from '@shared/types'
 import { AppSidebar } from '@/components/app-sidebar'
@@ -10,6 +11,7 @@ import { DeleteDialog, DeleteFolderDialog, NameDialog, type NameRequest } from '
 import { DocumentView } from '@/components/document-view'
 import { useReadingKeys } from '@/hooks/use-reading-keys'
 import { Button } from '@/components/ui/button'
+import { cn } from '@/lib/utils'
 import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from '@/components/ui/resizable'
 import { SidebarProvider } from '@/components/ui/sidebar'
 import { useLibrary } from '@/hooks/use-library'
@@ -20,6 +22,10 @@ const SIDEBAR_MIN = 240
 const SIDEBAR_MAX = 420
 const SIDEBAR_KEY = 'yi.sidebar.width'
 const savedWidth = () => Math.min(SIDEBAR_MAX, Math.max(SIDEBAR_MIN, Number(localStorage.getItem(SIDEBAR_KEY)) || 280))
+const CHAT_WIDTH_KEY = 'yi.chat.width'
+const CHAT_MIN = 240
+const CHAT_MAX = 720
+const savedChatWidth = () => Math.min(CHAT_MAX, Math.max(CHAT_MIN, Number(localStorage.getItem(CHAT_WIDTH_KEY)) || 352))
 
 let widthTimer = 0
 /** 拖动侧栏时每帧都会触发，停手后再写一次。 */
@@ -42,6 +48,13 @@ export default function App() {
   const [deletingFolder, setDeletingFolder] = useState<FolderRecord | null>(null)
   const [deleting, setDeleting] = useState<DocRecord[]>([])
   const [configured, setConfigured] = useState(true)
+  // Agent 对话：按钮在顶部栏右上角，面板是顶部栏下面独立的一整列，不和阅读区里的大纲等挤在一起
+  const [chat, setChat] = useState(() => localStorage.getItem('yi.chat') === 'true')
+  useEffect(() => localStorage.setItem('yi.chat', String(chat)), [chat])
+  const [chatSlot, setChatSlot] = useState<HTMLElement | null>(null)
+  const chatPanel = usePanelRef()
+  // 复核时拿不准的处数；在对话里处理掉后先用本地的数，库列表刷新后再以它为准
+  const [asked, setAsked] = useState<number | undefined>()
   useReadingKeys(useCallback(() => setSettingsOpen(true), []))
   // 后台翻译完的文档：当前正看着的那篇由它自己的页面提示，其余在这里提示
   const watched = useRef({ activeId, docs })
@@ -141,6 +154,10 @@ export default function App() {
     if (id) { await refresh(); setActiveId(id) }
   }
 
+  const viewing = !!active && active.stage !== 'converting' && active.stage !== 'queued' && active.stage !== 'failed' && active.files.length > 0
+  useEffect(() => setAsked(undefined), [active?.id, active?.reviewQuestions])
+  const questions = asked ?? active?.reviewQuestions ?? 0
+
   const { getRootProps, isDragActive } = useDropzone({
     accept: { 'application/pdf': ['.pdf'] }, noClick: true, noKeyboard: true, multiple: true,
     onDrop: (files) => void startConversion(files.map((f) => window.yi.pathForFile(f))),
@@ -162,8 +179,20 @@ export default function App() {
       <div {...getRootProps()} className="bg-background relative flex h-full min-w-0 flex-col overflow-hidden">
         <header className="flex h-11 shrink-0 items-center gap-2 border-b px-3 select-none [-webkit-app-region:drag]">
           <h1 className="truncate text-sm font-medium">{active?.title ?? 'Yi'}</h1>
+          {viewing && (
+            <Button size="icon" variant="ghost" className={cn('relative ml-auto size-8 [-webkit-app-region:no-drag]', chat && 'bg-accent')} aria-label="Agent 对话" aria-pressed={chat} onClick={() => setChat((c) => !c)}>
+              <MessageSquare />
+              {questions > 0 && !chat && <span className="bg-primary absolute top-1 right-1 size-2 rounded-full" />}
+            </Button>
+          )}
         </header>
-        <div className="min-h-0 flex-1">
+        <div className="flex min-h-0 flex-1">
+        <ResizablePanelGroup orientation="horizontal" onLayoutChanged={(_layout, { isUserInteraction }) => {
+          if (isUserInteraction && chatPanel.current) {
+            localStorage.setItem(CHAT_WIDTH_KEY, String(Math.round(chatPanel.current.getSize().inPixels)))
+          }
+        }}>
+        <ResizablePanel id="document" minSize={230} className="min-h-0 min-w-0">
           {/* 不等旧页淡出：点击即换，新页淡入 */}
           <>
             <motion.div key={active?.id ?? 'empty'} className="h-full" initial={{ opacity: 0.3 }} animate={{ opacity: 1 }} transition={{ duration: 0.12 }}>
@@ -187,12 +216,21 @@ export default function App() {
               ) : active.stage === 'converting' || active.stage === 'queued' || active.stage === 'failed' ? (
                 <ConvertStatus doc={active} event={progress[active.id]} />
               ) : active.files.length ? (
-                <DocumentView key={active.id} doc={active} />
+                <DocumentView key={active.id} doc={active} chat={chat} chatSlot={chatSlot} onQuestions={setAsked} />
               ) : (
                 <p className="text-muted-foreground p-8 text-sm">该文档没有 Markdown 文件。</p>
               )}
             </motion.div>
           </>
+        </ResizablePanel>
+        {/* 对话面板由当前文档页传送到这里 */}
+        {chat && viewing && <ResizableHandle id="agent-resize" aria-label="调整 Agent 侧栏宽度" className="hover:bg-muted-foreground data-[separator=active]:bg-muted-foreground" />}
+        {chat && viewing && (
+          <ResizablePanel id="agent" panelRef={chatPanel} defaultSize={savedChatWidth()} minSize={CHAT_MIN} maxSize={CHAT_MAX} groupResizeBehavior="preserve-pixel-size">
+            <div ref={setChatSlot} className="h-full min-w-0" />
+          </ResizablePanel>
+        )}
+        </ResizablePanelGroup>
         </div>
         <AnimatePresence>
           {isDragActive && (

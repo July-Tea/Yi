@@ -94,16 +94,58 @@ assert.equal(existsSync(join(folder, 'chat.json')), true)
 await panel().getByRole('button', { name: '新对话' }).click(); await wait(500)
 assert.equal(existsSync(join(folder, 'chat.json')), false, '新对话清掉落盘的记录')
 await panel().getByText('上次：把作者行补全').waitFor({ state: 'detached' })
+// ── 布局：按钮在右上角的顶部栏；面板是顶部栏下面独立的一整列，和阅读区（含大纲）并排、不重叠；空状态只有一句话 ──
+await panel().getByText('告诉我怎么改这篇稿子', { exact: true }).waitFor()
+assert.equal(await panel().getByText(/以后都|回车发送|选中一段/).count(), 0, '空状态只留一句话')
+assert.equal(await panel().locator('textarea').getAttribute('placeholder'), null, '输入框没有提示行')
+await page.click('role=tab[name="预览"]')
+const pin = page.locator('button[aria-label="目录"]')
+if ((await pin.getAttribute('aria-pressed')) !== 'true') await pin.click() // 把大纲固定出来：它最容易和右侧面板挤在一起
+await wait(400)
+const geo = await page.evaluate(() => {
+  const box = (el) => { const r = el.getBoundingClientRect(); return { l: r.left, t: r.top, r: r.right, b: r.bottom } }
+  return { win: { w: innerWidth, h: innerHeight }, btn: box(document.querySelector('button[aria-label="Agent 对话"]')), panel: box(document.querySelector('aside[aria-label="Agent 对话"]')), header: box(document.querySelector('header')), paper: box(document.querySelector('.yi-paper')), outline: [...document.querySelectorAll('nav, [data-outline]')].map(box) }
+})
+assert.ok(geo.btn.t >= geo.header.t && geo.btn.b <= geo.header.b, '按钮在顶部栏里')
+assert.ok(geo.win.w - geo.btn.r < 24, `按钮在右上角：距右边 ${geo.win.w - geo.btn.r}px`)
+assert.ok(Math.abs(geo.panel.t - geo.header.b) <= 1 && Math.abs(geo.panel.b - geo.win.h) <= 1, '面板从顶部栏下沿到窗口底部')
+assert.ok(Math.abs(geo.panel.r - geo.win.w) <= 1, '面板贴着窗口右边')
+assert.ok(geo.paper.r <= geo.panel.l + 1, `阅读区在面板左边，不重叠：阅读区右 ${geo.paper.r}，面板左 ${geo.panel.l}`)
+for (const o of geo.outline) assert.ok(o.r <= geo.panel.l + 1, '大纲不压到面板上')
+await page.screenshot({ path: join(data, 'layout.png') })
+await pin.click() // 还原
+await page.click('role=tab[name="编辑"]')
 await page.screenshot({ path: join(data, 'chat-empty.png') })
+
+const resizeHandle = page.getByRole('separator', { name: '调整 Agent 侧栏宽度' })
+const originalWidth = (await panel().boundingBox()).width
+const handleBox = await resizeHandle.boundingBox()
+await page.mouse.move(handleBox.x + handleBox.width / 2, handleBox.y + 100)
+await page.mouse.down()
+await page.mouse.move(handleBox.x - 64, handleBox.y + 100, { steps: 8 })
+await page.mouse.up()
+await page.waitForFunction((width) => Number(localStorage.getItem('yi.chat.width')) > width + 40, originalWidth)
+const resizedWidth = (await panel().boundingBox()).width
+assert.ok(resizedWidth > originalWidth + 40, '拖动分隔线会加宽 Agent 侧栏')
+const chatToggle = page.getByRole('button', { name: 'Agent 对话' })
+await chatToggle.click()
+await panel().waitFor({ state: 'hidden' })
+await chatToggle.click()
+await panel().waitFor()
+assert.ok(Math.abs((await panel().boundingBox()).width - resizedWidth) <= 1, '重新打开侧栏会恢复已记住的宽度')
+await chatToggle.hover()
+assert.equal(await page.getByRole('tooltip').count(), 0)
+const sendButton = panel().getByRole('button', { name: '新对话' })
+assert.equal(await sendButton.getAttribute('title'), null)
 
 // ── 偏好设置：加、改、停用、删，没有数量和长度上限 ──
 await page.getByText('设置', { exact: true }).first().click(); await wait(400)
 await page.getByRole('tab', { name: '偏好' }).click()
-await page.getByText('还没有偏好').waitFor()
-const add = page.getByPlaceholder(/自己写一条/)
+await page.getByText('还没有保存的偏好').waitFor()
+const add = page.getByRole('textbox', { name: '新增偏好' })
 await add.fill('目录一律删掉'); await add.press('Enter'); await wait(400)
-const rows = page.locator('[role=dialog] input[type=text], [role=dialog] input:not([type])') // 各条偏好 + 最后一个「添加」输入框
-await page.waitForFunction(() => document.querySelectorAll('[role=dialog] input[type=text], [role=dialog] input:not([type])').length === 2)
+const rows = page.getByRole('textbox', { name: /第 \d+ 条偏好的内容/ })
+await rows.first().waitFor()
 assert.equal(await rows.first().inputValue(), '目录一律删掉')
 assert.deepEqual(prefs().map((p) => [p.text, p.enabled, p.source]), [['目录一律删掉', true, 'manual']])
 await add.fill('目录一律删掉。'); await add.press('Enter'); await wait(300)
@@ -114,7 +156,7 @@ assert.equal(prefs()[1].text, long, '长度不设上限')
 const row = rows.first()
 await row.fill('目录和图目录一律删掉'); await row.blur(); await wait(400)
 assert.equal(prefs()[0].text, '目录和图目录一律删掉')
-await page.getByRole('switch', { name: '启用' }).first().click(); await wait(300)
+await page.getByRole('switch', { name: '启用第 1 条偏好' }).click(); await wait(300)
 assert.equal(prefs()[0].enabled, false)
 await page.getByRole('button', { name: '删除' }).first().click(); await wait(300)
 await page.getByRole('button', { name: '删除' }).first().click(); await wait(300)
@@ -289,6 +331,41 @@ if (live) {
   await wait(500)
   await page.screenshot({ path: join(data, 'chat-resumed.png') })
 }
+
+// 固定回复和提议，覆盖真实侧栏渲染，不依赖模型输出。
+const markdownTable = '| 样本 | 数量 |\n| --- | --- |\n| 对照组 | 12 |'
+const htmlTable = '<table><tbody><tr><th>样本</th><th>数量</th></tr><tr><td>实验组</td><td>18</td></tr></tbody></table>'
+const wideTable = '| ' + Array.from({ length: 10 }, (_, i) => '指标 ' + i).join(' | ') + ' |\n| ' + Array(10).fill('---').join(' | ') + ' |'
+const fence = String.fromCharCode(96).repeat(3)
+const chart = '<svg viewBox="0 0 40 20" aria-label="样本图"><path stroke="blue" d="M1 1L39 19"/></svg>'
+const reply = ['**表格预览**', markdownTable, htmlTable, fence + 'html\n' + htmlTable.replace('实验组', '围栏预览') + '\n' + fence, wideTable, '$x^2$', fence + 'text\n表格源码示例\n' + fence, fence + 'svg\n' + chart + '\n' + fence].join('\n\n')
+await app.evaluate(({ ipcMain }, fixture) => {
+  ipcMain.removeHandler('chat:send')
+  ipcMain.handle('chat:send', (event, id, request) => {
+    event.sender.send('chat:event', { id, type: 'text', delta: fixture.reply })
+    return { reply: fixture.reply, proposal: request.text + '\n\n' + fixture.proposal }
+  })
+}, { reply, proposal: [markdownTable, htmlTable, chart].join('\n\n') })
+await openDoc('Probe')
+await ensurePanel()
+await panel().getByRole('button', { name: '发送' }).waitFor()
+await panel().locator('textarea').fill('展示表格并加入稿子')
+await panel().getByRole('button', { name: '发送' }).click()
+await panel().locator('strong').filter({ hasText: '表格预览' }).waitFor()
+await panel().locator('td').filter({ hasText: '围栏预览' }).waitFor()
+await panel().locator('.katex').waitFor()
+await panel().locator('pre code').filter({ hasText: '表格源码示例' }).waitFor()
+assert.equal(await panel().locator('table').count(), 4, '回复渲染 Markdown、HTML、围栏 HTML 和宽表格')
+const wide = panel().locator('table').filter({ hasText: '指标 9' })
+assert.ok(await wide.evaluate((table) => table.scrollWidth > table.clientWidth), '宽表格在自身容器中横滚')
+assert.ok(await panel().evaluate((el) => el.scrollWidth <= el.clientWidth), '宽表格不会撑宽侧栏')
+const proposal = panel().getByRole('region', { name: '建议改动' }).last()
+await proposal.getByRole('button', { name: /查看改动/ }).click()
+assert.equal(await proposal.locator('table').count(), 2, '展开的 Diff 渲染 Markdown 和 HTML 表格')
+assert.equal(await proposal.getByText('+新增', { exact: true }).count(), 3, '两张表和一张图都标为新增')
+const graphs = panel().getByRole('img', { name: '样本图', exact: true })
+assert.equal(await graphs.count(), 2, '回复和 Diff 都显示 SVG')
+for (const graph of await graphs.all()) await graph.evaluate((img) => img.decode())
 
 const real = errors.filter((e) => !/Autofill|DevTools/.test(e))
 assert.deepEqual(real, [], '界面没有报错')

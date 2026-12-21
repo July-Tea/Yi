@@ -191,6 +191,20 @@ export interface StoredChatMessage {
   images?: { edit: ImageEdit; restored?: boolean }[]
   proposal?: { state: 'applied' | 'discarded' | 'expired' }
   error?: string
+  activity?: ChatActivity[]
+  parts?: ChatReplyPart[]
+  stopped?: boolean
+}
+
+export type ChatReplyPart = { type: 'text'; text: string } | { type: 'activity'; steps: ChatActivity[] }
+
+export interface ChatActivity {
+  key: string
+  tool?: string
+  label: string
+  status: 'running' | 'succeeded' | 'failed' | 'interrupted'
+  startedAt: number
+  finishedAt?: number
 }
 
 /** 从用户手改里学到的偏好 */
@@ -223,6 +237,7 @@ export interface ChatRequest {
 }
 
 export type ChatEvent =
+  | { id: string; type: 'activity'; activity: ChatActivity }
   | { id: string; type: 'text'; delta: string }
   | { id: string; type: 'step'; doing: string }
   | { id: string; type: 'remembered'; preference: Preference }

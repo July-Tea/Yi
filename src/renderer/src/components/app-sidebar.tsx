@@ -303,7 +303,7 @@ export function AppSidebar(props: Props) {
         <SidebarHeader className="gap-3 pt-12 [-webkit-app-region:drag]">
           <div className="flex gap-2 [-webkit-app-region:no-drag]">
             <Button className="flex-1" size="sm" onClick={props.onImportPdf}><Plus /> 导入 PDF</Button>
-            <Button size="sm" variant="outline" onClick={props.onImportMarkdown} title="导入已有 Markdown"><FileDown /> MD</Button>
+            <Button size="sm" variant="outline" onClick={props.onImportMarkdown}><FileDown /> MD</Button>
           </div>
           {busy > 0 && (
             <div className="text-muted-foreground flex items-center justify-between px-1 text-xs [-webkit-app-region:no-drag]">
@@ -322,7 +322,7 @@ export function AppSidebar(props: Props) {
             <ContextMenuTrigger asChild>
             <SidebarGroup ref={rootRef} className={cn('min-h-full transition-colors', overRoot && dragging && 'bg-accent/60')}>
               <SidebarGroupLabel>文档库 · {props.docs.length}{selected.length > 0 && !dragging && <span className="text-signal ml-2">已选 {selected.length}</span>}{dragging && <span className="text-signal ml-2">拖到空白处移回根目录</span>}</SidebarGroupLabel>
-              <SidebarGroupAction title="新建文件夹" onClick={() => props.onCreateFolder()}><FolderPlus /></SidebarGroupAction>
+              <SidebarGroupAction aria-label="新建文件夹" onClick={() => props.onCreateFolder()}><FolderPlus /></SidebarGroupAction>
               <SidebarGroupContent>
                 <SidebarMenu>
                   {topFolders.map((f) => <FolderNode key={f.id} folder={f} />)}

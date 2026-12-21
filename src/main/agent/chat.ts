@@ -99,7 +99,8 @@ export async function send(id: string, req: ChatRequest, deps: ChatDeps): Promis
       tools: pages ? pageTools(pages, new Map()) : [],
       signal: controller.signal,
       onText: (delta) => deps.emit({ id, type: 'text', delta }),
-      onStep: (doing) => deps.emit({ id, type: 'step', doing })
+      onStep: (doing) => deps.emit({ id, type: 'step', doing }),
+      onActivity: (activity) => deps.emit({ id, type: 'activity', activity })
     })
     log.info(`对话 ${Math.round(performance.now() - t)}ms：${result.turns} 轮，工具 ${JSON.stringify(result.toolCalls)}，${result.proposal ? '有改动' : '无改动'}${result.stopped ? '，' + result.stopped : ''}`)
     const { turns: _t, toolCalls: _c, ...out } = result

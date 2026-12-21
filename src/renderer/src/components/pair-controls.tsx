@@ -20,7 +20,7 @@ export function PairControls({ pairs, mode, linked, onLinkedChange, onStarted, t
   const label = running ? '停止翻译' : finished ? '已全部翻译' : stats.done === 0 ? '翻译全文' : '继续翻译'
 
   return (
-    <div className="ml-auto flex items-center gap-2">
+    <div className="ml-auto flex items-center gap-1.5">
       {mode === 'pair' && <span className="text-muted-foreground mr-2 text-xs tabular-nums">
         {stats.done ? `${stats.done}/${stats.total}` : '未翻译'}
         {stats.failed > 0 && <span className="text-destructive"> · {stats.failed} 失败</span>}
@@ -30,7 +30,7 @@ export function PairControls({ pairs, mode, linked, onLinkedChange, onStarted, t
 
       {mode !== 'preview' && <Tooltip>
         <TooltipTrigger asChild>
-          <Button size="icon" variant="outline" className={cn('size-8', linked && 'bg-accent')} aria-label="联动滚动" aria-pressed={linked} onClick={() => onLinkedChange(!linked)}>
+          <Button size="icon" variant="outline" className={cn('size-7 [&_svg:not([class*=size-])]:size-3.5', linked && 'bg-accent')} aria-label="联动滚动" aria-pressed={linked} onClick={() => onLinkedChange(!linked)}>
             {linked ? <Link2 /> : <Link2Off />}
           </Button>
         </TooltipTrigger>
@@ -43,7 +43,7 @@ export function PairControls({ pairs, mode, linked, onLinkedChange, onStarted, t
 
       {mode === 'preview' && onToggleTranslated && <Tooltip>
         <TooltipTrigger asChild>
-          <Button size="icon" variant="outline" className={cn('size-8', translated && 'bg-accent')} aria-label="显示译文" aria-pressed={translated} onClick={onToggleTranslated}>
+          <Button size="icon" variant="outline" className={cn('size-7 [&_svg:not([class*=size-])]:size-3.5', translated && 'bg-accent')} aria-label="显示译文" aria-pressed={translated} onClick={onToggleTranslated}>
             <ArrowLeftRight />
           </Button>
         </TooltipTrigger>
@@ -53,7 +53,7 @@ export function PairControls({ pairs, mode, linked, onLinkedChange, onStarted, t
       <Tooltip>
         <TooltipTrigger asChild>
           <span>
-            <Button size="icon" variant="outline" className="size-8" aria-label={label} disabled={finished && !running} onClick={() => (running ? void cancel() : setConfirm(true))}>
+            <Button size="icon" variant="outline" className="size-7 [&_svg:not([class*=size-])]:size-3.5" aria-label={label} disabled={finished && !running} onClick={() => (running ? void cancel() : setConfirm(true))}>
               {running ? <Square className="fill-current" /> : <Languages />}
             </Button>
           </span>

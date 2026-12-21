@@ -73,7 +73,7 @@ export function ZoomBadge({ zoom }: { zoom: Zoom }) {
   if (zoom.zoom === 1) return null
   return (
     <button
-      type="button" onClick={zoom.reset} title="恢复原大小（⌘0）" aria-label="恢复原大小"
+      type="button" onClick={zoom.reset} aria-label="恢复原大小"
       className="bg-background/90 text-muted-foreground hover:text-foreground absolute bottom-4 left-1/2 z-20 -translate-x-1/2 rounded-full border px-3 py-1.5 text-xs tabular-nums shadow-sm backdrop-blur select-none"
     >{Math.round(zoom.zoom * 100)}%</button>
   )

@@ -3,12 +3,14 @@
  * 点顶栏最右的按钮则固定成一栏，正文让位。
  * 从页面上渲染出来的标题生成；翻译页优先用译文栏的标题。
  */
-import { useEffect, useRef, useState, type RefObject } from 'react'
+import { useEffect, useMemo, useRef, useState, type RefObject } from 'react'
+import { markdownLanguage } from '@codemirror/lang-markdown'
+import { EditorView } from '@codemirror/view'
 import { AnimatePresence, motion } from 'motion/react'
 import { jumpTo } from '@/lib/flash'
 import { cn } from '@/lib/utils'
 
-type Item = { el: HTMLElement; level: number; text: string }
+type Item = { level: number; text: string; top(): number; jump(): void }
 
 function headings(root: HTMLElement): Item[] {
   const all = [...root.querySelectorAll<HTMLElement>('.reading :is(h1,h2,h3):not(.sr-only)')]
@@ -17,15 +19,31 @@ function headings(root: HTMLElement): Item[] {
   return (translated.length && translated.length >= source.length ? translated : source.length ? source : all).map((el) => {
     const copy = el.cloneNode(true) as HTMLElement
     copy.querySelectorAll('.katex-mathml, sup').forEach((n) => n.remove())
-    return { el, level: Number(el.tagName[1]), text: copy.textContent?.trim() ?? '' }
+    return {
+      level: Number(el.tagName[1]), text: copy.textContent?.trim() ?? '',
+      top: () => el.getBoundingClientRect().top,
+      jump: () => jumpTo(el, 'start')
+    }
   })
+}
+
+function sourceHeadings(text: string) {
+  const headings: { offset: number; level: number; text: string }[] = []
+  markdownLanguage.parser.parse(text).iterate({ enter(node) {
+    const match = /^(ATX|Setext)Heading([1-3])$/.exec(node.name)
+    if (!match) return
+    const label = text.slice(node.from, node.to).replace(/^#{1,3}[ 	]+|[ 	]+#+$|\n[ 	]*[=-]+[ 	]*$/g, '').replace(/\s+/g, ' ').trim()
+    if (label) headings.push({ offset: node.from, level: Number(match[2]), text: label })
+  } })
+  return headings
 }
 
 const CLOSE_MS = 400
 const SAFE = 48
 const TICK = ['w-4', 'w-3', 'w-2']
 
-export function Outline({ root, pinned }: { root: RefObject<HTMLDivElement | null>; pinned: boolean }) {
+export function Outline({ root, pinned, source }: { root: RefObject<HTMLDivElement | null>; pinned: boolean; source?: string }) {
+  const parsed = useMemo(() => source === undefined ? undefined : sourceHeadings(source), [source])
   const [items, setItems] = useState<Item[]>([])
   const [active, setActive] = useState(0)
   const [open, setOpen] = useState(false)
@@ -48,11 +66,25 @@ export function Outline({ root, pinned }: { root: RefObject<HTMLDivElement | nul
       let i = 0
       while (lo <= hi) {
         const mid = (lo + hi) >> 1
-        if (found[mid].el.getBoundingClientRect().top < top) { i = mid; lo = mid + 1 } else hi = mid - 1
+        if (found[mid].top() < top) { i = mid; lo = mid + 1 } else hi = mid - 1
       }
       setActive(i)
     }
-    const scan = () => { found = headings(el); setItems(found); locate() }
+    const scan = () => {
+      const editor = parsed && el.querySelector<HTMLElement>('.cm-editor')
+      const view = editor && EditorView.findFromDOM(editor)
+      if (parsed && view) {
+        found = parsed.map(({ offset, level, text }) => ({
+          level, text,
+          top: () => view.documentTop + view.lineBlockAt(Math.min(offset, view.state.doc.length)).top,
+          jump: () => view.dispatch({ effects: EditorView.scrollIntoView(Math.min(offset, view.state.doc.length), { y: 'start' }) })
+        }))
+      } else {
+        found = parsed ? [] : headings(el)
+      }
+      setItems(found)
+      locate()
+    }
     scan()
     const observer = new MutationObserver(() => { window.clearTimeout(timer); timer = window.setTimeout(scan, 150) })
     observer.observe(el, { childList: true, subtree: true, characterData: true })
@@ -64,7 +96,7 @@ export function Outline({ root, pinned }: { root: RefObject<HTMLDivElement | nul
       cancelAnimationFrame(frame)
       el.removeEventListener('scroll', scroll, true)
     }
-  }, [root])
+  }, [root, parsed])
 
   // 标题很多时横线和列表都会超高：让当前章节保持可见
   useEffect(() => {
@@ -96,7 +128,7 @@ export function Outline({ root, pinned }: { root: RefObject<HTMLDivElement | nul
   const show = () => setOpen(true)
   const entries = items.map((h, i) => (
     <button
-      key={i} type="button" title={h.text} data-current={i === active ? '' : undefined} aria-current={i === active ? 'location' : undefined} onClick={() => jumpTo(h.el, 'start')}
+      key={i} type="button" data-current={i === active ? '' : undefined} aria-current={i === active ? 'location' : undefined} onClick={h.jump}
       style={{ paddingLeft: `${0.625 + (h.level - top) * 0.75}rem` }}
       className={cn('hover:bg-accent block w-full shrink-0 rounded-md py-1.5 pr-2.5 text-left text-[13px] leading-snug', i === active ? 'text-signal font-medium' : 'text-muted-foreground hover:text-foreground')}
     >
@@ -105,7 +137,7 @@ export function Outline({ root, pinned }: { root: RefObject<HTMLDivElement | nul
   ))
   if (pinned)
     return (
-      <nav aria-label="目录" className="w-60 shrink-0 border-l select-none">
+      <nav aria-label="目录" className="w-60 max-w-[40%] shrink-0 border-l select-none">
         <div ref={list} className="relative h-full overflow-auto p-2">
           {items.length ? entries : <p className="text-muted-foreground px-2.5 py-1.5 text-xs leading-relaxed">这篇没有标题，列不出目录。</p>}
         </div>

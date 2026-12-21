@@ -1,6 +1,7 @@
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { EditorView } from '@codemirror/view'
-import { Check, FileCode2, List, Loader2, MessageSquare, PencilLine } from 'lucide-react'
+import { createPortal } from 'react-dom'
+import { Check, FileCode2, List, Loader2, PencilLine } from 'lucide-react'
 import { toast } from 'sonner'
 import { documentOwnsKeys, isSelectAll } from '@/lib/keys'
 import { footnotesLast } from '@shared/footnotes'
@@ -32,7 +33,7 @@ const PdfViewer = lazy(() => import('@/components/pdf-viewer').then((m) => ({ de
 type Mode = 'source' | 'edit' | 'preview' | 'pair'
 type SaveState = 'saved' | 'dirty' | 'saving'
 
-export function DocumentView({ doc }: { doc: DocRecord }) {
+export function DocumentView({ doc, chat, chatSlot, onQuestions }: { doc: DocRecord; chat: boolean; chatSlot: HTMLElement | null; onQuestions(n: number): void }) {
   const [file, setFile] = useState(doc.primary ?? '')
   const [text, setText] = useState<string | null>(null)
   const [pickedMode, setMode] = useState<Mode>(() => {
@@ -54,13 +55,6 @@ export function DocumentView({ doc }: { doc: DocRecord }) {
   const closeFind = useCallback(() => { setFind(null); setReveal(null) }, [])
   const content = useRef<HTMLDivElement>(null)
   const zoom = useZoom() // 预览页与翻译页共用
-  // Agent 对话面板（翻译页不开：那里改的是译文）
-  const [chat, setChat] = useState(() => localStorage.getItem('yi.chat') === 'true')
-  useEffect(() => localStorage.setItem('yi.chat', String(chat)), [chat])
-  // 复核时拿不准的处数；在对话里处理掉后先用本地的数，库列表刷新后再以它为准
-  const [asked, setAsked] = useState<number | undefined>()
-  useEffect(() => setAsked(undefined), [doc.id, doc.reviewQuestions])
-  const questions = asked ?? doc.reviewQuestions ?? 0
   // 目录是否固定在右侧（不固定时悬停右缘展开）
   const [outline, setOutline] = useState(() => localStorage.getItem('yi.outline') === 'true')
   useEffect(() => localStorage.setItem('yi.outline', String(outline)), [outline])
@@ -253,6 +247,7 @@ export function DocumentView({ doc }: { doc: DocRecord }) {
     h.undo.push({ blocks: splitParagraphs(current), active: null })
     Object.assign(h, { redo: [], typing: null, text: after })
     latest.current.onChange(after)
+    if ((mode === 'pair' || (mode === 'preview' && wantTranslated)) && !running) void flush().then(reload)
     return true
   }
 
@@ -287,9 +282,9 @@ export function DocumentView({ doc }: { doc: DocRecord }) {
 
   return (
     <div className="flex h-full flex-col">
-      <div className="flex items-center gap-3 border-b px-4 py-2 select-none">
+      <div className="flex h-10 shrink-0 items-center gap-3 border-b px-4 select-none">
         <Tabs value={mode} onValueChange={(v) => setMode(v as Mode)}>
-          <TabsList>
+          <TabsList className="group-data-[orientation=horizontal]/tabs:h-7">
             {doc.hasPdf && <TabsTrigger value="source">原文</TabsTrigger>}
             <TabsTrigger value="edit">编辑</TabsTrigger>
             <TabsTrigger value="preview">预览</TabsTrigger>
@@ -301,11 +296,11 @@ export function DocumentView({ doc }: { doc: DocRecord }) {
             {save === 'saved' ? <><Check className="size-3" /> 已保存</> : <><Loader2 className="size-3 animate-spin" /> {save === 'saving' ? '保存中…' : '未保存'}</>}
           </span>
         )}
-        <div className="ml-auto flex items-center gap-2">
+        <div className="ml-auto flex items-center gap-1.5">
           {mode === 'source' ? (
             <Tooltip>
               <TooltipTrigger asChild>
-                <Button size="icon" variant="outline" className="size-8" aria-label={sourceMode ? '切换到阅读版式' : '切换到源码模式'} onClick={() => setSourceMode((r) => !r)}>
+                <Button size="icon" variant="outline" className="size-7 [&_svg:not([class*=size-])]:size-3.5" aria-label={sourceMode ? '切换到阅读版式' : '切换到源码模式'} onClick={() => setSourceMode((r) => !r)}>
                   {sourceMode ? <PencilLine /> : <FileCode2 />}
                 </Button>
               </TooltipTrigger>
@@ -314,25 +309,7 @@ export function DocumentView({ doc }: { doc: DocRecord }) {
           ) : (
           <PairControls pairs={pairsView} mode={mode} linked={linked} onLinkedChange={setLinked} onStarted={() => setMode('pair')} translated={showTranslated} onToggleTranslated={hasTranslation ? toggleTranslated : undefined} />
           )}
-          {mode !== 'pair' && (
-            <Tooltip>
-              <TooltipTrigger asChild>
-                <Button size="icon" variant="outline" className={cn('relative size-8', chat && 'bg-accent')} aria-label="Agent 对话" aria-pressed={chat} onClick={() => setChat((c) => !c)}>
-                  <MessageSquare />
-                  {questions > 0 && !chat && <span className="bg-primary absolute -top-1 -right-1 size-2.5 rounded-full" />}
-                </Button>
-              </TooltipTrigger>
-              <TooltipContent>{chat ? '收起 Agent' : questions > 0 ? `和 Agent 对话（复核有 ${questions} 处拿不准）` : '和 Agent 对话'}</TooltipContent>
-            </Tooltip>
-          )}
-          {readingMode && (
-            <Tooltip>
-              <TooltipTrigger asChild>
-                <Button size="icon" variant="outline" className={cn('size-8', outline && 'bg-accent')} aria-label="目录" aria-pressed={outline} onClick={() => setOutline((o) => !o)}><List /></Button>
-              </TooltipTrigger>
-              <TooltipContent>{outline ? '收起目录' : '固定目录'}</TooltipContent>
-            </Tooltip>
-          )}
+          <Button size="icon" variant="outline" className={cn('size-7 [&_svg:not([class*=size-])]:size-3.5', outline && 'bg-accent')} aria-label="目录" aria-pressed={outline} onClick={() => setOutline((o) => !o)}><List /></Button>
         </div>
       </div>
       <div className="relative flex min-h-0 flex-1">
@@ -370,8 +347,9 @@ export function DocumentView({ doc }: { doc: DocRecord }) {
         )}
         </div>
       </div>
-        {readingMode && text !== null && <Outline key={mode} root={content} pinned={outline} />}
-        {chat && mode !== 'pair' && <Suspense fallback={null}><ChatPanel docId={doc.id} text={text} questionCount={doc.reviewQuestions} onQuestions={setAsked} onApply={applyProposal} onClose={() => setChat(false)} /></Suspense>}
+        {text !== null && <Outline key={rawSource ? 'raw-source' : mode} root={content} pinned={outline} source={rawSource ? text : undefined} />}
+        {/* 面板在 App 里右侧独立的一栏；翻译页改的是译文，不开对话 */}
+        {chat && chatSlot && createPortal(<Suspense fallback={null}><ChatPanel docId={doc.id} text={text} inputPlaceholder={mode === 'pair' ? '询问或修改原稿…' : undefined} questionCount={doc.reviewQuestions} onQuestions={onQuestions} onApply={applyProposal} /></Suspense>, chatSlot)}
       </div>
       <HoverPreview root={content} docId={doc.id} blocks={blocksFor} references={mode === 'pair' ? pairSourceBlocks : sourceBlocks} />
       <Lightbox root={content} enabled={readingMode} />
