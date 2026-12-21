@@ -1,3 +1,8 @@
+import { useLayoutEffect } from 'react'
+import { flash } from '@/lib/flash'
+import { scrollToLocation } from '@/lib/location-scroll'
+import { useLocationClick } from '@/hooks/use-location-click'
+import { useReading } from '@/lib/reading'
 import { memo, useCallback, useEffect, useRef, useState } from 'react'
 import type { EditorView } from '@codemirror/view'
 import { footnotesLast } from '@shared/footnotes'
@@ -81,7 +86,9 @@ export type History = { undo: Step[]; redo: Step[]; text: string | null; typing:
 export const newHistory = (): History => ({ undo: [], redo: [], text: null, typing: null })
 
 /** inline：单栏阅读版式（原文页用），渲染结果即正文，点哪段哪段变成源码。 */
-export function RowEditor({ docId, text, onChange, linked, history, inline, reveal }: { docId: string; text: string; onChange(v: string): void; linked: boolean; history: History; inline?: boolean; reveal?: { row: number } | null }) {
+export function RowEditor({ docId, text, onChange, linked, history, inline, reveal, onLocation, destination }: { docId: string; text: string; onChange(v: string): void; linked: boolean; history: History; inline?: boolean; reveal?: { row: number } | null; onLocation?(row: number, fraction: number, y: number): void; destination?: { row: number; screenY: number } | null }) {
+  const { clickLocation } = useReading()
+  const locationClick = useLocationClick()
   const [blocks, setBlocks] = useState<string[]>(() => splitParagraphs(text))
   const [active, setActive] = useState<{ index: number; caret: number } | null>(null)
   const emitted = useRef(text)
@@ -119,7 +126,7 @@ export function RowEditor({ docId, text, onChange, linked, history, inline, reve
   }, [wrapEl])
   const aligned = linked || narrow
   const split = useSplit()
-  useEffect(() => () => cancelAnimationFrame(jumpFrame.current), [aligned, docId])
+  useEffect(() => () => cancelAnimationFrame(jumpFrame.current), [aligned, docId, clickLocation])
 
   const emit = useCallback((next: string[]) => {
     const full = joinBlocks(next)
@@ -200,10 +207,14 @@ export function RowEditor({ docId, text, onChange, linked, history, inline, reve
       target = done.map({ row: j, off: Math.max(0, caret) })
     }
     setActive({ index: target.row, caret: caret < 0 ? caret : target.off })
-    if (!aligned && !inline && origin?.side !== 'preview') jumpPreview(target.row, next[target.row], target.off, origin?.y)
+    if (clickLocation && !aligned && !inline && origin?.side !== 'preview') jumpPreview(target.row, next[target.row], target.off, origin?.y)
   }
 
   const jumpSource = (i: number, e: React.MouseEvent<HTMLDivElement>) => {
+    if (!clickLocation) {
+      if (!selection.justDragged() && window.getSelection()?.isCollapsed !== false) activate(i, -1)
+      return
+    }
     if (selection.justDragged() || e.shiftKey || (e.target as Element).closest('a, button, input') || window.getSelection()?.isCollapsed === false) return
     cancelAnimationFrame(jumpFrame.current)
     const column = sourceCol.current
@@ -307,6 +318,17 @@ export function RowEditor({ docId, text, onChange, linked, history, inline, reve
 
   // 查找跳到某段：结束编辑，让要标出匹配的那段是纯文本
   useEffect(() => { if (reveal) { selection.clear(); close() } }, [reveal])
+  useLayoutEffect(() => {
+    const col = wrap.current
+    const target = destination && col?.querySelector<HTMLElement>('[data-block="' + destination.row + '"]')
+    if (!destination || !col || !target) return
+    return scrollToLocation(col, () => {
+      const box = target.getBoundingClientRect()
+      const viewport = col.getBoundingClientRect()
+      const y = Math.max(viewport.top + 16, Math.min(viewport.bottom - 24, destination.screenY))
+      return { top: col.scrollTop + box.top + Math.min(box.height / 2, 28) - y }
+    }, () => flash(target))
+  }, [destination])
   const start = () => {
     setBlocks([''])
     history.typing = null
@@ -345,7 +367,7 @@ export function RowEditor({ docId, text, onChange, linked, history, inline, reve
         {/* 代理框是 fixed 定位，放在缩放层外面 */}
         {selection.element}
         <ZoomBadge zoom={zoom} />
-        <Zoomable expandable ref={attach} zoom={zoom} memory={`${docId}/source`} className="yi-inline h-full" onClick={(e) => { if ((e.target === e.currentTarget || (e.target as Element).hasAttribute('data-stage')) && !selection.justDragged()) close() }}>
+        <Zoomable expandable onPointerDownCapture={locationClick.onPointerDownCapture} onDoubleClickCapture={locationClick.onDoubleClickCapture} ref={attach} zoom={zoom} memory={`${docId}/source`} className="yi-inline h-full" onClick={(e) => { if ((e.target === e.currentTarget || (e.target as Element).hasAttribute('data-stage')) && !selection.justDragged()) close() }}>
         <div className="reading-column px-6 py-6">
           {order.map((i) => (
             <div
@@ -354,8 +376,17 @@ export function RowEditor({ docId, text, onChange, linked, history, inline, reve
               data-block={i}
               className={cn('cursor-text rounded-md px-2 py-2', lazy, active?.index === i && '[content-visibility:visible]')}
               onClick={(e) => {
-                if (active?.index === i || selection.justDragged() || (e.target as HTMLElement).closest('a') || window.getSelection()?.isCollapsed === false) return
-                activate(i, -1)
+                if (selection.justDragged() || (e.target as HTMLElement).closest('a,button,input') || window.getSelection()?.isCollapsed === false) return
+                if (!onLocation) { activate(i, -1); return }
+                const { clientX, clientY, currentTarget } = e
+                const reading = currentTarget.querySelector<HTMLElement>('.reading')
+                const editor = view.current
+                const caret = reading ? renderedOffset(reading, blocks[i], clientX, clientY)
+                  : editor && currentTarget.contains(editor.dom) ? editor.posAtCoords({ x: clientX, y: clientY }) ?? 0 : 0
+                locationClick.schedule(e, () => {
+                  onLocation(i, caret / Math.max(1, blocks[i].length), clientY)
+                  if (active?.index !== i) activate(i, caret)
+                })
               }}
             >
               {active?.index === i || reveal?.row === i || covered.has(i) ? source(blocks[i], i) : <Preview docId={docId} text={blocks[i]} />}
@@ -399,7 +430,7 @@ export function RowEditor({ docId, text, onChange, linked, history, inline, reve
                 <Gutter index={i} active={active?.index === i} />
                 <div className="min-w-0 flex-1 py-4" onClick={(e) => {
                   const editor = view.current
-                  if (active?.index !== i || !editor?.contentDOM.contains(e.target as Node) || selection.justDragged() || e.shiftKey || e.detail > 1 || !editor.state.selection.main.empty) return
+                  if (!clickLocation || active?.index !== i || !editor?.contentDOM.contains(e.target as Node) || selection.justDragged() || e.shiftKey || e.detail > 1 || !editor.state.selection.main.empty) return
                   const caret = editor.posAtCoords({ x: e.clientX, y: e.clientY })
                   if (caret !== null) jumpPreview(i, b, caret, e.clientY)
                 }}>{source(b, i)}</div>

@@ -4,6 +4,7 @@
  */
 import * as pdfjs from 'pdfjs-dist'
 import workerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url'
+import { pdfOptions } from '@/lib/pdf-options'
 
 pdfjs.GlobalWorkerOptions.workerSrc = workerUrl
 
@@ -13,7 +14,7 @@ let task: ReturnType<typeof pdfjs.getDocument> | null = null
 const api = {
   async open(id: string): Promise<number> {
     const bytes = await window.yi.library.readPdf(id)
-    task = pdfjs.getDocument({ data: new Uint8Array(bytes) })
+    task = pdfjs.getDocument({ ...pdfOptions, data: new Uint8Array(bytes) })
     doc = await task.promise
     return doc.numPages
   },

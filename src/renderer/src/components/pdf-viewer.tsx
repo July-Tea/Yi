@@ -1,12 +1,17 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Document, Page, pdfjs } from 'react-pdf'
 import workerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url'
+import { pdfOptions } from '@/lib/pdf-options'
 import 'react-pdf/dist/Page/TextLayer.css'
 import { Minus, Plus, ScanLine } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
 import { useReadingPosition } from '@/hooks/use-reading-position'
 import { SMART_ZOOM } from '@/lib/smart-zoom'
+import type { PDFDocumentProxy } from 'pdfjs-dist'
+import type { PdfDestination } from '@shared/pdf-location'
+import { useLocationClick } from '@/hooks/use-location-click'
+import { scrollToLocation } from '@/lib/location-scroll'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 
 pdfjs.GlobalWorkerOptions.workerSrc = workerUrl
@@ -35,6 +40,8 @@ function textColumn(page: Element | null, x: number): { l: number; r: number } |
 function LazyPage({ n, width, ratio, onVisible }: { n: number; width: number; ratio: number; onVisible(n: number): void }) {
   const box = useRef<HTMLDivElement>(null)
   const [near, setNear] = useState(n <= 2)
+  const [renderFailed, setRenderFailed] = useState(false)
+  const unavailable = <p className="p-4 text-sm text-neutral-700">第 {n} 页无法显示。</p>
   useEffect(() => {
     const el = box.current
     if (!el) return
@@ -46,18 +53,31 @@ function LazyPage({ n, width, ratio, onVisible }: { n: number; width: number; ra
   }, [n, onVisible])
   return (
     <div ref={box} data-page={n} className="bg-white shadow-sm ring-1 ring-black/5 dark:ring-white/10" style={{ width, height: Math.round(width * ratio) }}>
-      {near && <Page pageNumber={n} width={width} renderAnnotationLayer={false} loading={<Skeleton className="size-full rounded-none" />} />}
+      {near && <Page pageNumber={n} width={width} renderAnnotationLayer={false} loading={<Skeleton className="size-full rounded-none" />} error={unavailable} onRenderError={() => setRenderFailed(true)} onRenderSuccess={() => setRenderFailed(false)} />}
+      {near && renderFailed && <div className="absolute inset-x-0 top-0 bg-white" role="status">{unavailable}</div>}
     </div>
   )
 }
 
 /** PDF 阅览：灰底、居中的白纸页、可选中文字；底部浮动小条显示页码与缩放。 */
-export function PdfViewer({ docId }: { docId: string }) {
+export function PdfViewer({ docId, onPdf, onLocation, destination }: {
+  docId: string
+  onPdf?(pdf: PDFDocumentProxy): void
+  onLocation?(page: number, x: number, y: number, screenY: number): void
+  destination?: (PdfDestination & { screenY: number }) | null
+}) {
   const scroller = useRef<HTMLDivElement>(null)
   const [data, setData] = useState<Uint8Array | null>(null)
   const [error, setError] = useState(false)
   const [pages, setPages] = useState(0)
   const [ratio, setRatio] = useState(1.414)
+  const [ratios, setRatios] = useState<Record<number, number>>({})
+  const [geometryReady, setGeometryReady] = useState(false)
+  const geometry = useRef(0)
+  useEffect(() => () => { geometry.current++ }, [docId])
+  const click = useLocationClick()
+  const [flash, setFlash] = useState<PdfDestination | null>(null)
+  const appliedDestination = useRef<typeof destination>(null)
   const [box, setBox] = useState(0)
   const [zoom, setZoom] = useState(1)
   const stage = useRef<HTMLDivElement>(null)
@@ -72,7 +92,7 @@ export function PdfViewer({ docId }: { docId: string }) {
 
   useEffect(() => {
     let alive = true
-    setData(null); setError(false); setPages(0); setCurrent(1)
+    setData(null); setError(false); setPages(0); setCurrent(1); setRatios({}); setGeometryReady(false)
     window.yi.library.readPdf(docId).then((b) => alive && setData(b)).catch(() => alive && setError(true))
     return () => { alive = false }
   }, [docId])
@@ -105,7 +125,6 @@ export function PdfViewer({ docId }: { docId: string }) {
       if (!e.ctrlKey || !content) return // 普通滚动交给浏览器；触控板双指捏合会以 ctrlKey 滚轮事件到达
       e.preventDefault()
       if (!e.deltaY) return
-      el.style.overflowX = '' // 手动捏合：放开左右滑动
       const rect = el.getBoundingClientRect()
       let g = gesture.current
       if (!g) {
@@ -138,11 +157,9 @@ export function PdfViewer({ docId }: { docId: string }) {
       }
       const next = from !== 1 ? 1 : Math.round(Math.min(2.2, Math.max(1.15, column ? (el.clientWidth - 24) / (column.r - column.l) : 1.6)) * 100) / 100
       const ratio = next / from
-      const fits = !!column && (column.r - column.l) * ratio <= el.clientWidth - 8
-      // 横向对准那一栏的中线；放得下就锁住左右滑动
+      // 放大时对准当前栏，整页仍可横向浏览。
       const mid = column ? (column.l + column.r) / 2 : x
       anchor.current = { ox: mid - rect.left + el.scrollLeft, oy: y - rect.top + el.scrollTop, cx: el.clientWidth / 2, cy: y - rect.top, ratio }
-      el.style.overflowX = next !== 1 && fits ? 'hidden' : ''
       setZoom(next)
     }
     el.addEventListener(SMART_ZOOM, onSmart)
@@ -164,13 +181,46 @@ export function PdfViewer({ docId }: { docId: string }) {
     if (label.current) label.current.textContent = `${Math.round(zoom * 100)}%`
   }, [zoom])
 
-  const unlock = () => { if (scroller.current) scroller.current.style.overflowX = '' }
+  useLayoutEffect(() => {
+    if (!destination) {
+      appliedDestination.current = null
+      setFlash(null)
+      return
+    }
+    if (!geometryReady || appliedDestination.current === destination) return
+    const col = scroller.current
+    const page = col?.querySelector<HTMLElement>('[data-page="' + destination.page + '"]')
+    if (!col || !page) return
+    appliedDestination.current = destination
+    setFlash(null)
+    let timer = 0
+    const stop = scrollToLocation(col, () => {
+      const p = page.getBoundingClientRect()
+      const box = col.getBoundingClientRect()
+      const r = destination.rect
+      const top = col.scrollTop + p.top + (r.y + r.h / 2) * p.height - Math.max(box.top + 16, Math.min(box.bottom - 48, destination.screenY))
+      const left = p.left + r.x * p.width
+      const right = left + r.w * p.width
+      return { top, left: left < box.left + 12 || right > box.right - 12 ? col.scrollLeft + (left + right - box.left - box.right) / 2 : undefined }
+    }, () => {
+      setFlash(destination)
+      timer = window.setTimeout(() => setFlash(null), 1400)
+    })
+    return () => { stop(); window.clearTimeout(timer) }
+  }, [destination, geometryReady, pages])
+
   const width = Math.max(240, Math.round((box - 48) * zoom))
-  const step = (d: number) => { unlock(); setZoom((z) => Math.min(MAX, Math.max(MIN, Math.round((z + d) * 10) / 10))) }
+  const step = (d: number) => setZoom((z) => Math.min(MAX, Math.max(MIN, Math.round((z + d) * 10) / 10)))
 
   return (
     <div className="bg-muted/40 relative h-full">
-      <div ref={scroller} className="h-full overflow-auto">
+      <div ref={scroller} className="h-full overflow-auto" onPointerDownCapture={click.onPointerDownCapture} onDoubleClickCapture={click.onDoubleClickCapture} onClick={(e) => {
+        const page = (e.target as Element).closest<HTMLElement>('[data-page]')
+        if (!page || !onLocation || gesture.current) return
+        const box = page.getBoundingClientRect()
+        const { clientX, clientY } = e
+        click.schedule(e, () => onLocation(Number(page.dataset.page), (clientX - box.left) / box.width, (clientY - box.top) / box.height, clientY))
+      }}>
         {error ? (
           <p className="text-muted-foreground p-8 text-sm">无法读取原始 PDF。</p>
         ) : (
@@ -178,19 +228,37 @@ export function PdfViewer({ docId }: { docId: string }) {
             <div ref={stage} className="w-max min-w-full">
             <Document
               file={file}
+              options={pdfOptions}
               suspense={false}
               loading={<div className="space-y-3 p-8"><Skeleton className="h-6 w-1/2" /><Skeleton className="h-4 w-full" /></div>}
               error={<p className="text-muted-foreground p-8 text-sm">这个 PDF 无法显示。</p>}
               onLoadSuccess={async (pdf) => {
+                const revision = ++geometry.current
                 setPages(pdf.numPages)
-                const first = await pdf.getPage(1)
-                const v = first.getViewport({ scale: 1 })
-                setRatio(v.height / v.width)
+                onPdf?.(pdf)
+                const sizes: Record<number, number> = {}
+                for (let start = 1; start <= pdf.numPages && revision === geometry.current; start += 12) {
+                  const count = Math.min(12, pdf.numPages - start + 1)
+                  await Promise.all(Array.from({ length: count }, async (_, i) => {
+                    const n = start + i
+                    try {
+                      const v = (await pdf.getPage(n)).getViewport({ scale: 1 })
+                      if (v.width > 0 && v.height > 0) sizes[n] = v.height / v.width
+                    } catch { /* The page displays its own load error. */ }
+                  }))
+                  if (revision === geometry.current && start === 1 && sizes[1]) setRatio(sizes[1])
+                }
+                if (revision !== geometry.current) return
+                setRatios(sizes)
+                setGeometryReady(true)
               }}
               className="flex flex-col items-center gap-3 px-6 pt-6 pb-24"
             >
               {Array.from({ length: pages }, (_, i) => (
-                <LazyPage key={i} n={i + 1} width={width} ratio={ratio} onVisible={setCurrent} />
+                <div key={i} className="relative">
+                  <LazyPage n={i + 1} width={width} ratio={ratios[i + 1] ?? ratio} onVisible={setCurrent} />
+                  {flash?.page === i + 1 && <div data-pdf-location-highlight className="pointer-events-none absolute rounded-sm bg-yellow-400/30 ring-1 ring-yellow-500/60" style={{ left: flash.rect.x * 100 + '%', top: flash.rect.y * 100 + '%', width: flash.rect.w * 100 + '%', height: flash.rect.h * 100 + '%' }} />}
+                </div>
               ))}
             </Document>
             </div>
@@ -203,9 +271,9 @@ export function PdfViewer({ docId }: { docId: string }) {
           <span className="text-muted-foreground px-3 text-xs tabular-nums">{current} / {pages}</span>
           <span className="bg-border mx-1 h-4 w-px" />
           <Tooltip><TooltipTrigger asChild><Button size="icon" variant="ghost" className="size-7 rounded-full" aria-label="缩小" disabled={zoom <= MIN} onClick={() => step(-0.1)}><Minus /></Button></TooltipTrigger><TooltipContent>缩小</TooltipContent></Tooltip>
-          <button ref={label} type="button" className="text-muted-foreground hover:text-foreground w-11 text-center text-xs tabular-nums" onClick={() => { unlock(); setZoom(1) }} aria-label="适合宽度">100%</button>
+          <button ref={label} type="button" className="text-muted-foreground hover:text-foreground w-11 text-center text-xs tabular-nums" onClick={() => setZoom(1)} aria-label="适合宽度">100%</button>
           <Tooltip><TooltipTrigger asChild><Button size="icon" variant="ghost" className="size-7 rounded-full" aria-label="放大" disabled={zoom >= MAX} onClick={() => step(0.1)}><Plus /></Button></TooltipTrigger><TooltipContent>放大</TooltipContent></Tooltip>
-          <Tooltip><TooltipTrigger asChild><Button size="icon" variant="ghost" className="size-7 rounded-full" aria-label="适合宽度" onClick={() => { unlock(); setZoom(1) }}><ScanLine /></Button></TooltipTrigger><TooltipContent>适合宽度</TooltipContent></Tooltip>
+          <Tooltip><TooltipTrigger asChild><Button size="icon" variant="ghost" className="size-7 rounded-full" aria-label="适合宽度" onClick={() => setZoom(1)}><ScanLine /></Button></TooltipTrigger><TooltipContent>适合宽度</TooltipContent></Tooltip>
         </div>
       )}
     </div>

@@ -122,12 +122,13 @@ function ThemePicker({ value, onChange }: { value: string; onChange(v: string): 
 
 /* ── 对话框 ── */
 
-export function SettingsDialog({ open, onOpenChange }: { open: boolean; onOpenChange(open: boolean): void }) {
+export function SettingsDialog({ open, onOpenChange, locationRequest, onOcrReady }: { open: boolean; onOpenChange(open: boolean): void; locationRequest: number; onOcrReady(): void }) {
   const [value, setValue] = useState<Settings | null>(null)
   const [initial, setInitial] = useState('')
   const [info, setInfo] = useState<AppInfo | null>(null)
   const [section, setSection] = useState<Section>('general')
   const { theme, setTheme } = useTheme()
+  useEffect(() => { if (locationRequest) setSection('reading') }, [locationRequest])
 
   useEffect(() => {
     if (!open) return
@@ -232,7 +233,7 @@ export function SettingsDialog({ open, onOpenChange }: { open: boolean; onOpenCh
                   </>
                 )}
 
-                {section === 'reading' && <ReadingSettings />}
+                {section === 'reading' && <ReadingSettings locationRequest={locationRequest} onOcrReady={onOcrReady} />}
 
                 {section === 'memory' && <PreferenceSettings />}
 

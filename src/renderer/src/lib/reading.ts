@@ -1,7 +1,11 @@
 /** 阅读偏好：只影响显示，存在本机（与主题一样立即生效，不进设置文件）。 */
 import { useSyncExternalStore } from 'react'
+import type { OcrOptions } from '@shared/pdf-location'
 
 export type ReadingPrefs = {
+  clickLocation: boolean
+  ocr: OcrOptions
+  hideOcrHint: boolean
   font: 'serif' | 'sans' | 'wenkai'
   size: number
   leading: 'tight' | 'normal' | 'loose'
@@ -9,7 +13,7 @@ export type ReadingPrefs = {
   paper: 'white' | 'warm'
 }
 
-export const DEFAULTS: ReadingPrefs = { font: 'serif', size: 16, leading: 'normal', width: 'normal', paper: 'white' }
+export const DEFAULTS: ReadingPrefs = { clickLocation: true, ocr: { language: 'eng', path: '' }, hideOcrHint: false, font: 'serif', size: 16, leading: 'normal', width: 'normal', paper: 'white' }
 export const SIZE = { min: 14, max: 22 }
 const LEADING = { tight: 1.65, normal: 1.85, loose: 2.1 }
 /** 版心按字数算（em），字号变了每行字数不变。 */
@@ -31,6 +35,12 @@ const load = (): ReadingPrefs => {
     const saved = { ...DEFAULTS, ...JSON.parse(localStorage.getItem(KEY) ?? '{}') } as ReadingPrefs
     // 存的值认不出来就用默认，免得版式整个失效
     return {
+      clickLocation: saved.clickLocation !== false,
+      ocr: {
+        language: saved.ocr?.language === 'chi_sim' || saved.ocr?.language === 'eng+chi_sim' ? saved.ocr.language : 'eng',
+        path: typeof saved.ocr?.path === 'string' ? saved.ocr.path : ''
+      },
+      hideOcrHint: saved.hideOcrHint === true,
       font: saved.font in FONTS ? saved.font : DEFAULTS.font,
       size: Math.min(SIZE.max, Math.max(SIZE.min, Number(saved.size) || DEFAULTS.size)),
       leading: saved.leading in LEADING ? saved.leading : DEFAULTS.leading,

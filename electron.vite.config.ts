@@ -1,7 +1,31 @@
-import { resolve } from 'node:path'
+import { basename, dirname, resolve } from 'node:path'
+import { cpSync, createReadStream, statSync } from 'node:fs'
+import type { Plugin } from 'vite'
 import { defineConfig, externalizeDepsPlugin } from 'electron-vite'
 import react from '@vitejs/plugin-react'
 import tailwindcss from '@tailwindcss/vite'
+
+function pdfResources(): Plugin {
+  const root = dirname(require.resolve('pdfjs-dist/package.json'))
+  const folders = ['wasm', 'cmaps', 'standard_fonts', 'iccs']
+  return {
+    name: 'yi-pdf-resources',
+    configureServer(server) {
+      server.middlewares.use('/pdfjs', (req, res, next) => {
+        const [folder, file, extra] = (req.url ?? '').split('?')[0].split('/').slice(1)
+        if (extra !== undefined || !folders.includes(folder) || !file || basename(file) !== file || file.startsWith('.')) return next()
+        const path = resolve(root, folder, file)
+        if (!statSync(path, { throwIfNoEntry: false })?.isFile()) return next()
+        res.setHeader('Content-Type', file.endsWith('.js') ? 'text/javascript' : file.endsWith('.wasm') ? 'application/wasm' : 'application/octet-stream')
+        createReadStream(path).on('error', () => res.destroy()).pipe(res)
+      })
+    },
+    writeBundle({ dir }) {
+      if (!dir) return
+      for (const folder of folders) cpSync(resolve(root, folder), resolve(dir, 'pdfjs', folder), { recursive: true })
+    }
+  }
+}
 
 export default defineConfig({
   main: {
@@ -12,7 +36,7 @@ export default defineConfig({
   preload: { plugins: [externalizeDepsPlugin()], resolve: { alias: { '@shared': resolve('src/shared') } } },
   renderer: {
     build: { minify: true, rollupOptions: { input: { index: resolve('src/renderer/index.html'), pdfrender: resolve('src/renderer/pdfrender.html') } } },
-    plugins: [react(), tailwindcss()],
+    plugins: [react(), tailwindcss(), pdfResources()],
     resolve: { alias: { '@': resolve('src/renderer/src'), '@shared': resolve('src/shared') } }
   }
 })

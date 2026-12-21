@@ -1,7 +1,7 @@
 {
   "name": "yi",
   "productName": "Yi",
-  "version": "0.3.1",
+  "version": "0.3.2",
   "description": "PDF 转 Markdown，并管理与编辑 Markdown",
   "private": true,
   "main": "./out/main/index.js",
@@ -10,7 +10,7 @@
     "build": "npm run typecheck && electron-vite build",
     "typecheck": "tsc --noEmit -p tsconfig.node.json && tsc --noEmit -p tsconfig.web.json",
     "test": "vitest run",
-    "test:e2e": "npm run build && node tests/e2e.mjs && node tests/e2e-selection.mjs && node tests/e2e-reading.mjs",
+    "test:e2e": "npm run build && node tests/e2e.mjs && node tests/e2e-selection.mjs && node tests/e2e-reading.mjs && node tests/e2e-pdf-location.mjs",
     "pack": "npm run build && electron-builder --mac --dir --publish never",
     "deploy": "node scripts/deploy.mjs"
   },

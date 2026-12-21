@@ -1,3 +1,5 @@
+import { useReading } from '@/lib/reading'
+import { usePdfLocation } from '@/hooks/use-pdf-location'
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { EditorView } from '@codemirror/view'
 import { createPortal } from 'react-dom'
@@ -33,7 +35,7 @@ const PdfViewer = lazy(() => import('@/components/pdf-viewer').then((m) => ({ de
 type Mode = 'source' | 'edit' | 'preview' | 'pair'
 type SaveState = 'saved' | 'dirty' | 'saving'
 
-export function DocumentView({ doc, chat, chatSlot, onQuestions }: { doc: DocRecord; chat: boolean; chatSlot: HTMLElement | null; onQuestions(n: number): void }) {
+export function DocumentView({ doc, chat, chatSlot, onQuestions, onLocationSettings, ocrReady }: { doc: DocRecord; chat: boolean; chatSlot: HTMLElement | null; onQuestions(n: number): void; onLocationSettings(): void; ocrReady: number }) {
   const [file, setFile] = useState(doc.primary ?? '')
   const [text, setText] = useState<string | null>(null)
   const [pickedMode, setMode] = useState<Mode>(() => {
@@ -108,6 +110,38 @@ export function DocumentView({ doc, chat, chatSlot, onQuestions }: { doc: DocRec
   const modesRef = useRef(modes)
   modesRef.current = modes
   const mode: Mode = modes.includes(pickedMode) ? pickedMode : 'edit'
+  const { clickLocation } = useReading()
+  const location = usePdfLocation(doc.id, text ?? '', clickLocation && mode === 'source')
+  const lastOcrReady = useRef(ocrReady)
+  useEffect(() => {
+    if (lastOcrReady.current === ocrReady) return
+    lastOcrReady.current = ocrReady
+    if (location.notice?.kind === 'settings') location.retry()
+  }, [ocrReady])
+  const locationToast = 'pdf-location-' + doc.id
+  useEffect(() => () => { toast.dismiss(locationToast) }, [locationToast])
+  useEffect(() => {
+    const notice = mode === 'source' && clickLocation ? location.notice : null
+    if (!notice) { toast.dismiss(locationToast); return }
+    const options = { id: locationToast }
+    if (notice.kind === 'working') {
+      toast.info(notice.message, { ...options, duration: Infinity, action: undefined, cancel: { label: '取消', onClick: location.dismiss } })
+    } else if (notice.kind === 'settings' || notice.kind === 'ocr' || notice.kind === 'retry') {
+      const settings = notice.kind === 'settings'
+      const retry = notice.kind === 'retry'
+      toast.info(notice.message, {
+        ...options, duration: Infinity,
+        action: { label: settings ? '打开阅读设置' : retry ? '重试' : '识别并定位', onClick: (event) => {
+          event.preventDefault()
+          if (settings) onLocationSettings()
+          else location.retry()
+        } },
+        cancel: { label: retry ? '关闭' : '以后再说', onClick: retry ? location.dismiss : location.later }
+      })
+    } else {
+      toast.info(notice.message, { ...options, duration: 3000, action: undefined, cancel: undefined })
+    }
+  }, [location.notice, locationToast, mode, clickLocation])
   useEffect(zoom.reset, [mode, zoom.reset]) // 换页从原大小看起
   // 预览页可切到译文；还没译到的段落照原文显示
   const [wantTranslated, setWantTranslated] = useState(() => localStorage.getItem('yi.previewTranslated') === 'true')
@@ -270,7 +304,7 @@ export function DocumentView({ doc, chat, chatSlot, onQuestions }: { doc: DocRec
   const pairSourceBlocks = useMemo(() => (pairs.rows ?? []).map((r) => r.source), [pairs.rows])
   const blocksFor = (el: Element) => (mode === 'pair' ? (el.closest('[data-col="b"]') ? pairBlocks : pairSourceBlocks) : mode === 'preview' ? previewBlocks : sourceBlocks)
   const readingMode = mode === 'preview' || mode === 'pair'
-  const editor = <Suspense fallback={null}><SourceEditor value={text ?? ''} onChange={onChange} /></Suspense>
+  const editor = <Suspense fallback={null}><SourceEditor value={text ?? ''} onChange={onChange} onLocation={clickLocation ? location.fromText : undefined} destination={location.toText} /></Suspense>
   const preview = (
     <div className="relative h-full">
       <ZoomBadge zoom={zoom} />
@@ -333,11 +367,11 @@ export function DocumentView({ doc, chat, chatSlot, onQuestions }: { doc: DocRec
         ) : mode === 'source' ? (
           <ResizablePanelGroup orientation="horizontal" defaultLayout={sourceLayout.defaultLayout} onLayoutChanged={sourceLayout.onLayoutChanged}>
             <ResizablePanel id="pdf" defaultSize="50%" minSize="25%">
-              <Suspense fallback={<div className="space-y-3 p-8"><Skeleton className="h-6 w-1/2" /><Skeleton className="h-4 w-full" /></div>}><PdfViewer docId={doc.id} /></Suspense>
+              <Suspense fallback={<div className="space-y-3 p-8"><Skeleton className="h-6 w-1/2" /><Skeleton className="h-4 w-full" /></div>}><PdfViewer docId={doc.id} onPdf={location.onPdf} onLocation={clickLocation ? location.fromPdf : undefined} destination={location.toPdf} /></Suspense>
             </ResizablePanel>
             <ResizableHandle withHandle />
             <ResizablePanel id="text" defaultSize="50%" minSize="25%">
-              {sourceMode ? <div className="h-full overflow-auto">{editor}</div> : <RowEditor inline docId={doc.id} text={text} onChange={onChange} linked={linked} history={history.current} reveal={reveal} />}
+              {sourceMode ? <div className="h-full overflow-auto">{editor}</div> : <RowEditor inline onLocation={clickLocation ? location.fromText : undefined} destination={location.toText} docId={doc.id} text={text} onChange={onChange} linked={linked} history={history.current} reveal={reveal} />}
             </ResizablePanel>
           </ResizablePanelGroup>
         ) : mode === 'edit' ? (

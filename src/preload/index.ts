@@ -4,6 +4,13 @@ import type { ChatEvent, ConvertEvent, MarkerEvent, TranslateEvent, YiApi } from
 const invoke = (channel: string, ...args: unknown[]) => ipcRenderer.invoke(channel, ...args)
 
 const api: YiApi = {
+  locationOcr: {
+    status: (options) => invoke('locationOcr:status', options),
+    cached: (id, language) => invoke('locationOcr:cached', id, language),
+    save: (id, language, stamp, pages) => invoke('locationOcr:save', id, language, stamp, pages),
+    recognize: (id, options, pages) => invoke('locationOcr:recognize', id, options, pages),
+    cancel: (id) => invoke('locationOcr:cancel', id)
+  },
   app: {
     info: () => invoke('app:info'),
     reveal: (what) => invoke('app:reveal', what),

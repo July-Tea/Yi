@@ -1,3 +1,4 @@
+import type { OcrLanguage, OcrOptions, OcrStatus, PdfTextPage } from './pdf-location'
 /** PDF 提取引擎：云端 Datalab，或本机运行的 Marker */
 export type ExtractEngine = 'datalab' | 'marker'
 export type MarkerMode = 'auto' | 'fast' | 'balanced' | 'vllm' | 'no_ocr'
@@ -252,6 +253,13 @@ export interface ChatResult {
 }
 
 export interface YiApi {
+  locationOcr: {
+    status(options: OcrOptions): Promise<OcrStatus>
+    cached(id: string, language: OcrLanguage): Promise<{ stamp: string; pages: Record<number, PdfTextPage> }>
+    save(id: string, language: OcrLanguage, stamp: string, pages: Record<number, PdfTextPage>): Promise<void>
+    recognize(id: string, options: OcrOptions, pages: number[]): Promise<OcrStatus | { state: 'complete'; stamp: string; bytes: Uint8Array } | { state: 'busy' | 'large' | 'failed' | 'cancelled' }>
+    cancel(id: string): Promise<void>
+  }
   app: {
     info(): Promise<AppInfo>
     reveal(what: 'log' | 'config'): Promise<void>

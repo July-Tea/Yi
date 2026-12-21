@@ -42,6 +42,9 @@ export default function App() {
   const { docs, folders, progress, refresh } = useLibrary()
   const [activeId, setActiveId] = useState<string | null>(null)
   const [settingsOpen, setSettingsOpen] = useState(false)
+  const [locationRequest, setLocationRequest] = useState(0)
+  const [ocrReady, setOcrReady] = useState(0)
+  const openLocationSettings = () => { setLocationRequest((n) => n + 1); setSettingsOpen(true) }
   const [settingsEverOpen, setSettingsEverOpen] = useState(false)
   useEffect(() => { if (settingsOpen) setSettingsEverOpen(true) }, [settingsOpen])
   const [nameRequest, setNameRequest] = useState<NameRequest | null>(null)
@@ -216,7 +219,7 @@ export default function App() {
               ) : active.stage === 'converting' || active.stage === 'queued' || active.stage === 'failed' ? (
                 <ConvertStatus doc={active} event={progress[active.id]} />
               ) : active.files.length ? (
-                <DocumentView key={active.id} doc={active} chat={chat} chatSlot={chatSlot} onQuestions={setAsked} />
+                <DocumentView key={active.id} doc={active} chat={chat} chatSlot={chatSlot} onQuestions={setAsked} onLocationSettings={openLocationSettings} ocrReady={ocrReady} />
               ) : (
                 <p className="text-muted-foreground p-8 text-sm">该文档没有 Markdown 文件。</p>
               )}
@@ -243,7 +246,7 @@ export default function App() {
       </ResizablePanel>
       </ResizablePanelGroup>
       {/* 第一次打开设置时才加载 */}
-      {settingsEverOpen && <Suspense fallback={null}><SettingsDialog open={settingsOpen} onOpenChange={setSettingsOpen} /></Suspense>}
+      {settingsEverOpen && <Suspense fallback={null}><SettingsDialog open={settingsOpen} onOpenChange={setSettingsOpen} locationRequest={locationRequest} onOcrReady={() => setOcrReady((n) => n + 1)} /></Suspense>}
       <NameDialog request={nameRequest} onClose={() => setNameRequest(null)} />
       <DeleteFolderDialog folder={deletingFolder} docs={docs.filter((d) => d.folder === deletingFolder?.id).length} subfolders={folders.filter((f) => f.parent === deletingFolder?.id).length} onClose={() => setDeletingFolder(null)} onConfirm={async (id) => { await window.yi.library.removeFolder(id); setDeletingFolder(null); void refresh() }} />
       <DeleteDialog docs={deleting} onClose={() => setDeleting([])} onConfirm={async (ids) => { setDeleting([]); try { for (const id of ids) { await window.yi.library.remove(id); if (id === activeId) setActiveId(null) } } catch (e) { fail(e) } void refresh() }} />

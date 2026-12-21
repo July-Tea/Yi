@@ -1,0 +1,118 @@
+// Use a Markdown-only extraction result. The PDF supplies all coordinates.
+import { _electron as electron } from 'playwright-core'
+import { copyFileSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { execFileSync } from 'node:child_process'
+import { existsSync } from 'node:fs'
+import assert from 'node:assert/strict'
+
+const data = mkdtempSync(join(tmpdir(), 'yi-locate-'))
+const withOcr = process.env.YI_TEST_OCR === '1'
+const lib = join(data, 'lib')
+const folder = join(lib, 'doc1')
+mkdirSync(folder, { recursive: true })
+const sample = new URL('./fixtures/sample.pdf', import.meta.url)
+copyFileSync(sample, join(folder, '00_original.pdf'))
+writeFileSync(join(folder, 'document.json'), JSON.stringify({ title: 'Location probe', stage: 'ready' }))
+writeFileSync(join(folder, 'in.md'), '# Test Paper\n\n' + Array.from({ length: 28 }, (_, i) => 'Filler paragraph ' + i + '.').join('\n\n') + '\n\nHello PDF original page\n')
+writeFileSync(join(data, '.env'), 'LIBRARY_DIR=' + JSON.stringify(lib) + '\n')
+if (withOcr) {
+  const scan = join(lib, 'scan')
+  mkdirSync(scan)
+  writeFileSync(join(scan, 'document.json'), JSON.stringify({ title: 'Scanned probe', stage: 'ready' }))
+  copyFileSync(join(folder, 'in.md'), join(scan, 'in.md'))
+  execFileSync('gs', ['-q', '-dBATCH', '-dNOPAUSE', '-sDEVICE=pdfimage24', '-r300', '-sOutputFile=' + join(scan, '00_original.pdf'), join(folder, '00_original.pdf')])
+}
+const app = await electron.launch({ args: ['.', '--user-data-dir=' + data] })
+const page = await app.firstWindow()
+const errors = []
+page.on('pageerror', (error) => errors.push(error.message))
+try {
+  await page.getByText('Location probe', { exact: true }).click()
+  await page.getByRole('tab', { name: '原文' }).click()
+  const pdfText = page.locator('.textLayer').getByText('Hello PDF original page', { exact: true })
+  const right = page.locator('.yi-inline [data-block="29"]')
+  await pdfText.click()
+  await right.and(page.locator('[data-flash]')).waitFor()
+  assert.ok(await page.locator('.yi-inline').evaluate((el) => el.scrollTop > 100))
+  await right.click()
+  await page.locator('[data-pdf-location-highlight]').waitFor()
+  await page.locator('[data-pdf-location-highlight]').waitFor({ state: 'detached' })
+  const pdfScroller = page.locator('[data-page="1"]').locator('xpath=ancestor::div[contains(@class, "overflow-auto")][1]')
+  await pdfText.evaluate((el) => {
+    const box = el.getBoundingClientRect()
+    el.dispatchEvent(new CustomEvent('yi-smartzoom', { bubbles: true, detail: { x: box.x + box.width / 2, y: box.y + box.height / 2 } }))
+  })
+  await page.waitForFunction(() => {
+    const el = document.querySelector('[data-page="1"]')?.closest('.overflow-auto')
+    return el && el.scrollWidth > el.clientWidth + 20
+  })
+  const box = await pdfScroller.boundingBox()
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
+  await pdfScroller.evaluate((el) => { el.scrollLeft = 0 })
+  await page.mouse.wheel(100, 0)
+  await page.waitForFunction(() => document.querySelector('[data-page="1"]').closest('.overflow-auto').scrollLeft > 20)
+  await page.locator('button[aria-label="适合宽度"]').first().click()
+  assert.equal(await page.locator('[data-pdf-location-highlight]').count(), 0, '缩放不应重放上一次定位')
+  await page.locator('.yi-inline [data-block="1"]').click()
+  await page.locator('[data-sonner-toast]').getByText('暂未找到可靠的对应位置').waitFor()
+  await page.locator('.yi-inline').evaluate((el) => { el.scrollTop = 0 })
+  await pdfText.dblclick()
+  await page.waitForTimeout(650)
+  assert.equal(await page.locator('.yi-inline').evaluate((el) => el.scrollTop), 0)
+  assert.ok(await page.evaluate(() => getSelection().toString().length > 0))
+  await page.keyboard.press('Meta+,')
+  await page.getByRole('tab', { name: '阅读' }).click()
+  await page.getByRole('switch', { name: '双栏点击定位' }).click()
+  await page.getByRole('button', { name: '关闭设置' }).click()
+  await pdfText.click()
+  await page.waitForTimeout(650)
+  assert.equal(await page.locator('.yi-inline').evaluate((el) => el.scrollTop), 0)
+  if (withOcr) {
+    await page.keyboard.press('Meta+,')
+    await page.getByRole('tab', { name: '阅读' }).click()
+    await page.getByRole('switch', { name: '双栏点击定位' }).click()
+    await page.locator('summary').filter({ hasText: 'OCR 选项' }).click()
+    await page.getByLabel('OCRmyPDF 路径（可选）').fill('/nonexistent/ocrmypdf')
+    await page.getByRole('button', { name: '关闭设置' }).click()
+    await page.getByText('Scanned probe', { exact: true }).click()
+    const scanPage = page.locator('[data-page="1"]')
+    await scanPage.locator('canvas').waitFor()
+    const clickScan = async () => {
+      const box = await scanPage.boundingBox()
+      await page.mouse.click(box.x + box.width * 0.2, box.y + box.height * (120 / 560))
+    }
+    await clickScan()
+    await page.getByRole('button', { name: '以后再说' }).click()
+    await clickScan()
+    await page.waitForTimeout(700)
+    assert.equal(await page.getByRole('button', { name: '打开阅读设置' }).count(), 0)
+    await page.keyboard.press('Meta+,')
+    await page.getByRole('tab', { name: '阅读' }).click()
+    const summary = page.locator('summary').filter({ hasText: 'OCR 选项' })
+    if (!(await summary.evaluate((el) => el.parentElement.open))) await summary.click()
+    await page.getByRole('button', { name: '恢复扫描件提示' }).click()
+    await page.getByRole('button', { name: '关闭设置' }).click()
+    await page.getByRole('dialog').waitFor({ state: 'hidden' })
+    await clickScan()
+    await page.getByRole('button', { name: '打开阅读设置' }).click()
+    assert.equal(await page.getByRole('tab', { name: '阅读' }).getAttribute('aria-selected'), 'true')
+    if (!(await summary.evaluate((el) => el.parentElement.open))) await summary.click()
+    await page.getByLabel('OCRmyPDF 路径（可选）').fill('')
+    await page.getByLabel('OCRmyPDF 路径（可选）').blur()
+    await page.getByRole('button', { name: '重新检测' }).click()
+    await page.getByRole('button', { name: '关闭设置' }).click()
+    await right.and(page.locator('[data-flash]')).waitFor({ timeout: 45000 })
+    assert.ok(existsSync(join(lib, 'scan', '.pdf-location-v1-eng.json')))
+    await page.reload()
+    await page.getByText('Scanned probe', { exact: true }).click()
+    await scanPage.locator('canvas').waitFor()
+    await clickScan()
+    await right.and(page.locator('[data-flash]')).waitFor()
+    assert.equal(await page.getByRole('button', { name: '识别并定位' }).count(), 0)
+    console.log('PDF scan OCR and cache E2E OK')
+  }
+  assert.deepEqual(errors, [])
+  console.log('PDF location E2E OK')
+} finally { await app.close() }

@@ -1,3 +1,4 @@
+import { cancelLocationOcr, ocrStatus, readOcrPages, recognizePages, saveOcrPages } from './location-ocr'
 import { app, BrowserWindow, dialog, ipcMain, nativeTheme, net, protocol, shell } from 'electron'
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
@@ -101,7 +102,7 @@ function handle(channel: string, fn: (event: Electron.IpcMainInvokeEvent, ...arg
   ipcMain.handle(channel, async (event, ...args) => {
     const t = performance.now()
     // 设置、对话与偏好的内容不进日志
-    const privateChannel = channel.startsWith('chat:') || channel.startsWith('memory:')
+    const privateChannel = channel.startsWith('chat:') || channel.startsWith('memory:') || channel.startsWith('locationOcr:')
     const shown = channel === 'settings:set' || privateChannel ? `<${channel}>` : summarize(args)
     try {
       const result = await fn(event, ...args)
@@ -119,6 +120,11 @@ function handle(channel: string, fn: (event: Electron.IpcMainInvokeEvent, ...arg
 }
 
 function registerIpc() {
+  handle('locationOcr:status', (_e, options) => ocrStatus(options))
+  handle('locationOcr:cached', (_e, id, language) => readOcrPages(id, language))
+  handle('locationOcr:save', (_e, id, language, stamp, pages) => saveOcrPages(id, language, stamp, pages))
+  handle('locationOcr:recognize', (_e, id, options, pages) => recognizePages(id, options, pages))
+  handle('locationOcr:cancel', (_e, id) => cancelLocationOcr(id))
   handle('translate:load', (_e, id: string, file: string) => translator.load(id, file))
   handle('translate:start', (_e, id: string, file: string, indices?: number[]) =>
     translator.start(id, file, emitTranslate, indices)
@@ -177,7 +183,7 @@ function registerIpc() {
   handle('library:removeFolder', (_e, id: string) => removeFolder(id))
   handle('library:moveDoc', (_e, id: string, folder: string | null) => moveDoc(id, folder))
   handle('library:rename', (_e, id: string, title: string) => renameDoc(id, title))
-  handle('library:remove', async (_e, id: string) => { translator.cancelDoc(id, emitTranslate); await chat?.dispose(id); await convert.cancel(id); await trashDoc(id) }) // 在翻译或排队的先停掉，免得往已删的文件夹里写
+  handle('library:remove', async (_e, id: string) => { cancelLocationOcr(id); translator.cancelDoc(id, emitTranslate); await chat?.dispose(id); await convert.cancel(id); await trashDoc(id) }) // 在翻译或排队的先停掉，免得往已删的文件夹里写
   handle('library:reveal', async (_e, id: string) => shell.showItemInFolder(await docPath(id)))
   handle('library:importMarkdown', async () => {
     const r = await dialog.showOpenDialog({ properties: ['openFile'], filters: [{ name: 'Markdown', extensions: ['md', 'markdown'] }] })
