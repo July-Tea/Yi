@@ -188,6 +188,7 @@ export interface StoredChatMessage {
   text: string
   quote?: string
   remembered?: { preference: Preference; removed?: boolean }[]
+  images?: { edit: ImageEdit; restored?: boolean }[]
   proposal?: { state: 'applied' | 'discarded' | 'expired' }
   error?: string
 }
@@ -197,6 +198,20 @@ export interface LearnResult {
   learned: Preference[]
   /** 这次看了几处手改 */
   changes: number
+}
+
+/** 对一张图片做了一次修改（原图已备份，可还原） */
+export interface ImageEdit {
+  /** 如 assets/x.png */
+  file: string
+  /** 给人看的一句话，如「顺时针旋转 90°」 */
+  action: string
+  width: number
+  height: number
+  beforeWidth: number
+  beforeHeight: number
+  /** 备份在文档文件夹里的相对路径，还原时用 */
+  backup: string
 }
 
 export interface ChatRequest {
@@ -211,6 +226,7 @@ export type ChatEvent =
   | { id: string; type: 'text'; delta: string }
   | { id: string; type: 'step'; doing: string }
   | { id: string; type: 'remembered'; preference: Preference }
+  | { id: string; type: 'image'; edit: ImageEdit }
 
 export interface ChatResult {
   reply: string
@@ -243,6 +259,12 @@ export interface YiApi {
     /** 不给 index 就是全部忽略 */
     dismissQuestion(id: string, index?: number): Promise<ReviewQuestion[]>
     onEvent(listener: (event: ChatEvent) => void): () => void
+  }
+  images: {
+    /** op 见 main/images.ts 的 ImageOp：crop、trim、rotate、flip、resize */
+    edit(id: string, file: string, op: unknown): Promise<ImageEdit>
+    /** 还原到某个备份；还原前会把当前版本也备份，所以还原本身也能撤销 */
+    restore(id: string, backup: string): Promise<ImageEdit>
   }
   memory: {
     list(): Promise<Preference[]>

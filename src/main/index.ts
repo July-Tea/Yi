@@ -9,6 +9,8 @@ import { atomicWrite, createFolder, docPath, importMarkdownFile, listDocs, moveD
 import { appVersion, getSettings, markerHome, setSettings } from './settings'
 import { cancelInstall, installMarker, killAll as killMarker, markerStatus, uninstallMarker } from './marker'
 import { logPath, logger, ms, summarize } from './log'
+import { applyImage, restoreImage } from './images'
+import { imageEngine } from './image-engine'
 import { deletePreference, editPreference, listPreferences, rememberPreference } from './memory'
 
 // 编译缓存：第二次起启动时不必重新编译主进程代码
@@ -142,6 +144,8 @@ function registerIpc() {
   handle('chat:adopt', async (_e, id: string, before: string, after: string) => (await loadChat()).adopt(id, before, after))
   handle('chat:changes', async (_e, id: string, text: string) => (await loadChat()).changes(id, text))
   handle('chat:learn', async (_e, id: string, text: string) => (await loadChat()).learn(id, text, { busy: (d) => convert.isActive(d) || translator.isTranslating(d) }))
+  handle('images:edit', async (_e, id: string, file: string, op: unknown) => applyImage(await docPath(id), file, op, imageEngine))
+  handle('images:restore', async (_e, id: string, backup: string) => restoreImage(await docPath(id), backup, imageEngine))
   handle('memory:list', () => listPreferences())
   handle('memory:add', async (_e, text: string) => (await rememberPreference(text, 'manual')).list)
   handle('memory:update', (_e, id: string, patch: { text?: string; enabled?: boolean }) => editPreference(id, patch))

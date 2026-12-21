@@ -30,6 +30,10 @@ const api: YiApi = {
       return () => ipcRenderer.removeListener('chat:event', handler)
     }
   },
+  images: {
+    edit: (id, file, op) => invoke('images:edit', id, file, op),
+    restore: (id, backup) => invoke('images:restore', id, backup)
+  },
   memory: {
     list: () => invoke('memory:list'),
     add: (text) => invoke('memory:add', text),

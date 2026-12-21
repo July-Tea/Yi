@@ -33,6 +33,12 @@ writeFileSync(join(lib, 'doc2', 'in.md'), caps('Figure'))
 writeFileSync(join(lib, 'doc2', 'review-baseline.txt'), caps('Fig.'))
 writeFileSync(join(lib, 'doc2', 'document.json'), JSON.stringify({ title: 'Learn', stage: 'ready', updated: new Date(0).toISOString() }))
 
+// 第三篇：带图片，测图片工具
+const folder3 = join(lib, 'doc3')
+mkdirSync(join(folder3, 'assets'), { recursive: true })
+writeFileSync(join(folder3, 'in.md'), '# Images Probe\n\n![pic](assets/pic.png)\n\nFigure 1. Stripes.\n')
+writeFileSync(join(folder3, 'document.json'), JSON.stringify({ title: 'Images', stage: 'ready', updated: new Date(1).toISOString() }))
+
 const env = { LIBRARY_DIR: lib }
 if (live) {
   const mine = parse(readFileSync(new URL('../.env', import.meta.url), 'utf8'))
@@ -136,6 +142,83 @@ if (!live) {
   assert.equal(readFileSync(join(lib, 'doc2', 'review-baseline.txt'), 'utf8').includes('Fig. 1.'), true, '学习失败时基线不动，下次还能学')
 }
 
+// ── 图片工具：不用模型，直接调用，验证真实画布引擎 ──
+const paint = (w, h, rects, mime = 'image/png') => page.evaluate(([w, h, rects, mime]) => {
+  const c = document.createElement('canvas'); c.width = w; c.height = h
+  const g = c.getContext('2d')
+  for (const [color, x, y, rw, rh] of rects) { g.fillStyle = color; g.fillRect(x, y, rw, rh) }
+  return c.toDataURL(mime, 0.95).split(',')[1]
+}, [w, h, rects, mime])
+/** 在界面里解码这个文件，返回尺寸和几个点的颜色（用 data URL，不涉及跨域） */
+const probe = (path, points = [], mime = 'image/png') => page.evaluate(async ([b64, mime, points]) => {
+  const img = new Image(); img.src = `data:${mime};base64,${b64}`; await img.decode()
+  const c = document.createElement('canvas'); c.width = img.naturalWidth; c.height = img.naturalHeight
+  const g = c.getContext('2d', { willReadFrequently: true }); g.drawImage(img, 0, 0)
+  return { w: c.width, h: c.height, px: points.map(([x, y]) => [...g.getImageData(x, y, 1, 1).data]) }
+}, [readFileSync(path).toString('base64'), mime, points])
+const near = (px, want, tol = 16) => assert.ok(px.slice(0, 3).every((v, i) => Math.abs(v - want[i]) <= tol), `颜色应接近 ${want}，实际 ${px}`)
+const RED = [255, 0, 0], GREEN = [0, 255, 0], BLUE = [0, 0, 255], BLACK = [0, 0, 0]
+const asset = (n) => join(folder3, 'assets', n)
+const stripes = () => paint(300, 100, [['#f00', 0, 0, 100, 100], ['#0f0', 100, 0, 100, 100], ['#00f', 200, 0, 100, 100]])
+const writeStripes = async () => writeFileSync(asset('pic.png'), Buffer.from(await stripes(), 'base64'))
+const edit = (file, op) => page.evaluate(([f, o]) => window.yi.images.edit('doc3', f, o), [file, op])
+await writeStripes()
+const original = readFileSync(asset('pic.png'))
+assert.deepEqual((await probe(asset('pic.png'), [[10, 50], [150, 50], [290, 50]])).px.map((p) => p.slice(0, 3)), [RED, GREEN, BLUE], '测试图：红绿蓝三条')
+
+// 翻转：左右互换
+let e = await edit('assets/pic.png', { op: 'flip', axis: 'horizontal' })
+assert.deepEqual([e.width, e.height, e.action], [300, 100, '左右翻转'])
+let r = await probe(asset('pic.png'), [[10, 50], [290, 50]]); near(r.px[0], BLUE); near(r.px[1], RED)
+// 还原：字节与原图完全一致，还原本身也留了备份
+const back = await page.evaluate((b) => window.yi.images.restore('doc3', b), e.backup)
+assert.ok(readFileSync(asset('pic.png')).equals(original), '还原后与原图字节一致')
+assert.equal(back.action, '还原')
+assert.ok(readFileSync(join(folder3, back.backup)).length > 0)
+// 旋转 90°：宽高互换，左边的红色转到上面
+e = await edit('pic.png', { op: 'rotate', degrees: 90 })
+assert.deepEqual([e.width, e.height, e.beforeWidth, e.beforeHeight], [100, 300, 300, 100])
+r = await probe(asset('pic.png'), [[50, 10], [50, 150], [50, 290]]); near(r.px[0], RED); near(r.px[1], GREEN); near(r.px[2], BLUE)
+await writeStripes()
+// 按比例裁切右半：150×100，左边是绿色、右边是蓝色
+e = await edit('assets/pic.png', { op: 'crop', x: 0.5, y: 0, width: 0.5, height: 1, unit: 'ratio' })
+assert.deepEqual([e.width, e.height], [150, 100])
+r = await probe(asset('pic.png'), [[5, 50], [145, 50]]); near(r.px[0], GREEN); near(r.px[1], BLUE)
+await writeStripes()
+// 像素裁切、缩放
+e = await edit('pic.png', { op: 'crop', x: 100, y: 0, width: 100, height: 50 })
+assert.deepEqual([e.width, e.height], [100, 50]); await writeStripes()
+e = await edit('pic.png', { op: 'resize', scale: 2 }); assert.deepEqual([e.width, e.height], [600, 200]); await writeStripes()
+e = await edit('pic.png', { op: 'resize', width: 150 }); assert.deepEqual([e.width, e.height], [150, 50], '只给宽时保持宽高比'); await writeStripes()
+// 任意角度：画布放大，空出的角是透明的
+e = await edit('pic.png', { op: 'rotate', degrees: 45 })
+assert.ok(Math.abs(e.width - 283) <= 1 && Math.abs(e.height - 283) <= 1, `45° 旋转后约 283×283，实际 ${e.width}×${e.height}`)
+r = await probe(asset('pic.png'), [[2, 2]]); assert.equal(r.px[0][3], 0, 'PNG 空出的角落是透明的'); await writeStripes()
+// 裁掉空白边：白底上一块 20×10 的黑色，位置 (40,25)
+writeFileSync(asset('white.png'), Buffer.from(await paint(100, 60, [['#fff', 0, 0, 100, 60], ['#000', 40, 25, 20, 10]]), 'base64'))
+e = await edit('white.png', { op: 'trim' })
+assert.deepEqual([e.width, e.height], [20, 10], '裁掉白边后只剩黑块')
+r = await probe(asset('white.png'), [[0, 0], [19, 9]]); near(r.px[0], BLACK); near(r.px[1], BLACK)
+writeFileSync(asset('white.png'), Buffer.from(await paint(100, 60, [['#fff', 0, 0, 100, 60], ['#000', 40, 25, 20, 10]]), 'base64'))
+e = await edit('white.png', { op: 'trim', padding: 5 }); assert.deepEqual([e.width, e.height], [30, 20], 'padding 在四周保留')
+writeFileSync(asset('blank.png'), Buffer.from(await paint(20, 20, [['#fff', 0, 0, 20, 20]]), 'base64'))
+await assert.rejects(edit('blank.png', { op: 'trim' }), /整张图都是空白/)
+// JPEG：旋转后仍是合法的 JPEG
+writeFileSync(asset('photo.jpeg'), Buffer.from(await paint(80, 40, [['#f00', 0, 0, 80, 40]], 'image/jpeg'), 'base64'))
+e = await edit('photo.jpeg', { op: 'rotate', degrees: 90 })
+assert.deepEqual([e.width, e.height], [40, 80])
+assert.deepEqual([...readFileSync(asset('photo.jpeg')).subarray(0, 2)], [0xff, 0xd8], '仍是 JPEG')
+r = await probe(asset('photo.jpeg'), [[20, 40]], 'image/jpeg'); near(r.px[0], RED, 40)
+// 出错：原图不动；越界、路径、格式、参数
+const before = readFileSync(asset('pic.png'))
+await assert.rejects(edit('pic.png', { op: 'crop', x: 250, y: 0, width: 100, height: 50 }), /裁切区域超出图片范围（图片是 300×100）/)
+await assert.rejects(edit('../in.md', { op: 'flip', axis: 'horizontal' }), /路径不对/)
+await assert.rejects(edit('assets/missing.png', { op: 'flip', axis: 'horizontal' }), /找不到图片/)
+await assert.rejects(edit('pic.png', { op: 'rotate', degrees: 'abc' }), /degrees 要是一个数字/)
+await assert.rejects(page.evaluate(() => window.yi.images.restore('doc3', 'assets/pic.png')), /备份路径不对/)
+assert.ok(readFileSync(asset('pic.png')).equals(before), '出错时图片没被改动')
+await writeStripes()
+
 // ── 真实模型 ──
 if (live) {
   await learnBtn.click()
@@ -144,6 +227,25 @@ if (live) {
   assert.equal(readFileSync(join(lib, 'doc2', 'review-baseline.txt'), 'utf8'), caps('Figure'), '学完后基线更新为当前稿子')
   console.log('学到的偏好：', JSON.stringify(prefs().map((p) => p.text)))
   await page.evaluate(async () => { for (const p of await window.yi.memory.list()) await window.yi.memory.remove(p.id) })
+
+  // Agent 用自然语言处理图片：顺时针转 90° 再裁掉最上面三分之一；文档预览里的图要自动刷新
+  await openDoc('Images')
+  await page.click('role=tab[name="预览"]')
+  await ensurePanel()
+  await page.waitForFunction(() => document.querySelector('.reading img')?.naturalWidth === 300)
+  await panel().locator('textarea').fill('assets/pic.png 是红绿蓝三条竖条。请先把它顺时针旋转 90 度，再把最上面的三分之一裁掉。改完看一眼确认。')
+  await panel().getByRole('button', { name: '发送' }).click()
+  await panel().getByText('assets/pic.png', { exact: true }).first().waitFor({ timeout: 240_000 })
+  await panel().getByRole('button', { name: '发送' }).waitFor({ timeout: 240_000 }) // 这一轮结束
+  r = await probe(asset('pic.png'), [[50, 10], [50, 190]])
+  assert.deepEqual([r.w, r.h], [100, 200], `最终应是 100×200，实际 ${r.w}×${r.h}`)
+  near(r.px[0], GREEN, 40); near(r.px[1], BLUE, 40)
+  await page.waitForFunction(() => document.querySelector('.reading img')?.naturalWidth === 100, null, { timeout: 15_000 }) // 预览里的图自动刷新了
+  await page.screenshot({ path: join(data, 'chat-images.png') })
+  // 点第一张卡片的「还原」：界面里的图也跟着变
+  await panel().getByRole('button', { name: '还原', exact: true }).first().click()
+  await panel().getByText(/已还原：/).first().waitFor()
+  await page.waitForFunction(() => document.querySelector('.reading img')?.naturalWidth !== 100, null, { timeout: 15_000 })
 
   await openDoc('Probe')
   await ensurePanel()

@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { Check, Loader2, RotateCcw, Send, Square, X } from 'lucide-react'
 import { toast } from 'sonner'
-import type { ChatEvent, Preference, ReviewQuestion, StoredChatMessage } from '@shared/types'
+import type { ChatEvent, ImageEdit, Preference, ReviewQuestion, StoredChatMessage } from '@shared/types'
+import { assetUrl, bumpAssets } from '@/lib/asset-version'
 import { paragraphDiff } from '@shared/diff'
 import { Button } from '@/components/ui/button'
 import { Textarea } from '@/components/ui/textarea'
@@ -16,6 +17,7 @@ interface Msg {
   text: string
   quote?: string
   remembered?: { preference: Preference; removed?: boolean }[]
+  images?: { edit: ImageEdit; restored?: boolean }[]
   proposal?: Proposal
   error?: string
   live?: boolean
@@ -38,7 +40,7 @@ const toStored = (msgs: Msg[]): StoredChatMessage[] =>
   msgs
     .filter((m) => !m.live)
     .map((m) => ({
-      role: m.role, text: m.text, quote: m.quote, remembered: m.remembered, error: m.error,
+      role: m.role, text: m.text, quote: m.quote, remembered: m.remembered, images: m.images, error: m.error,
       proposal: m.proposal ? { state: m.proposal.state === 'pending' ? 'expired' : m.proposal.state } : undefined
     }))
 function saveSoon(id: string) {
@@ -73,6 +75,10 @@ function wire() {
     update(e.id, (s) => {
       if (e.type === 'step') return { ...s, doing: e.doing }
       if (e.type === 'text') return lastAgent(s, (m) => ({ ...m, text: m.text + e.delta }))
+      if (e.type === 'image') {
+        bumpAssets(e.id) // 文档里这张图要重新加载
+        return lastAgent(s, (m) => ({ ...m, images: [...(m.images ?? []), { edit: e.edit }] }))
+      }
       return lastAgent(s, (m) => ({ ...m, remembered: [...(m.remembered ?? []), { preference: e.preference }] }))
     })
   )
@@ -272,6 +278,18 @@ export function ChatPanel({ docId, text, questionCount, onApply, onQuestions, on
                   <span className={cn('min-w-0 break-words', removed && 'line-through')}>{removed ? '已删除偏好：' : '已记住：'}{preference.text}</span>
                   {!removed && (
                     <button className="hover:text-foreground shrink-0 underline" onClick={() => void window.yi.memory.remove(preference.id).then(() => setMsg(docId, i, (x) => ({ ...x, remembered: x.remembered?.map((r) => (r.preference.id === preference.id ? { ...r, removed: true } : r)) })))}>撤销</button>
+                  )}
+                </div>
+              ))}
+              {m.images?.map(({ edit, restored }, k) => (
+                <div key={k} className="bg-muted/40 mt-1.5 flex max-w-full items-center gap-2.5 rounded-lg border p-2 text-xs">
+                  <img src={assetUrl(docId, edit.file)} alt="" className="bg-background h-14 w-14 shrink-0 rounded object-contain" draggable={false} />
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate font-medium">{edit.file}</p>
+                    <p className="text-muted-foreground break-words">{restored ? '已还原' : edit.action}：{edit.beforeWidth}×{edit.beforeHeight} → {edit.width}×{edit.height}</p>
+                  </div>
+                  {!restored && (
+                    <Button size="sm" variant="outline" className="h-6 shrink-0 px-2 text-xs" onClick={() => void window.yi.images.restore(docId, edit.backup).then(() => { bumpAssets(docId); setMsg(docId, i, (x) => ({ ...x, images: x.images?.map((y, n) => (n === k ? { ...y, restored: true } : y)) })) }, (e) => toast.error(e instanceof Error ? e.message.replace(/^Error invoking remote method '[^']+': (Error: )?/, '') : String(e)))}>还原</Button>
                   )}
                 </div>
               ))}

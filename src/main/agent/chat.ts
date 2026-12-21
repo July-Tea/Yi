@@ -4,7 +4,7 @@
  */
 import { mkdtemp, readFile, readdir, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { extname, join } from 'node:path'
 import { pairChanges, paragraphDiff, rebase } from '@shared/diff'
 import type { ChatEvent, ChatRequest, ChatResult, LearnResult, Preference, StoredChatMessage } from '@shared/types'
 import { configured } from '../llm'
@@ -19,6 +19,9 @@ import { rememberTool } from './chat-tools'
 import { LEARN_SYSTEM, createChatAgent, learnPrompt, resumeNote, runTurn, type ChatAgent } from './chat-core'
 import { runAgent } from './run'
 import { pageTools } from './review'
+import { imageTools } from './image-tools'
+import { MIME, VIEWABLE, applyImage, assetFile, listImages, undoImage } from '../images'
+import { imageEngine } from '../image-engine'
 
 const log = logger('chat')
 
@@ -51,7 +54,22 @@ async function open(id: string, deps: ChatDeps): Promise<Session> {
   const prefs = preferenceSection(await listPreferences())
   const remember = rememberTool((text) => rememberPreference(text, 'chat'), (preference) => deps.emit({ id, type: 'remembered', preference }))
   const resume = resumeNote(await history(id))
-  const session: Session = { chat: createChatAgent(conf, dir, prefs, [remember]), prefs, resume: resume || undefined, busy: false }
+  const folder = await docPath(id)
+  const images = imageTools({
+    list: async () => listImages(folder, await readFile(join(dir, 'doc.md'), 'utf8').catch(() => '')),
+    view: async (file) => {
+      const { abs, base } = await assetFile(folder, file, VIEWABLE)
+      const ext = extname(base).toLowerCase()
+      // 太大的图缩小了再给模型看（接口对图片尺寸有要求），所以把原图尺寸和缩放关系告诉它
+      const r = await imageEngine.run(await readFile(abs), ext, { op: 'view', maxEdge: 2048 })
+      const scaled = r.width !== r.srcWidth
+      return { data: r.data.toString('base64'), mimeType: MIME[ext], note: `assets/${base}：原图 ${r.srcWidth}×${r.srcHeight} 像素${scaled ? `（为便于查看缩小到 ${r.width}×${r.height} 显示；坐标请按原图像素给，或改用 ratio 比例）` : ''}` }
+    },
+    edit: (file, op) => applyImage(folder, file, op, imageEngine),
+    undo: (file) => undoImage(folder, file, imageEngine),
+    onEdited: (edit) => deps.emit({ id, type: 'image', edit })
+  })
+  const session: Session = { chat: createChatAgent(conf, dir, prefs, [remember, ...images]), prefs, resume: resume || undefined, busy: false }
   sessions.set(id, session)
   return session
 }

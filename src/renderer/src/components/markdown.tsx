@@ -9,6 +9,7 @@ import rehypeSanitize, { defaultSchema } from 'rehype-sanitize'
 import type { Root } from 'hast'
 import { isFootnoteBlock, renderableFragment } from '@shared/footnotes'
 import { cn } from '@/lib/utils'
+import { assetUrl, useAssetVersion } from '@/lib/asset-version'
 
 const isRelative = (u: string) => !/^[a-z][a-z0-9+.-]*:/i.test(u) && !u.startsWith('//') && !u.startsWith('#')
 
@@ -44,12 +45,12 @@ const rehypePlugins = [rehypeRaw, [rehypeSanitize, schema], rehypeLines, rehypeK
 export const Markdown = memo(function Markdown({ docId, children, className, fragment }: { docId: string; children: string; className?: string; fragment?: boolean }) {
   // 语言决定西文字体和标点的取法：汉字占一定比例就按中文排
   const lang = useMemo(() => ((children.match(/[\u3400-\u9fff]/g)?.length ?? 0) > children.length * 0.08 ? 'zh-CN' : 'en'), [children])
+  // 图片被 Agent 改过后版本号变，地址随之变化，图才会重新加载
+  const version = useAssetVersion(docId)
   const urlTransform = useMemo(
-    () => (url: string, key: string) =>
-      key === 'src' && isRelative(url)
-        ? `yi-asset://doc/${encodeURIComponent(docId)}/${url.split('/').map(encodeURIComponent).join('/')}`
-        : url,
-    [docId]
+    () => (url: string, key: string) => (key === 'src' && isRelative(url) ? assetUrl(docId, url) : url),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [docId, version]
   )
   return (
     <div lang={lang} className={cn('reading prose prose-neutral dark:prose-invert max-w-none', fragment && isFootnoteBlock(children) && 'footnote-def', className)}>

@@ -6,3 +6,4 @@
 - 每篇文档另有 `debug.log`（在该文档文件夹内），只含这篇文档的转换与翻译过程。
 - 开发模式（`npm run dev`）下控制台同步输出 debug 级别。
 - 隐私约定（改日志代码时必须遵守）：密钥在落盘前统一脱敏；不记录文档正文和译文，只记录长度、数量、耗时与状态。对话 Agent 的消息、用户的偏好原文、复核留下的疑问同样不进日志（`chat:*` 里带内容的通道和 `memory:*` 在 IPC 日志里只记通道名）。对话记录 `chat.json`、复核疑问 `review-questions.json`、复核快照 `review-baseline.txt` 只存在文档文件夹里，不进日志。
+- 图片工具（对话 Agent 的 `crop_image` 等）只能改当前文档 `assets/` 下的图片，改前自动备份到 `.image-history/`；不要给 Agent 接 `bash`、`write` 之类通用的执行或写入工具——论文正文是不可信输入。
