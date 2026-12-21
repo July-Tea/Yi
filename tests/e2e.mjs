@@ -594,7 +594,12 @@ assert.deepEqual(await app.evaluate(() => globalThis.opened), ['https://example.
   const at = (id, stage) => ev.findIndex((e) => e.id === id && e.stage === stage)
   if (process.env.DUMP) console.log(JSON.stringify(ev.map((e) => [ids.indexOf(e.id), e.stage])))
   assert(at(ids[2], 'queued') >= 0 && at(ids[2], 'queued') < at(ids[0], 'complete'), '第三篇应先排队')
-  assert(at(ids[2], 'extracting') > Math.min(at(ids[0], 'complete'), at(ids[1], 'complete')), '并发上限 2：第三篇要等前面有一篇完成才开始')
+  // 提取最多同时 2 篇，某篇提取完（进入整理）就让出名额给排队的。整理、复核的并发由 tests/pipeline.test.ts 覆盖：
+  // 排队等名额的文档也会发该阶段的事件，事件流区分不了「在跑」和「在等」，所以这里只看提取阶段。
+  const peak = (stage) => { const cur = new Map(); let top = 0; for (const e of ev) { cur.set(e.id, e.stage); top = Math.max(top, [...cur.values()].filter((x) => x === stage).length) } return top }
+  assert.equal(peak('extracting'), 2, '提取并发上限 2：前两篇同时提取，第三篇不能挤进来')
+  const leftExtract = (id) => ev.findIndex((e, i) => i > at(id, 'extracting') && e.id === id && e.stage !== 'extracting')
+  assert(at(ids[2], 'extracting') > Math.min(leftExtract(ids[0]), leftExtract(ids[1])), '并发上限 2：第三篇要等前面有一篇提取完（进入整理）才开始提取')
   for (const i of ids) assert(existsSync(join(lib, i, 'review.json')))
   assert(filingCalls >= 3, '库里有文件夹时，转换完成后应请模型挑选已有文件夹归档')
   const filed = (await page.evaluate(() => window.yi.library.list()))
