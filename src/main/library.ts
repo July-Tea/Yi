@@ -23,6 +23,7 @@ interface Meta {
   duplicateOf?: string
   reviewIncomplete?: boolean
   reviewCount?: string
+  reviewQuestions?: number
   reviewing?: boolean
   /** 原始 PDF 的 sha256，导入时用来识别重复 */
   pdfHash?: string
@@ -110,6 +111,7 @@ export async function listDocs(isActive: (id: string) => boolean, isTranslating:
       duplicateOf: meta?.duplicateOf,
       reviewIncomplete,
       reviewCount: meta?.reviewCount,
+      reviewQuestions: meta?.reviewQuestions,
       reviewing,
       translated: !!files[0] && names.includes(pairFiles(files[0]).translated),
       translating: isTranslating(id)

@@ -58,6 +58,8 @@ export interface CleanerOptions {
   worker: ModelConf
   /** 更强的模型：小模型两次都过不了校验时接手。未配置则只用 worker。 */
   chunkParagraphs: number
+  /** 用户偏好（已拼好的提示词片段），追加在整理提示词后 */
+  preferences?: string
   cacheDir?: string
   signal?: AbortSignal
   onProgress?: (current: number, total: number) => void
@@ -93,7 +95,7 @@ export class MarkdownCleaner {
     signal?.throwIfAborted()
     const candidates: { text: string; verdict: Verdict }[] = []
     const tryModel = async (llm: Llm, feedback?: string) => {
-      const text = await llm.chat({ system: CONTENT_PROMPT, user: payloadFor(original, feedback), tag: feedback ? 'clean-retry' : 'clean' })
+      const text = await llm.chat({ system: CONTENT_PROMPT + (this.opt.preferences ?? ''), user: payloadFor(original, feedback), tag: feedback ? 'clean-retry' : 'clean' })
       const verdict = verify(original, text)
       candidates.push({ text, verdict })
       return verdict

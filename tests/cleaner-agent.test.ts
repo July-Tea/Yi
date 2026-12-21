@@ -1,14 +1,14 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 // 用脚本化的假模型替换真实客户端：每次 chat 按调用方取出下一条回复。
-const script = vi.hoisted(() => ({ worker: [] as (string | Error)[], calls: [] as { who: string; user: string }[] }))
+const script = vi.hoisted(() => ({ worker: [] as (string | Error)[], calls: [] as { who: string; user: string; system: string }[] }))
 vi.mock('../src/main/llm', async (orig) => {
   const actual = await orig<typeof import('../src/main/llm')>()
   class FakeLlm {
     constructor(readonly conf: { model: string }) {}
-    async chat(input: { user: string }) {
+    async chat(input: { user: string; system: string }) {
       const who = this.conf.model
-      script.calls.push({ who, user: input.user })
+      script.calls.push({ who, user: input.user, system: input.system })
       const next = (script as unknown as Record<string, (string | Error)[]>)[who].shift()
       if (next === undefined) throw new Error('script exhausted: ' + who)
       if (next instanceof Error) throw next
@@ -46,6 +46,15 @@ describe('清洗 Agent：自检与修复回路', () => {
     expect(await c.organize(raw)).toContain('Activation times')
     expect(script.calls).toHaveLength(1)
     expect(c.stats).toMatchObject({ chunks: 1, repaired: 0, fallback: 0 })
+  })
+
+  it('用户偏好追加在整理提示词后面；没有偏好时提示词不变', async () => {
+    script.worker = [raw, raw]
+    await make().organize(raw)
+    const plain = script.calls[0].system
+    expect(plain).not.toContain('个人偏好')
+    await new MarkdownCleaner({ worker: { model: 'worker', baseUrl: 'http://x', apiKey: 'k' }, chunkParagraphs: 10, preferences: '\n\n用户的个人偏好：\n1. 规则 A' }).organize(raw)
+    expect(script.calls[1].system).toBe(plain + '\n\n用户的个人偏好：\n1. 规则 A')
   })
 
   it('丢了一段：带着缺失内容的反馈让小模型重做', async () => {

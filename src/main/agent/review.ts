@@ -4,10 +4,11 @@
  */
 import { mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import type { AgentActivity } from '@shared/types'
+import type { AgentActivity, ReviewQuestion } from '@shared/types'
 import type { ModelConf } from '../llm'
 import { logger } from '../log'
 import { splitParagraphs } from '@shared/paragraphs'
+import { mergeQuestions } from '@shared/questions'
 import { tokens } from '../verify'
 import { formatProblems, gate, splitParts } from './check'
 import { FINAL_SYSTEM, PART_SYSTEM } from './prompt'
@@ -31,6 +32,8 @@ export interface ReviewOptions {
   workdir: string
   signal: AbortSignal
   concurrency?: number
+  /** 用户偏好（已拼好的提示词片段），追加在各 Agent 的系统提示词后 */
+  preferences?: string
   /** 上次没跑成的部分；给了就只补跑它们，再终审全篇 */
   resume?: Pending
   /** 临时错误的重试间隔（测试里调小） */
@@ -56,6 +59,26 @@ export interface Pending {
   total: number
   parts: { n: number; text: string }[]
   final: boolean
+}
+
+
+/** 拿不准的地方：保持原样，记下来留给用户。写进 asked，由调用方决定是否采用。 */
+export function uncertainTool(asked: ReviewQuestion[]): AgentTool {
+  return {
+    name: 'uncertain',
+    label: '记下疑问',
+    description: '拿不准、保持原样的地方，记下来留给用户决定。where 填稿子里相关的一小段原文（原样摘抄，用来定位，不要太长），question 用一句话说清楚你拿不准什么。',
+    parameters: { type: 'object', properties: { where: { type: 'string' }, question: { type: 'string' } }, required: ['where', 'question'] },
+    execute: async (_id, params) => {
+      const { where, question } = params as { where?: unknown; question?: unknown }
+      const w = String(where ?? '').replace(/\s+/g, ' ').trim()
+      const q = String(question ?? '').replace(/\s+/g, ' ').trim()
+      if (!w || !q) return text('where 和 question 都要填。')
+      if (asked.some((a) => a.where === w)) return text('这一处已经记过了。')
+      asked.push({ where: w, question: q })
+      return text('已记下，保持原样即可。')
+    }
+  }
 }
 
 /** 证书、密钥、请求本身不对这类错误，重试也没用。 */
@@ -115,7 +138,7 @@ const sleep = (ms: number, signal: AbortSignal) =>
     signal.addEventListener('abort', done, { once: true })
   })
 
-function pageTools(pdf: PageSource, cache: Map<number, Promise<string>>): AgentTool[] {
+export function pageTools(pdf: PageSource, cache: Map<number, Promise<string>>): AgentTool[] {
   const pageText = (n: number) => cache.get(n) ?? cache.set(n, pdf.text(n)).get(n)!
   const squash = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '')
   return [
@@ -171,13 +194,14 @@ function checkTool(file: string, problems: (current: string) => string[]): Agent
   }
 }
 
-export async function reviewWithAgents(markdown: string, opt: ReviewOptions): Promise<{ markdown: string; agents: AgentStat[]; pending: Pending | null }> {
+export async function reviewWithAgents(markdown: string, opt: ReviewOptions): Promise<{ markdown: string; agents: AgentStat[]; pending: Pending | null; questions: ReviewQuestion[] }> {
   const { raw, workdir, signal } = opt
   const resumed = opt.resume ? resumeSegments(markdown, opt.resume.parts) : null
   const segments: Segment[] = resumed ?? splitParts(markdown).map((text, i) => ({ text, n: i + 1 }))
   const targets = segments.flatMap((s, i) => (s.n === undefined ? [] : [i]))
   const delays = opt.retryDelays ?? [5000, 20_000]
   const unfinished: Pending['parts'] = []
+  const questions: ReviewQuestion[][] = []
   await rm(workdir, { recursive: true, force: true })
   await mkdir(workdir, { recursive: true })
   await writeFile(join(workdir, 'raw.md'), raw, 'utf8')
@@ -198,18 +222,20 @@ export async function reviewWithAgents(markdown: string, opt: ReviewOptions): Pr
     const t = Date.now()
     let stat: AgentStat
     let out = before
+    let asked: ReviewQuestion[] = []
     for (let attempt = 0; ; attempt++) {
       // 每次都从改前版本开始
       await writeFile(file, before, 'utf8')
+      asked = []
       try {
         const r = await opt.run({
           conf: opt.conf,
-          system,
+          system: system + (opt.preferences ?? ''),
           prompt: `请复核 ${name}。`,
           cwd: workdir,
           readable: [name, ...extra.readable],
           editable: name,
-          tools: [...tools, checkTool(file, problems)],
+          tools: [...tools, checkTool(file, problems), uncertainTool(asked)],
           maxTurns: extra.maxTurns,
           timeoutMs: 15 * 60_000,
           signal,
@@ -239,6 +265,7 @@ export async function reviewWithAgents(markdown: string, opt: ReviewOptions): Pr
       report()
       await sleep(delays[attempt], signal)
     }
+    if (!stat.failed) questions.push(asked)
     agents.push(stat)
     log.info(`${name}：${stat.turns} 轮，工具 ${JSON.stringify(stat.toolCalls)}，${stat.failed ? '失败' : stat.accepted ? '采纳' : '退回'}${stat.stopped ? '，' + stat.stopped : ''}，${Date.now() - t}ms`)
     done++
@@ -267,5 +294,5 @@ export async function reviewWithAgents(markdown: string, opt: ReviewOptions): Pr
   const pending = unfinished.length || finalFailed
     ? { total: resumed ? opt.resume!.total : targets.length + 1, parts: unfinished.sort((a, b) => a.n - b.n), final: finalFailed }
     : null
-  return { markdown: final, agents, pending }
+  return { markdown: final, agents, pending, questions: mergeQuestions(...questions) }
 }

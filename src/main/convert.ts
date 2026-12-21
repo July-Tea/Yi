@@ -6,7 +6,8 @@
  */
 import { copyFile, mkdir, readdir, readFile, rm, writeFile, appendFile } from 'node:fs/promises'
 import { basename, extname, join } from 'node:path'
-import type { ConvertEvent } from '@shared/types'
+import type { ConvertEvent, ReviewQuestion } from '@shared/types'
+import { mergeQuestions } from '@shared/questions'
 import { MarkdownCleaner } from './cleaner'
 import { extractPdf } from './datalab'
 import { atomicWrite, docPath, findDocByPdfHash, findDuplicate, listFolders, newFolderName, readMeta, sha256File, writeMeta } from './library'
@@ -16,6 +17,8 @@ import { localizeImageLinks } from './markup'
 import { PdfPages } from './pdfpages'
 import type { AgentStat, Pending } from './agent/review'
 import { agentOf, getSettings, markerHome } from './settings'
+import { preferencePrompt } from './memory'
+import { writeBaseline } from './baseline'
 import { clearChunkCache, extractWithMarker, hasLlama, needsLlama, resolveBinary } from './marker'
 import { stitch } from './stitch'
 import { tidy } from './tidy'
@@ -256,6 +259,7 @@ async function runClean(job: ConvertJob): Promise<boolean> {
     const cleaner = new MarkdownCleaner({
       worker: { baseUrl: settings.baseUrl, model: settings.model, apiKey: settings.apiKey },
       chunkParagraphs: settings.chunkParagraphs,
+      preferences: await preferencePrompt(),
       cacheDir: join(folder, '.ai-cache'),
       signal,
       onProgress: (current, total) => ctx.emit({ id, stage: 'cleaning', message: '正在整理 Markdown', current, total })
@@ -325,6 +329,7 @@ async function runFinish(job: ConvertJob): Promise<boolean> {
     signal.throwIfAborted()
     const cleanedFile = `${stem}_cleaned.md`
     await writeFile(join(folder, cleanedFile), result.trimEnd() + '\n', 'utf8')
+    await writeBaseline(folder, result.trimEnd() + '\n') // 之后用户手改了什么，就是和它比出来的
     await rm(partial, { force: true })
     await writeFile(
       join(folder, 'review.json'),
@@ -344,14 +349,40 @@ async function runFinish(job: ConvertJob): Promise<boolean> {
 const pendingFile = async (id: string) => join(await docPath(id), 'review-pending.json')
 
 /** 记下没跑成的部分，返回要写进文档信息的字段。 */
-async function reviewState(id: string, done?: { incomplete: boolean; pending?: Pending | null }) {
+async function reviewState(id: string, done?: { incomplete: boolean; pending?: Pending | null; questions?: ReviewQuestion[] }) {
   const file = await pendingFile(id)
   // pending 为 undefined：这次整个没跑起来，上次的记录留着
   if (done?.pending) await writeFile(file, JSON.stringify(done.pending), 'utf8')
   else if (!done || done.pending === null) await rm(file, { force: true })
   const p = done?.pending
   const reviewCount = p ? `${p.total - p.parts.length - (p.final ? 1 : 0)}/${p.total}` : undefined
-  return { reviewIncomplete: !!done?.incomplete, reviewCount }
+  // 复核拿不准的地方：整篇重跑时换成新的，补跑时在旧的上累加；没跑起来则保持原样
+  const questions = done?.questions
+  if (questions) {
+    if (questions.length) await writeFile(await questionsFile(id), JSON.stringify(questions), 'utf8')
+    else await rm(await questionsFile(id), { force: true })
+  }
+  return { reviewIncomplete: !!done?.incomplete, reviewCount, ...(questions ? { reviewQuestions: questions.length || undefined } : {}) }
+}
+
+const questionsFile = async (id: string) => join(await docPath(id), 'review-questions.json')
+
+export async function readQuestions(id: string): Promise<ReviewQuestion[]> {
+  try {
+    const list = JSON.parse(await readFile(await questionsFile(id), 'utf8')) as ReviewQuestion[]
+    return Array.isArray(list) ? list.filter((q) => typeof q?.where === 'string' && typeof q?.question === 'string') : []
+  } catch {
+    return []
+  }
+}
+
+/** 处理掉一条（或全部）疑问。 */
+export async function dismissQuestion(id: string, index?: number): Promise<ReviewQuestion[]> {
+  const left = index === undefined ? [] : (await readQuestions(id)).filter((_, i) => i !== index)
+  if (left.length) await writeFile(await questionsFile(id), JSON.stringify(left), 'utf8')
+  else await rm(await questionsFile(id), { force: true })
+  await writeMeta(id, { reviewQuestions: left.length || undefined }, false)
+  return left
 }
 
 /** 不再提示这篇的复核未完成。 */
@@ -378,15 +409,18 @@ async function agentReview(id: string, markdown: string, raw: string, conf: Retu
       workdir: join(await docPath(id), '.agent'),
       signal,
       resume,
+      preferences: await preferencePrompt(),
       onProgress: (current, total, agents) => emit({ id, stage: 'reviewing', message: 'Agent 正在复核', current, total, agents, reviewOnly })
     })
     const failed = reviewed.agents.filter((x) => x.failed).length
     dlog.info(`Agent 复核 ${ms(t)}ms：${reviewed.agents.length} 个，采纳 ${reviewed.agents.filter((x) => x.accepted).length} 个，失败 ${failed} 个`)
-    return { markdown: reviewed.markdown, review: reviewed.agents as AgentStat[] | { skipped: string }, incomplete: failed > 0, pending: reviewed.pending as Pending | null | undefined }
+    const questions = mergeQuestions(...(resume ? [await readQuestions(id)] : []), reviewed.questions)
+    dlog.info(`复核留下 ${questions.length} 处疑问`)
+    return { markdown: reviewed.markdown, review: reviewed.agents as AgentStat[] | { skipped: string }, incomplete: failed > 0, pending: reviewed.pending as Pending | null | undefined, questions: questions as ReviewQuestion[] | undefined }
   } catch (e) {
     if (signal.aborted) throw e
     dlog.warn(`Agent 复核跳过：${e instanceof Error ? e.message : e}`)
-    return { markdown, review: { skipped: '复核出错' } as AgentStat[] | { skipped: string }, incomplete: true, pending: undefined as Pending | null | undefined }
+    return { markdown, review: { skipped: '复核出错' } as AgentStat[] | { skipped: string }, incomplete: true, pending: undefined as Pending | null | undefined, questions: undefined as ReviewQuestion[] | undefined }
   } finally {
     await pages?.close()
   }
@@ -419,6 +453,7 @@ async function runReview(job: ConvertJob): Promise<boolean> {
       await writeFile(file + '.bak', before, 'utf8')
       await atomicWrite(file, after)
     }
+    await writeBaseline(folder, after)
     await writeMeta(id, { stage: 'ready', reviewing: false, ...(await reviewState(id, done)) })
     emit({ id, stage: 'complete', reviewOnly: true, incomplete: done.incomplete })
     return true

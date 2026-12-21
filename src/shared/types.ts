@@ -99,6 +99,8 @@ export interface DocRecord {
   reviewIncomplete?: boolean
   /** 复核跑成的个数，如 "10/11" */
   reviewCount?: string
+  /** 复核时有几处拿不准、等用户决定 */
+  reviewQuestions?: number
   /** 正在单独重新复核 */
   reviewing?: boolean
   /** 已有译文文件（译了一部分也算） */
@@ -164,12 +166,89 @@ export interface AppInfo {
   packaged: boolean
 }
 
+/** 用户的偏好：Agent 在对话里自动记下，复核与对话都会遵守；用户可在设置里改、停用、删除。 */
+export interface Preference {
+  id: string
+  text: string
+  enabled: boolean
+  createdAt: string
+  source: 'chat' | 'manual'
+}
+
+/** 复核时 Agent 拿不准、保持原样的一处，留给用户决定 */
+export interface ReviewQuestion {
+  /** 稿子里的一小段原文，用来定位 */
+  where: string
+  question: string
+}
+
+/** 落盘的对话记录（界面状态的精简版：提议只留状态，不留整篇稿子） */
+export interface StoredChatMessage {
+  role: 'user' | 'agent'
+  text: string
+  quote?: string
+  remembered?: { preference: Preference; removed?: boolean }[]
+  proposal?: { state: 'applied' | 'discarded' | 'expired' }
+  error?: string
+}
+
+/** 从用户手改里学到的偏好 */
+export interface LearnResult {
+  learned: Preference[]
+  /** 这次看了几处手改 */
+  changes: number
+}
+
+export interface ChatRequest {
+  /** 发送时编辑器里的全文（Agent 在它的副本上改） */
+  text: string
+  /** 用户选中的内容（可选） */
+  selection?: string
+  message: string
+}
+
+export type ChatEvent =
+  | { id: string; type: 'text'; delta: string }
+  | { id: string; type: 'step'; doing: string }
+  | { id: string; type: 'remembered'; preference: Preference }
+
+export interface ChatResult {
+  reply: string
+  /** Agent 改过稿子时给出改后的全文，由用户决定是否采纳 */
+  proposal?: string
+  stopped?: string
+}
+
 export interface YiApi {
   app: {
     info(): Promise<AppInfo>
     reveal(what: 'log' | 'config'): Promise<void>
     /** 触控板双指轻点两下。 */
     onSmartZoom(listener: () => void): () => void
+  }
+  chat: {
+    send(id: string, request: ChatRequest): Promise<ChatResult>
+    cancel(id: string): Promise<void>
+    reset(id: string): Promise<void>
+    questions(id: string): Promise<ReviewQuestion[]>
+    history(id: string): Promise<StoredChatMessage[]>
+    /** 空数组表示清空 */
+    save(id: string, messages: StoredChatMessage[]): Promise<void>
+    /** 采纳了 Agent 的改动：让「用户手改了几处」的基线跟着走 */
+    adopt(id: string, before: string, after: string): Promise<void>
+    /** 相对复核结果，用户手改了几处 */
+    changes(id: string, text: string): Promise<number>
+    /** 从用户的手改里学偏好（自动记住，可在设置里删） */
+    learn(id: string, text: string): Promise<LearnResult>
+    /** 不给 index 就是全部忽略 */
+    dismissQuestion(id: string, index?: number): Promise<ReviewQuestion[]>
+    onEvent(listener: (event: ChatEvent) => void): () => void
+  }
+  memory: {
+    list(): Promise<Preference[]>
+    add(text: string): Promise<Preference[]>
+    update(id: string, patch: Partial<Pick<Preference, 'text' | 'enabled'>>): Promise<Preference[]>
+    remove(id: string): Promise<Preference[]>
   }
   settings: { get(): Promise<Settings>; set(value: Settings): Promise<Settings>; pickLibraryDir(): Promise<string | null> }
   library: {

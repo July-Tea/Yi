@@ -7,6 +7,7 @@ import { buildRows, pairFiles, restoreMathDelimiters, toRecord, toTranslatedMark
 import { getSettings } from './settings'
 import { docLogger } from './doclog'
 import { ms } from './log'
+import { preferencePrompt } from './memory'
 
 const jobs = new Map<string, AbortController>()
 const key = (id: string, file: string) => id + '/' + file
@@ -146,6 +147,7 @@ export async function start(id: string, file: string, emit: (e: TranslateEvent) 
   const t0 = performance.now()
   dlog.info(`开始翻译 ${file}：待译 ${todo.length}/${rows.filter((r) => !r.verbatim).length} 段（${indices ? '指定段落 ' + indices.join(',') : '全部未译'}），语言=${language} 模型=${settings.model}`)
   const { signal } = controller
+  const system = SYSTEM(language) + (await preferencePrompt().catch(() => ''))
   const client = new OpenAI({ apiKey: settings.apiKey, baseURL: settings.baseUrl, maxRetries: 0, timeout: 180_000 })
   const extra: Record<string, unknown> = {}
   try {
@@ -182,7 +184,7 @@ export async function start(id: string, file: string, emit: (e: TranslateEvent) 
           {
             model: settings.model,
             messages: [
-              { role: 'system', content: SYSTEM(language) },
+              { role: 'system', content: system },
               { role: 'user', content: JSON.stringify(retryNote ? { source_markdown: row.source, retry_note: retryNote } : { source_markdown: row.source }) }
             ],
             ...extra

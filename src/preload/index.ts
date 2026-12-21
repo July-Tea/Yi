@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer, webUtils } from 'electron'
-import type { ConvertEvent, MarkerEvent, TranslateEvent, YiApi } from '@shared/types'
+import type { ChatEvent, ConvertEvent, MarkerEvent, TranslateEvent, YiApi } from '@shared/types'
 
 const invoke = (channel: string, ...args: unknown[]) => ipcRenderer.invoke(channel, ...args)
 
@@ -12,6 +12,29 @@ const api: YiApi = {
       ipcRenderer.on('gesture:smartzoom', handler)
       return () => ipcRenderer.removeListener('gesture:smartzoom', handler)
     }
+  },
+  chat: {
+    send: (id, request) => invoke('chat:send', id, request),
+    cancel: (id) => invoke('chat:cancel', id),
+    reset: (id) => invoke('chat:reset', id),
+    questions: (id) => invoke('chat:questions', id),
+    history: (id) => invoke('chat:history', id),
+    save: (id, messages) => invoke('chat:save', id, messages),
+    adopt: (id, before, after) => invoke('chat:adopt', id, before, after),
+    changes: (id, text) => invoke('chat:changes', id, text),
+    learn: (id, text) => invoke('chat:learn', id, text),
+    dismissQuestion: (id, index) => invoke('chat:dismissQuestion', id, index),
+    onEvent: (listener) => {
+      const handler = (_: unknown, event: ChatEvent) => listener(event)
+      ipcRenderer.on('chat:event', handler)
+      return () => ipcRenderer.removeListener('chat:event', handler)
+    }
+  },
+  memory: {
+    list: () => invoke('memory:list'),
+    add: (text) => invoke('memory:add', text),
+    update: (id, patch) => invoke('memory:update', id, patch),
+    remove: (id) => invoke('memory:remove', id)
   },
   settings: {
     get: () => invoke('settings:get'),

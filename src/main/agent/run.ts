@@ -36,36 +36,46 @@ export type Runner = (input: RunInput) => Promise<RunResult>
 const allowedPath = (cwd: string, path: unknown, names: string[]) =>
   typeof path === 'string' && names.some((n) => path === n || path === `./${n}` || (isAbsolute(path) && path === join(cwd, n)))
 
+export const modelOf = (conf: ModelConf) => ({
+  id: conf.model,
+  name: conf.model,
+  api: 'openai-completions' as const,
+  provider: 'yi',
+  baseUrl: conf.baseUrl,
+  reasoning: false,
+  input: ['text', 'image'] as ('text' | 'image')[],
+  cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+  contextWindow: 200_000,
+  maxTokens: 16_000
+})
+
+export const streamFor = (conf: ModelConf) => (m: unknown, context: Parameters<typeof streamSimple>[1], options?: Parameters<typeof streamSimple>[2]) =>
+  streamSimple(m as ReturnType<typeof modelOf>, context, { ...options, apiKey: conf.apiKey, maxRetries: 4, timeoutMs: 240_000 })
+
+/** read 只能读 readable，edit 只能改 editable。 */
+export const pathGuard = (cwd: string, readable: string[], editable: string): NonNullable<Agent['beforeToolCall']> => async ({ toolCall, args }) => {
+  const path = (args as { path?: unknown }).path
+  if (toolCall.name === 'read' && !allowedPath(cwd, path, readable)) return { block: true, reason: `只能读取：${readable.join('、')}` }
+  if (toolCall.name === 'edit' && !allowedPath(cwd, path, [editable])) return { block: true, reason: `只能修改 ${editable}` }
+  return undefined
+}
+
+export const fileTools = (cwd: string) => [createReadTool(cwd) as AgentTool, createEditTool(cwd) as AgentTool]
+
 export const runAgent: Runner = async (input) => {
   const { conf, cwd, signal } = input
   const result: RunResult = { turns: 0, toolCalls: {} }
-  const model = {
-    id: conf.model,
-    name: conf.model,
-    api: 'openai-completions' as const,
-    provider: 'yi',
-    baseUrl: conf.baseUrl,
-    reasoning: false,
-    input: ['text', 'image'] as ('text' | 'image')[],
-    cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
-    contextWindow: 200_000,
-    maxTokens: 16_000
-  }
+  const model = modelOf(conf)
   const agent = new Agent({
-    initialState: { systemPrompt: input.system, model, tools: [createReadTool(cwd) as AgentTool, createEditTool(cwd) as AgentTool, ...input.tools] },
-    streamFn: (m, context, options) => streamSimple(m as typeof model, context, { ...options, apiKey: conf.apiKey, maxRetries: 4, timeoutMs: 240_000 }),
+    initialState: { systemPrompt: input.system, model, tools: [...fileTools(cwd), ...input.tools] },
+    streamFn: streamFor(conf),
     finishTurn: () => {
       if (result.turns + 1 < input.maxTurns) return undefined
       result.stopped = `超过 ${input.maxTurns} 轮`
       return { action: 'end' }
     }
   })
-  agent.beforeToolCall = async ({ toolCall, args }) => {
-    const path = (args as { path?: unknown }).path
-    if (toolCall.name === 'read' && !allowedPath(cwd, path, input.readable)) return { block: true, reason: `只能读取：${input.readable.join('、')}` }
-    if (toolCall.name === 'edit' && !allowedPath(cwd, path, [input.editable])) return { block: true, reason: `只能修改 ${input.editable}` }
-    return undefined
-  }
+  agent.beforeToolCall = pathGuard(cwd, input.readable, input.editable)
   agent.subscribe((event) => {
     if (event.type === 'turn_start') input.onStep?.()
     if (event.type === 'tool_execution_start') input.onStep?.(event.toolName, event.args)

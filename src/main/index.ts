@@ -2,13 +2,14 @@ import { app, BrowserWindow, dialog, ipcMain, nativeTheme, net, protocol, shell 
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
-import type { ConvertEvent, MarkerEvent, Settings, TranslateEvent } from '@shared/types'
+import type { ChatRequest, ConvertEvent, MarkerEvent, Settings, StoredChatMessage, TranslateEvent } from '@shared/types'
 import * as convert from './convert'
 import * as translator from './translator'
 import { atomicWrite, createFolder, docPath, importMarkdownFile, listDocs, moveDoc, moveFolder, removeFolder, renameDoc, renameFolder, trashDoc } from './library'
 import { appVersion, getSettings, markerHome, setSettings } from './settings'
 import { cancelInstall, installMarker, killAll as killMarker, markerStatus, uninstallMarker } from './marker'
 import { logPath, logger, ms, summarize } from './log'
+import { deletePreference, editPreference, listPreferences, rememberPreference } from './memory'
 
 // 编译缓存：第二次起启动时不必重新编译主进程代码
 try { require('node:module').enableCompileCache?.(join(app.getPath('userData'), 'v8-cache')) } catch { /* 没有缓存也能跑 */ }
@@ -83,6 +84,10 @@ const emit = (event: ConvertEvent) => {
   BrowserWindow.getAllWindows().forEach((w) => w.webContents.send('convert:event', event))
 }
 
+// 对话 Agent 依赖很重，第一次对话时才加载
+let chat: typeof import('./agent/chat') | null = null
+const loadChat = async () => (chat ??= await import('./agent/chat'))
+
 const emitTranslate = (event: TranslateEvent) =>
   BrowserWindow.getAllWindows().forEach((w) => w.webContents.send('translate:event', event))
 
@@ -90,7 +95,8 @@ const emitTranslate = (event: TranslateEvent) =>
 function handle(channel: string, fn: (event: Electron.IpcMainInvokeEvent, ...args: any[]) => unknown) {
   ipcMain.handle(channel, async (event, ...args) => {
     const t = performance.now()
-    const shown = channel === 'settings:set' ? '<settings>' : summarize(args)
+    // 设置、对话与偏好的内容不进日志
+    const shown = channel === 'settings:set' || /^chat:(send|save|adopt|changes|learn|history)$/.test(channel) || channel.startsWith('memory:') ? `<${channel}>` : summarize(args)
     try {
       const result = await fn(event, ...args)
       ipcLog.debug(`${channel} ${JSON.stringify(shown)} → ok ${ms(t)}ms`)
@@ -126,6 +132,20 @@ function registerIpc() {
     packaged: app.isPackaged
   }))
   handle('app:reveal', (_e, what: 'log' | 'config') => (what === 'log' ? shell.showItemInFolder(logPath()) : shell.openPath(app.getPath('userData'))))
+  handle('chat:send', async (_e, id: string, req: ChatRequest) => (await loadChat()).send(id, req, { busy: (d) => convert.isActive(d) || translator.isTranslating(d), emit: (event) => BrowserWindow.getAllWindows().forEach((w) => w.webContents.send('chat:event', event)) }))
+  handle('chat:cancel', (_e, id: string) => chat?.cancel(id))
+  handle('chat:reset', (_e, id: string) => chat?.reset(id))
+  handle('chat:questions', (_e, id: string) => convert.readQuestions(id))
+  handle('chat:dismissQuestion', (_e, id: string, index?: number) => convert.dismissQuestion(id, index))
+  handle('chat:history', async (_e, id: string) => (await loadChat()).history(id))
+  handle('chat:save', async (_e, id: string, messages: StoredChatMessage[]) => (await loadChat()).saveHistory(id, messages))
+  handle('chat:adopt', async (_e, id: string, before: string, after: string) => (await loadChat()).adopt(id, before, after))
+  handle('chat:changes', async (_e, id: string, text: string) => (await loadChat()).changes(id, text))
+  handle('chat:learn', async (_e, id: string, text: string) => (await loadChat()).learn(id, text, { busy: (d) => convert.isActive(d) || translator.isTranslating(d) }))
+  handle('memory:list', () => listPreferences())
+  handle('memory:add', async (_e, text: string) => (await rememberPreference(text, 'manual')).list)
+  handle('memory:update', (_e, id: string, patch: { text?: string; enabled?: boolean }) => editPreference(id, patch))
+  handle('memory:remove', (_e, id: string) => deletePreference(id))
   handle('settings:get', () => getSettings())
   handle('settings:set', (_e, value: Settings) => setSettings(value))
   handle('settings:pickLibraryDir', async () => {
@@ -145,7 +165,7 @@ function registerIpc() {
   handle('library:removeFolder', (_e, id: string) => removeFolder(id))
   handle('library:moveDoc', (_e, id: string, folder: string | null) => moveDoc(id, folder))
   handle('library:rename', (_e, id: string, title: string) => renameDoc(id, title))
-  handle('library:remove', async (_e, id: string) => { translator.cancelDoc(id, emitTranslate); await trashDoc(id) }) // 在翻译或排队的先停掉，免得往已删的文件夹里写
+  handle('library:remove', async (_e, id: string) => { translator.cancelDoc(id, emitTranslate); chat?.dispose(id); await trashDoc(id) }) // 在翻译或排队的先停掉，免得往已删的文件夹里写
   handle('library:reveal', async (_e, id: string) => shell.showItemInFolder(await docPath(id)))
   handle('library:importMarkdown', async () => {
     const r = await dialog.showOpenDialog({ properties: ['openFile'], filters: [{ name: 'Markdown', extensions: ['md', 'markdown'] }] })
