@@ -1,9 +1,10 @@
 import { useEffect, useMemo, useState, type CSSProperties, type ReactNode } from 'react'
 import { useTheme } from 'next-themes'
 import { toast } from 'sonner'
-import { BookOpen, Check, Info, SlidersHorizontal, Waypoints, X } from 'lucide-react'
+import { BookOpen, Check, Info, Sparkles, SlidersHorizontal, Waypoints, X } from 'lucide-react'
 import type { AppInfo, Settings } from '@shared/types'
 import { ReadingSettings } from '@/components/reading-settings'
+import { PreferenceSettings } from '@/components/preference-settings'
 import { ExtractSettings } from '@/components/marker-settings'
 import logo from '../../../../logo/logo.svg'
 import { cn } from '@/lib/utils'
@@ -16,7 +17,7 @@ import { Switch } from '@/components/ui/switch'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 
-type Section = 'general' | 'reading' | 'services' | 'about'
+type Section = 'general' | 'reading' | 'services' | 'memory' | 'about'
 const languages = ['简体中文', '繁體中文', 'English', '日本語', '한국어', 'Français', 'Deutsch', 'Español']
 
 /* ── 版式：分组列表。组标题在上，组内每行「说明在左，控件在右」，行与行之间一条细线 ── */
@@ -175,6 +176,7 @@ export function SettingsDialog({ open, onOpenChange }: { open: boolean; onOpenCh
             {nav('general', '通用', SlidersHorizontal)}
             {nav('services', '服务', Waypoints)}
             {nav('reading', '阅读', BookOpen)}
+            {nav('memory', '偏好', Sparkles)}
             <div className="flex-1" />
             {nav('about', '关于', Info)}
           </TabsList>
@@ -182,7 +184,7 @@ export function SettingsDialog({ open, onOpenChange }: { open: boolean; onOpenCh
           <div className="flex h-full min-h-0 min-w-0 flex-1 flex-col">
             {/* 固定标题栏：与左侧「设置」同一条 48px 横带，关闭按钮垂直居中，不随内容滚动 */}
             <header className="flex h-12 shrink-0 items-center justify-between border-b pr-3 pl-8">
-              <h3 className="text-sm font-semibold">{{ general: '通用', reading: '阅读', services: '服务', about: '关于' }[section]}</h3>
+              <h3 className="text-sm font-semibold">{{ general: '通用', reading: '阅读', services: '服务', memory: '偏好', about: '关于' }[section]}</h3>
               <DialogClose asChild>
                 <Button variant="ghost" size="icon" className="text-muted-foreground hover:text-foreground size-7" aria-label="关闭设置" title="关闭（Esc）"><X className="size-4" /></Button>
               </DialogClose>
@@ -231,6 +233,8 @@ export function SettingsDialog({ open, onOpenChange }: { open: boolean; onOpenCh
                 )}
 
                 {section === 'reading' && <ReadingSettings />}
+
+                {section === 'memory' && <PreferenceSettings />}
 
                 {section === 'services' && (
                   <>
