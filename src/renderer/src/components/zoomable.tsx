@@ -15,6 +15,22 @@ const SMART = { max: 2.5, ms: 220 }
 const PAD = 16
 
 type Span = { l: number; r: number }
+type TextAnchor = { range: Range; fraction: number; y: number }
+
+/** 浏览器提交 CSS zoom 后会重新取整行高，长文里不能用整篇高度按比例推算行的位置。 */
+function textAnchorAt(stage: HTMLElement, x: number, y: number): TextAnchor | undefined {
+  const caret = document.caretRangeFromPoint(x, y)
+  if (!caret || !(caret.startContainer instanceof Text) || !stage.contains(caret.startContainer)) return
+  const text = caret.startContainer
+  if (!text.length) return
+  const offset = Math.min(caret.startOffset, text.length - 1)
+  caret.setStart(text, offset)
+  caret.setEnd(text, offset + 1)
+  const rect = caret.getBoundingClientRect()
+  if (rect.height && y >= rect.top && y <= rect.bottom) {
+    return { range: caret, fraction: (y - rect.top) / rect.height, y }
+  }
+}
 
 /** 某些元素在版面里横向占的范围（倍率为 1 时的坐标，从版面左缘算起）。 */
 function spanOf(stage: HTMLElement, el: Element, zoom: number): Span | null {
@@ -81,7 +97,7 @@ export function Zoomable({ zoom: { zoom, setZoom }, memory, ref, className, expa
   const frame = useRef<HTMLDivElement>(null)
   // px：指尖下那一点在版面里的横坐标（倍率为 1）
   const gesture = useRef<{ scale: number; px: number; oy: number; cx: number; cy: number; x: number; timer?: number } | null>(null)
-  const anchor = useRef<{ px: number; oy: number; cx: number; cy: number; x?: number; range?: Span | null; viewportWidth?: number } | null>(null)
+  const anchor = useRef<{ px: number; oy: number; cx: number; cy: number; x?: number; range?: Span | null; viewportWidth?: number; text?: TextAnchor } | null>(null)
   // 智能缩放指定的横向范围
   const focus = useRef<Span | null>(null)
   // 挂载时就可能带着倍率（切页签、切联动），宽度要在第一帧之前量好
@@ -156,6 +172,7 @@ export function Zoomable({ zoom: { zoom, setZoom }, memory, ref, className, expa
       if (to < 1.04) to = 1
       if (to === from) return
       const s = to / from
+      const text = textAnchorAt(content, x, y)
       // 纵向让指尖下的内容留在原处
       const top = Math.min(Math.max(0, (el.scrollTop + cy) * s - cy), Math.max(0, el.scrollHeight * s - el.clientHeight))
       // 排版宽度在放大时固定，倍率提交前就能量好横向范围。
@@ -168,7 +185,7 @@ export function Zoomable({ zoom: { zoom, setZoom }, memory, ref, className, expa
         openingRef.current = false
         delete el.dataset.zoomOpening
         focus.current = to === 1 ? null : span
-        anchor.current = { px: 0, oy: top, cx: 0, cy: 0, range, viewportWidth }
+        anchor.current = { px: 0, oy: top, cx: 0, cy: 0, range, viewportWidth, text }
         flushSync(() => setZoom(to))
       }
       if (immediate) return commit()
@@ -240,7 +257,10 @@ export function Zoomable({ zoom: { zoom, setZoom }, memory, ref, className, expa
     const { px, oy, cx, cy, x } = a ?? { px: el.scrollLeft / before, oy: el.scrollTop, cx: 0, cy: 0, x: undefined }
     // 捏合让这一栏铺开后，指尖相对可视区左缘的距离变了
     el.scrollLeft = span && zoom !== 1 ? centered : shift + px * zoom - (x === undefined ? cx : x - el.getBoundingClientRect().left)
-    el.scrollTop = a?.viewportWidth !== undefined ? oy : oy * ratio - cy
+    const text = a?.text
+    const line = text && content.contains(text.range.startContainer) ? text.range.getBoundingClientRect() : null
+    el.scrollTop = text && line?.height ? el.scrollTop + line.top + line.height * text.fraction - text.y
+      : a?.viewportWidth !== undefined ? oy : oy * ratio - cy
   }, [zoom, view])
 
   // 复位（⌘0、点百分比、别的栏复位）后忘掉智能缩放的状态

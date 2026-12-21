@@ -30,7 +30,7 @@ const rawTable = '<table><caption>原始 HTML 表格</caption><tbody><tr><td>一
 const htmlFence = String.fromCharCode(96).repeat(3)
 const fencedTable = [htmlFence + 'html', rawTable.replace('原始 HTML 表格', '围栏 HTML 表格'), htmlFence].join('\n')
 const plainFence = [htmlFence + 'text', '普通代码示例', htmlFence].join('\n')
-writeFileSync(join(lib, 'doc2', 'in.md'), [...filler(3), rawTable, fencedTable, plainFence].join('\n\n') + '\n')
+writeFileSync(join(lib, 'doc2', 'in.md'), [...filler(3), rawTable, fencedTable, plainFence, ...filler(600)].join('\n\n') + '\n')
 writeFileSync(join(lib, 'doc2', 'document.json'), JSON.stringify({ title: 'Plain', stage: 'ready', updated: new Date(0).toISOString() }))
 writeFileSync(join(data, '.env'), `LIBRARY_DIR="${lib}"\n`)
 
@@ -440,6 +440,24 @@ const preview = page.locator(PREVIEW)
 await preview.locator('table caption').filter({ hasText: '原始 HTML 表格' }).waitFor()
 await preview.locator('table caption').filter({ hasText: '围栏 HTML 表格' }).waitFor()
 await preview.locator('pre code').filter({ hasText: '普通代码示例' }).waitFor()
+
+// 长文后半段，缩放提交时指针下的同一行应留在原处。
+const deepParagraph = preview.locator('.reading p').filter({ hasText: 'Paragraph 500 of this section' })
+await deepParagraph.scrollIntoViewIfNeeded()
+const lineY = () => deepParagraph.evaluate((p) => {
+  const range = document.createRange()
+  range.setStart(p.firstChild, 0)
+  range.setEnd(p.firstChild, 1)
+  const line = range.getBoundingClientRect()
+  return line.top + line.height / 2
+})
+const yBefore = await lineY()
+await page.mouse.move((await deepParagraph.boundingBox()).x + 20, yBefore)
+await smart()
+await page.getByRole('button', { name: '恢复原大小' }).waitFor()
+const yAfter = await lineY()
+assert.ok(Math.abs(yAfter - yBefore) < 3, '长文智能缩放纵向跳动 ' + (yAfter - yBefore) + 'px')
+await page.keyboard.press('Meta+0')
 
 await open()
 for (const mode of ['预览', '编辑', '原文', '翻译']) {
