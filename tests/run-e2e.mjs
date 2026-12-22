@@ -16,6 +16,7 @@ const jobs = [
   ['sidebar', 'tests/e2e-sidebar.mjs'],
   ['search', 'tests/e2e-search.mjs'],
   ['errors', 'tests/e2e-errors.mjs'],
+  ['pdf-resize', 'tests/e2e-pdf-resize.mjs'],
   ['export', 'tests/e2e-export.mjs'],
   ['pdf-location', 'tests/e2e-pdf-location.mjs'],
   ['pi-workflow', 'tests/e2e-pi-workflow.mjs']

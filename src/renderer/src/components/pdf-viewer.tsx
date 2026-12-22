@@ -21,6 +21,9 @@ const MIN = 0.3
 const MAX = 5
 const SETTLE_MS = 140 // 手停下多久后，按最终倍率重绘一次
 
+/** 适合宽度时的页宽：两边各留 24 */
+const pageWidth = (box: number) => Math.max(1, box - 48)
+
 /** 一页 PDF 里，横坐标 x 所在那一栏文字的左右边界（跨栏的标题行不参与）。 */
 function textColumn(page: Element | null, x: number): { l: number; r: number } | null {
   if (!page) return null
@@ -100,20 +103,61 @@ export function PdfViewer({ docId, onPdf, onLocation, destination }: {
   // pdf.js 会接管并清空传入的缓冲区，所以每次给它一份拷贝
   const file = useMemo(() => (data ? { data: data.slice() } : null), [data])
 
+  // 宽度变化时页面跟着缩放、变矮变高：记住视口顶上是哪一页的什么位置，每次都对回去
+  const held = useRef<{ page: HTMLElement; y: number; x: number; top: number; left: number } | null>(null)
+  const hold = useCallback(() => {
+    const el = scroller.current
+    if (!el) return
+    // 上次对好之后没再滚动过：沿用同一处，来回开合也不会一点点跑偏
+    const h = held.current
+    if (h?.page.isConnected && Math.abs(el.scrollTop - h.top) < 1 && Math.abs(el.scrollLeft - h.left) < 1) return
+    held.current = null
+    const view = el.getBoundingClientRect()
+    for (const page of el.querySelectorAll<HTMLElement>('[data-page]')) {
+      const r = page.getBoundingClientRect()
+      if (r.bottom <= view.top + 1) continue
+      held.current = { page, y: (view.top - r.top) / r.height, x: (view.left + el.clientWidth / 2 - r.left) / r.width, top: el.scrollTop, left: el.scrollLeft }
+      return
+    }
+  }, [])
+  const putBack = useCallback(() => {
+    const el = scroller.current
+    const h = held.current
+    if (!el || !h?.page.isConnected) return
+    const view = el.getBoundingClientRect()
+    const r = h.page.getBoundingClientRect()
+    if (h.top >= 1) el.scrollTop += r.top + h.y * r.height - view.top // 本来就在最开头的，留在最开头
+    el.scrollLeft += r.left + h.x * r.width - view.left - el.clientWidth / 2
+    h.top = el.scrollTop
+    h.left = el.scrollLeft
+  }, [])
+
+  const shown = useRef(0) // 页面眼下是按多宽的阅览区渲染的
   useEffect(() => {
     const el = scroller.current
     if (!el) return
-    let shown = 0
-    const settle = () => { shown = el.clientWidth; if (stage.current) stage.current.style.zoom = ''; setBox(shown) }
+    const settle = () => {
+      if (el.clientWidth !== shown.current) { hold(); setBox(el.clientWidth) } // 渲染好后在下面的 layout effect 里收尾
+      else if (stage.current?.style.zoom) { hold(); stage.current.style.zoom = ''; putBack() }
+    }
     // 侧栏滑动时先按比例缩放现有画面，停稳后才重新渲染
     const ro = new ResizeObserver(() => {
-      if (isSliding() && shown && stage.current) stage.current.style.zoom = String(el.clientWidth / shown)
-      else settle()
+      if (!isSliding() || !shown.current || !stage.current) return settle()
+      hold()
+      stage.current.style.zoom = String(pageWidth(el.clientWidth) / pageWidth(shown.current))
+      putBack()
     })
     ro.observe(el)
     window.addEventListener(SLID, settle)
     return () => { ro.disconnect(); window.removeEventListener(SLID, settle) }
-  }, [])
+  }, [hold, putBack])
+  useLayoutEffect(() => {
+    shown.current = box
+    if (stage.current) stage.current.style.zoom = ''
+    putBack()
+  }, [box, putBack])
+  // 倍率或页面尺寸变了，同样的滚动位置已不是同一处
+  useLayoutEffect(() => { held.current = null }, [zoom, ratio, ratios, docId])
 
   const commit = useCallback(() => {
     const g = gesture.current
@@ -219,7 +263,7 @@ export function PdfViewer({ docId, onPdf, onLocation, destination }: {
     return () => { stop(); window.clearTimeout(timer) }
   }, [destination, geometryReady, pages])
 
-  const width = Math.max(240, Math.round((box - 48) * zoom))
+  const width = Math.max(240, Math.round(pageWidth(box) * zoom))
   const step = (d: number) => setZoom((z) => Math.min(MAX, Math.max(MIN, Math.round((z + d) * 10) / 10)))
 
   return (
