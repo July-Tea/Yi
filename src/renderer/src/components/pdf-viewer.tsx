@@ -108,15 +108,20 @@ export function PdfViewer({ docId, onPdf, onLocation, destination }: {
   const hold = useCallback(() => {
     const el = scroller.current
     if (!el) return
+    const view = el.getBoundingClientRect()
+    const middle = (r: DOMRect) => (view.left + el.clientWidth / 2 - r.left) / r.width
     // 上次对好之后没再滚动过：沿用同一处，来回开合也不会一点点跑偏
     const h = held.current
-    if (h?.page.isConnected && Math.abs(el.scrollTop - h.top) < 1 && Math.abs(el.scrollLeft - h.left) < 1) return
+    if (h?.page.isConnected && Math.abs(el.scrollTop - h.top) < 1) {
+      // 滑动时阅览区变宽，浏览器会把横向位置夹回来几像素，不算滚动
+      if (!isSliding() && Math.abs(el.scrollLeft - h.left) >= 1) { h.x = middle(h.page.getBoundingClientRect()); h.left = el.scrollLeft }
+      return
+    }
     held.current = null
-    const view = el.getBoundingClientRect()
     for (const page of el.querySelectorAll<HTMLElement>('[data-page]')) {
       const r = page.getBoundingClientRect()
       if (r.bottom <= view.top + 1) continue
-      held.current = { page, y: (view.top - r.top) / r.height, x: (view.left + el.clientWidth / 2 - r.left) / r.width, top: el.scrollTop, left: el.scrollLeft }
+      held.current = { page, y: (view.top - r.top) / r.height, x: middle(r), top: el.scrollTop, left: el.scrollLeft }
       return
     }
   }, [])

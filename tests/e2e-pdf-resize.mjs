@@ -84,10 +84,12 @@ try {
   expect('收起右侧栏', await during(agent))
   expect('来回快点', await during(async () => { await agent(); await page.waitForTimeout(150); await agent(); await page.waitForTimeout(500); await agent() }, 1500))
   await during(agent)
-  if (Math.abs((await read()).at - start.at) * start.h > 2) fails.push('几次开合后没有回到原处')
+  if (Math.abs((await read()).at - start.at) * start.h > 1) fails.push('几次开合后没有回到原处')
   await app.evaluate(({ BrowserWindow }) => { const w = BrowserWindow.getAllWindows()[0], [x, y] = w.getSize(); w.setSize(x - 160, y) })
   await page.waitForTimeout(600)
-  if (Math.abs((await read()).at - start.at) * start.h > 2) fails.push('改窗口大小后偏移')
+  const resized = await read()
+  console.log(`改窗口大小：第 ${start.at.toFixed(4)} → ${resized.at.toFixed(4)} 页，页宽 ${resized.w}，偏移 ${((resized.at - start.at) * resized.h).toFixed(2)}px`)
+  if (Math.abs(resized.at - start.at) * start.h > 2) fails.push('改窗口大小后偏移')
 
   // 放大后横向也停在原处
   for (let i = 0; i < 5; i++) await page.locator('button[aria-label="放大"]').click()

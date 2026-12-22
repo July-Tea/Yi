@@ -154,8 +154,9 @@ export function Zoomable({ zoom: { zoom, setZoom }, ref, className, expandable, 
       const content = stage.current!
       const from = level.current
       const target = e.target as Element
-      const block = from === 1 ? target.closest('img, table, pre, .katex-display, p, li, blockquote, h1, h2, h3, h4, .reading')
-        ?? target.closest('[data-col]')?.querySelector('.reading') ?? content.querySelector('.reading-column > .reading') : null
+      // .yi-row-cm 是光标所在、正在编辑的那一段；指在段落边上的留白时认那一段
+      const block = from === 1 ? target.closest('img, table, pre, .katex-display, p, li, blockquote, h1, h2, h3, h4, .reading, .yi-row-cm')
+        ?? target.closest('[data-col]')?.querySelector('.reading') ?? target.closest('[data-src]') ?? content.querySelector('.reading-column > .reading') : null
       if (from === 1 && !block) return
       const immediate = matchMedia('(prefers-reduced-motion: reduce)').matches
       const box = el.getBoundingClientRect()
