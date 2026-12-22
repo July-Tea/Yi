@@ -3,9 +3,10 @@ import { app, BrowserWindow, dialog, ipcMain, nativeTheme, net, protocol, shell 
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
-import type { ChatEvent, ChatRequest, ConvertEvent, MarkerEvent, Settings, StoredChatMessage, TranslateEvent } from '@shared/types'
+import type { ChatEvent, ChatRequest, ConvertEvent, ExportKind, MarkerEvent, Settings, StoredChatMessage, TranslateEvent } from '@shared/types'
 import * as convert from './convert'
 import * as translator from './translator'
+import { defaultName, exportAll, exportText, exportTo } from './export'
 import { atomicWrite, createFolder, docPath, importMarkdownFile, listDocs, moveDoc, moveFolder, removeFolder, renameDoc, renameFolder, trashDoc } from './library'
 import { appVersion, getSettings, markerHome, setSettings } from './settings'
 import { cancelInstall, installMarker, killAll as killMarker, markerStatus, uninstallMarker } from './marker'
@@ -178,6 +179,24 @@ function registerIpc() {
     const r = await dialog.showOpenDialog({ properties: ['openDirectory', 'createDirectory'], title: '选择文档库位置' })
     return r.canceled ? null : r.filePaths[0]
   })
+
+  // 写到哪里只由保存框决定，不接受界面传来的路径
+  let exported = ''
+  handle('export:text', (_e, id: string, file: string, kind: ExportKind) => exportText(id, file, kind))
+  handle('export:save', async (_e, docs: { id: string; file: string }[], kind: ExportKind) => {
+    if (docs.length === 1) {
+      const r = await dialog.showSaveDialog({ defaultPath: await defaultName(docs[0].id, kind), filters: [{ name: 'Markdown', extensions: ['md'] }] })
+      if (r.canceled || !r.filePath) return null
+      exported = r.filePath
+      return [await exportTo(r.filePath, docs[0].id, docs[0].file, kind)]
+    }
+    const r = await dialog.showOpenDialog({ properties: ['openDirectory', 'createDirectory'], buttonLabel: '导出到这里' })
+    if (r.canceled || !r.filePaths[0]) return null
+    const done = await exportAll(r.filePaths[0], docs, kind)
+    exported = done[0]?.path ?? ''
+    return done
+  })
+  handle('export:reveal', () => { if (exported) shell.showItemInFolder(exported) })
 
   handle('library:list', () => listDocs(convert.isActive, translator.isTranslating))
   handle('library:read', async (_e, id: string, file: string) => readFile(await docPath(id, file), 'utf8'))

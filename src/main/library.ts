@@ -68,7 +68,7 @@ export function firstHeading(markdown: string): string | undefined {
   return /^#[ \t]+(.+)$/m.exec(markdown)?.[1].trim()
 }
 
-const rank = (f: string) => (f.endsWith('_cleaned.md') ? 0 : f.endsWith('_source.md') ? 1 : f.endsWith('.partial.md') ? 3 : 2)
+const rank = (f: string) => (f.endsWith('_cleaned.md') ? 0 : f.endsWith('_source.md') ? 1 : f.endsWith('.partial.md') ? 4 : f.endsWith('_translated.md') ? 3 : 2) // 译文不能排到导入的稿子前面
 
 export async function listDocs(isActive: (id: string) => boolean, isTranslating: (id: string) => boolean = () => false): Promise<LibraryState> {
   const root = await libraryDir()

@@ -1,3 +1,4 @@
+import { isSliding, SLID } from '@/lib/slide'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Document, Page, pdfjs } from 'react-pdf'
 import workerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url'
@@ -102,9 +103,16 @@ export function PdfViewer({ docId, onPdf, onLocation, destination }: {
   useEffect(() => {
     const el = scroller.current
     if (!el) return
-    const ro = new ResizeObserver(([e]) => setBox(e.contentRect.width))
+    let shown = 0
+    const settle = () => { shown = el.clientWidth; if (stage.current) stage.current.style.zoom = ''; setBox(shown) }
+    // 侧栏滑动时先按比例缩放现有画面，停稳后才重新渲染
+    const ro = new ResizeObserver(() => {
+      if (isSliding() && shown && stage.current) stage.current.style.zoom = String(el.clientWidth / shown)
+      else settle()
+    })
     ro.observe(el)
-    return () => ro.disconnect()
+    window.addEventListener(SLID, settle)
+    return () => { ro.disconnect(); window.removeEventListener(SLID, settle) }
   }, [])
 
   const commit = useCallback(() => {

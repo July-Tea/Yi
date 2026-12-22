@@ -156,6 +156,16 @@ export interface PairState {
   running: boolean
 }
 
+/** 导出哪一种：原文、译文 */
+export type ExportKind = 'source' | 'translated'
+export interface ExportResult {
+  path: string
+  /** 没翻译、用原文顶上的段数 */
+  missing: number
+  /** 没复制成的图片数 */
+  lost: number
+}
+
 export type TranslateEvent =
   | { id: string; file: string; type: 'row'; row: Pick<PairRow, 'index' | 'status' | 'translation' | 'error' | 'manual'> }
   | { id: string; file: string; type: 'end'; cancelled: boolean; saveError?: string; failed?: number }
@@ -318,6 +328,13 @@ export interface YiApi {
     remove(id: string): Promise<void>
     reveal(id: string): Promise<void>
     importMarkdown(): Promise<string | null>
+  }
+  export: {
+    text(id: string, file: string, kind: ExportKind): Promise<{ text: string; missing: number }>
+    /** 弹出保存框写成文件（多篇则选文件夹）；取消返回 null */
+    save(docs: { id: string; file: string }[], kind: ExportKind): Promise<ExportResult[] | null>
+    /** 在访达中显示刚导出的文件 */
+    reveal(): Promise<void>
   }
   convert: {
     pickPdfs(): Promise<string[]>

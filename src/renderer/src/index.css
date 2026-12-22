@@ -290,3 +290,10 @@
 [data-selecting="a"] [data-col="b"], [data-selecting="b"] [data-col="a"] { user-select: none; -webkit-user-select: none; }
 *::-webkit-scrollbar { display: none; width: 0; height: 0; }
 [data-slot="scroll-area-scrollbar"] { display: none !important; }
+
+/* ── 侧栏开合：见 lib/slide.ts ── 滑动期间侧栏的面板宽 0，内容溢出来显示，由正文的边距让出位置 */
+:root[data-slide-left] :is(#sidebar-panel, #sidebar-panel > *), :root[data-slide-agent] :is(#agent-panel, #agent-panel > *) { overflow: visible !important; }
+:root[data-slide-left] [data-sidebar-box] { visibility: visible; }
+:root[data-slide-left] #sidebar-resize, :root[data-slide-agent] #agent-resize { opacity: 0; }
+:root[data-slide-left] [data-main], :root[data-slide-agent] [data-agent-box] { box-shadow: -1px 0 0 var(--border); }
+:root[data-slide-left] [data-header-toggle] { display: block; overflow: hidden; }

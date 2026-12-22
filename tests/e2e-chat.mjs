@@ -139,6 +139,19 @@ await panel().waitFor({ state: 'detached' })
 await chatToggle.click()
 await panel().waitFor(); await wait(400)
 assert.ok(Math.abs((await panel().boundingBox()).width - resizedWidth) <= 1, '收起停稳后再打开会恢复宽度')
+// 开合时正文宽度连续变化（文字跟着换行），不是一步跳到最终排版；停稳后不留痕迹
+for (const name of ['Agent 对话', '目录', '收起侧边栏（⌘B）', '展开侧边栏（⌘B）', 'Agent 对话', '目录']) {
+  const widths = await page.evaluate(async (label) => {
+    const body = document.querySelector('[data-doc-body]'), out = [body.getBoundingClientRect().width]
+    document.querySelector(`button[aria-label="${label}"]:not([inert] *)`).click()
+    for (const end = performance.now() + 700; performance.now() < end; ) { await new Promise(requestAnimationFrame); out.push(body.getBoundingClientRect().width) }
+    return out
+  }, name)
+  const total = Math.abs(widths.at(-1) - widths[0]), steps = widths.slice(1).map((w, i) => Math.abs(w - widths[i]))
+  assert(total > 100, `${name}：正文宽度应改变`)
+  assert(steps.filter((s) => s > 0.5).length >= 8 && Math.max(...steps) < total * 0.4, `${name}：应逐步变化，最大一步 ${Math.max(...steps)} / ${total}`)
+  assert.equal(await page.evaluate(() => [...document.documentElement.attributes].some((a) => a.name.startsWith('data-slide')) || !!document.querySelector('[style*="content-visibility: hidden"]')), false, `${name}：停稳后应还原`)
+}
 // 滑到一半反复点：最后停在开着，宽度不变
 for (let i = 0; i < 4; i++) { await chatToggle.click(); await wait(60) }
 await wait(400)

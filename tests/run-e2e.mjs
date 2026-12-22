@@ -11,6 +11,7 @@ const jobs = [
   ...['1', '2', '3'].map((n) => [`reading-${n}`, 'tests/e2e-reading.mjs', { PART: n }]),
   ['chat', 'tests/e2e-chat.mjs'],
   ['sidebar', 'tests/e2e-sidebar.mjs'],
+  ['export', 'tests/e2e-export.mjs'],
   ['pdf-location', 'tests/e2e-pdf-location.mjs'],
   ['pi-workflow', 'tests/e2e-pi-workflow.mjs']
 ]

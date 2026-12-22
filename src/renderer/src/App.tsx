@@ -12,7 +12,7 @@ import { DeleteDialog, DeleteFolderDialog, NameDialog, type NameRequest } from '
 import { DocumentView } from '@/components/document-view'
 import { useReadingKeys } from '@/hooks/use-reading-keys'
 import { Button } from '@/components/ui/button'
-import { slide } from '@/lib/slide'
+import { isSliding, useSlide } from '@/lib/slide'
 import { reorder } from '@shared/tree'
 import { cn } from '@/lib/utils'
 import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from '@/components/ui/resizable'
@@ -50,44 +50,56 @@ export default function App() {
   useEffect(() => localStorage.setItem('yi.chat', String(chat)), [chat])
   const [chatSlot, setChatSlot] = useState<HTMLElement | null>(null)
   const chatPanel = usePanelRef()
-  // 这一栏一直在，收起时宽 0；里面的对话滑出窗口后才卸载
+  // 这一栏一直在，收起时宽 0；里面的对话滑出去以后才卸载
   const [chatMounted, setChatMounted] = useState(chat)
-  const chatBox = useRef<HTMLDivElement>(null)
-  const chatRun = useRef<Animation | null>(null)
-  const showChat = (open: boolean) => {
-    const box = chatBox.current
-    const panel = chatPanel.current
-    if (!box || !panel) return
-    // 滑到一半又点：从眼下的位置接着滑
-    const seen = box.getBoundingClientRect().left
-    chatRun.current?.cancel()
-    if (!open) box.style.width = `${box.offsetWidth}px`
-    flushSync(() => { setChat(open); if (open) setChatMounted(true) })
-    const width = open ? savedChatWidth() : 0
-    if (open) { panel.resize(width); box.style.width = '' } else panel.collapse()
-    // 新宽度要等这次点击处理完才落到版面上，这里量不到，直接算停稳后的位置
-    const run = chatRun.current = slide(box, seen - (window.innerWidth - width))
-    if (open) return
-    if (run) run.onfinish = () => setChatMounted(false)
-    else setChatMounted(false)
-  }
+  const docBox = useRef<HTMLDivElement>(null)
+  const chatWidth = useRef(0)
+  const showChat = useSlide('agent', chat, {
+    begin: (open, fresh) => {
+      if (fresh) chatWidth.current = open ? savedChatWidth() : chatPanel.current?.getSize().inPixels ?? 0
+      flushSync(() => { setChat(open); if (open) setChatMounted(true) })
+      flushSync(() => chatPanel.current?.collapse())
+    },
+    frame: (p) => {
+      const w = chatWidth.current
+      if (docBox.current) docBox.current.style.marginRight = `${p * w}px`
+      if (chatSlot) Object.assign(chatSlot.style, { width: `${w}px`, marginLeft: `${-p * w}px` })
+    },
+    end: (open) => {
+      flushSync(() => { if (open) chatPanel.current?.resize(chatWidth.current); else setChatMounted(false) })
+      if (docBox.current) docBox.current.style.marginRight = ''
+      if (chatSlot) chatSlot.style.width = chatSlot.style.marginLeft = ''
+    }
+  })
   const [sidebarOpen, setSidebarOpen] = useState(() => localStorage.getItem(SIDEBAR_OPEN_KEY) !== 'false')
   useEffect(() => localStorage.setItem(SIDEBAR_OPEN_KEY, String(sidebarOpen)), [sidebarOpen])
   const [sidebarStart] = useState(() => (sidebarOpen ? savedWidth() : 0))
   const sidebarPanel = usePanelRef()
-  const mainPanel = useRef<HTMLDivElement>(null)
-  /** 排版变好以后，让正文整块滑过去盖住（或让出）侧边栏。开合状态由面板的 onResize 回报，拖到底收起也走那里。 */
-  const showSidebar = useCallback((open: boolean) => {
-    const panel = sidebarPanel.current
-    if (!panel || open !== panel.isCollapsed()) return
-    const width = open ? savedWidth() : panel.getSize().inPixels
-    if (open) panel.resize(width)
-    else {
-      flushSync(() => setSidebarOpen(false)) // 先把侧边栏内容定在原宽，否则条目的布局动画会从 0 宽算起、被压扁
-      panel.collapse()
+  const sidebarBox = useRef<HTMLDivElement>(null)
+  const header = useRef<HTMLElement>(null)
+  const headerToggle = useRef<HTMLDivElement>(null)
+  const sidebarWidth = useRef(0)
+  /** 拖到底收起不走这里，由面板的 onResize 回报。 */
+  const showSidebar = useSlide('left', sidebarOpen, {
+    begin: (open, fresh) => {
+      if (fresh) sidebarWidth.current = open ? savedWidth() : sidebarPanel.current?.getSize().inPixels ?? 0
+      flushSync(() => setSidebarOpen(open))
+      flushSync(() => sidebarPanel.current?.collapse())
+      sidebarBox.current!.style.width = `${sidebarWidth.current}px`
+    },
+    frame: (p) => {
+      const left = p * sidebarWidth.current
+      mainBox.current!.style.marginLeft = `${left}px`
+      header.current!.style.paddingLeft = `${Math.max(12, 80 - left)}px` // 始终让开窗口的红绿灯
+      Object.assign(headerToggle.current!.style, { width: `${32 * (1 - p)}px`, marginRight: `${-8 * p}px`, opacity: String(1 - p) })
+    },
+    end: (open) => {
+      if (open) flushSync(() => sidebarPanel.current?.resize(sidebarWidth.current))
+      sidebarBox.current!.style.width = open ? '' : `${savedWidth()}px`
+      mainBox.current!.style.marginLeft = header.current!.style.paddingLeft = ''
+      Object.assign(headerToggle.current!.style, { width: '', marginRight: '', opacity: '' })
     }
-    slide(mainPanel.current, open ? -width : width)
-  }, [sidebarPanel])
+  })
   // 复核时拿不准的处数；在对话里处理掉后先用本地的数，库列表刷新后再以它为准
   const [asked, setAsked] = useState<number | undefined>()
   useReadingKeys(useCallback(() => setSettingsOpen(true), []))
@@ -203,7 +215,7 @@ export default function App() {
   useEffect(() => setAsked(undefined), [active?.id, active?.reviewQuestions])
   const questions = asked ?? active?.reviewQuestions ?? 0
 
-  const { getRootProps, isDragActive } = useDropzone({
+  const { getRootProps, isDragActive, rootRef: mainBox } = useDropzone({
     accept: { 'application/pdf': ['.pdf'] }, noClick: true, noKeyboard: true, multiple: true,
     onDrop: (files) => void startConversion(files.map((f) => window.yi.pathForFile(f))),
     onDropRejected: () => toast.error('只支持 PDF 文件')
@@ -215,9 +227,9 @@ export default function App() {
         const width = Math.round(sidebarPanel.current?.getSize().inPixels ?? 0)
         if (isUserInteraction && width) localStorage.setItem(SIDEBAR_KEY, String(width))
       }}>
-      <ResizablePanel id="sidebar" panelRef={sidebarPanel} defaultSize={sidebarStart} minSize={SIDEBAR_MIN} maxSize={SIDEBAR_MAX} collapsible collapsedSize={0} groupResizeBehavior="preserve-pixel-size" onResize={(size) => setSidebarOpen(size.inPixels > 0)} style={{ overflow: sidebarOpen ? 'hidden' : 'visible' }}>
-      {/* 收起后保持原宽留在正文底下，等正文盖过来再隐藏 */}
-      <div inert={!sidebarOpen} className={cn('isolate h-full', !sidebarOpen && 'invisible [transition:visibility_0s_200ms]')} style={{ minWidth: SIDEBAR_MIN, width: sidebarOpen ? undefined : savedWidth() }}>
+      <ResizablePanel id="sidebar-panel" panelRef={sidebarPanel} defaultSize={sidebarStart} minSize={SIDEBAR_MIN} maxSize={SIDEBAR_MAX} collapsible collapsedSize={0} groupResizeBehavior="preserve-pixel-size" onResize={(size) => { if (!isSliding()) setSidebarOpen(size.inPixels > 0) }} style={{ overflow: 'hidden' }}>
+      {/* 收起后内容保持原宽：再展开时不必重排 */}
+      <div ref={sidebarBox} data-sidebar-box="" inert={!sidebarOpen} className={cn('h-full', !sidebarOpen && 'invisible')} style={{ minWidth: SIDEBAR_MIN, width: sidebarOpen ? undefined : savedWidth() }}>
       <AppSidebar
         docs={docs} folders={folders} order={order} activeId={activeId} onSelect={setActiveId} onImportPdf={importPdf} onImportMarkdown={importMarkdown}
         onOpenSettings={() => setSettingsOpen(true)} onRename={renameDoc} onDelete={setDeleting} onReview={reviewDocs} onTranslate={translateDocs} onStopTranslate={stopTranslate} onDismissReview={dismissReview}
@@ -225,11 +237,11 @@ export default function App() {
       />
       </div>
       </ResizablePanel>
-      <ResizableHandle aria-label="调整侧边栏宽度" className={cn(!sidebarOpen && 'bg-transparent')} />
-      <ResizablePanel id="main" elementRef={mainPanel} minSize={480}>
-      <div {...getRootProps()} className="bg-background relative flex h-full min-w-0 flex-col overflow-hidden">
-        <header className={cn('flex h-11 shrink-0 items-center gap-2 border-b px-3 select-none [-webkit-app-region:drag]', !sidebarOpen && 'pl-20')}>
-          {!sidebarOpen && <SidebarToggle />}
+      <ResizableHandle id="sidebar-resize" aria-label="调整侧边栏宽度" className={cn(!sidebarOpen && 'bg-transparent')} />
+      <ResizablePanel id="main" minSize={480}>
+      <div {...getRootProps()} data-main="" className="bg-background relative flex h-full min-w-0 flex-col overflow-hidden">
+        <header ref={header} className={cn('flex h-11 shrink-0 items-center gap-2 border-b px-3 select-none [-webkit-app-region:drag]', !sidebarOpen && 'pl-20')}>
+          <div ref={headerToggle} data-header-toggle="" inert={sidebarOpen} className={cn('shrink-0', sidebarOpen && 'hidden')}><SidebarToggle /></div>
           <h1 className="truncate text-sm font-medium">{active?.title ?? 'Yi'}</h1>
           {viewing && (
             <Button size="icon" variant="ghost" className={cn('relative ml-auto size-8 [-webkit-app-region:no-drag]', chat && 'bg-accent')} aria-label="Agent 对话" aria-pressed={chat} onClick={() => showChat(!chat)}>
@@ -247,7 +259,7 @@ export default function App() {
         }}>
         <ResizablePanel id="document" minSize={230} className="min-h-0 min-w-0">
           {/* 不等旧页淡出：点击即换，新页淡入 */}
-          <>
+          <div ref={docBox} className="h-full">
             <motion.div key={active?.id ?? 'empty'} className="h-full" initial={{ opacity: 0.3 }} animate={{ opacity: 1 }} transition={{ duration: 0.12 }}>
               {!active ? (
                 <div className="flex h-full flex-col items-center justify-center gap-4 text-center">
@@ -274,14 +286,13 @@ export default function App() {
                 <p className="text-muted-foreground p-8 text-sm">该文档没有 Markdown 文件。</p>
               )}
             </motion.div>
-          </>
+          </div>
         </ResizablePanel>
         {/* 对话面板由当前文档页传送到这里 */}
         {viewing && <ResizableHandle id="agent-resize" disabled={!chat} aria-label="调整 Agent 侧栏宽度" className={cn('hover:bg-muted-foreground data-[separator=active]:bg-muted-foreground', !chat && 'invisible w-0')} />}
         {viewing && (
-          <ResizablePanel id="agent" panelRef={chatPanel} defaultSize={chat ? savedChatWidth() : 0} minSize={CHAT_MIN} maxSize={CHAT_MAX} collapsible collapsedSize={0} groupResizeBehavior="preserve-pixel-size" style={{ overflow: chat ? 'hidden' : 'visible' }}>
-            {/* 左边那条影子是滑动时的边线，停稳后被裁掉，由分隔线接替 */}
-            <div ref={chatBox} inert={!chat} className={cn('relative isolate h-full min-w-0', chatMounted && 'shadow-[-1px_0_0_var(--border)]')}><div ref={setChatSlot} className="h-full min-w-0" /></div>
+          <ResizablePanel id="agent-panel" panelRef={chatPanel} defaultSize={chat ? savedChatWidth() : 0} minSize={CHAT_MIN} maxSize={CHAT_MAX} collapsible collapsedSize={0} groupResizeBehavior="preserve-pixel-size" style={{ overflow: 'hidden' }}>
+            <div data-agent-box="" inert={!chat} ref={setChatSlot} className="bg-background h-full min-w-0" />
           </ResizablePanel>
         )}
         </ResizablePanelGroup>

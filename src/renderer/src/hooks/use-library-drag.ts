@@ -115,7 +115,8 @@ export function useLibraryDrag({ list, line, docs, folders, manual, collapsed, s
   useEffect(() => {
     if (!dragging) return
     const update = () => paint(resolve(dragging))
-    const move = (e: PointerEvent) => { pointer.current = { x: e.clientX, y: e.clientY }; update() }
+    // 没按着键的移动不是这次拖拽的（系统偶尔会补发一次光标位置）
+    const move = (e: PointerEvent) => { if (!e.buttons) return; pointer.current = { x: e.clientX, y: e.clientY }; update() }
     update()
     window.addEventListener('pointermove', move)
     window.addEventListener('scroll', update, true)

@@ -93,21 +93,9 @@ const SourceCell = memo(function SourceCell({ docId, text }: { docId: string; te
   return <div className="text-foreground/70"><Markdown fragment docId={docId}>{text}</Markdown></div>
 })
 
-/** 窄于此宽度时，每段上下排列（原文在上、译文在下），不再左右并排。 */
-const NARROW = 720
-
 export function PairView({ doc, pairs, linked, reveal, zoom }: { doc: DocRecord; pairs: Pairs; linked: boolean; reveal: { row: number } | null; zoom: Zoom }) {
   const { rows, running, stats } = pairs
   const wrap = useRef<HTMLDivElement>(null)
-  // 只在跨过阈值时才更新，拖动分栏时不会每帧重排所有段落
-  const [narrow, setNarrow] = useState(false)
-  useEffect(() => {
-    const el = wrap.current
-    if (!el) return
-    const ro = new ResizeObserver(([e]) => setNarrow(e.contentRect.width < NARROW))
-    ro.observe(el)
-    return () => ro.disconnect()
-  }, [rows === null])
   // 回调保持同一个引用，段落组件才能跳过无关的重绘
   const latest = useRef(pairs)
   latest.current = pairs
@@ -148,10 +136,10 @@ export function PairView({ doc, pairs, linked, reveal, zoom }: { doc: DocRecord;
   )
 
   return (
-    <div ref={wrap} className="relative flex h-full flex-col" {...columnSelect}>
+    <div ref={wrap} className="@container relative flex h-full flex-col" {...columnSelect}>
       {/* 放大后分栏线和手柄对不上，先收起手柄 */}
-      {!narrow && zoom.zoom === 1 && (linked || (zoomA.zoom === 1 && zoomB.zoom === 1)) && <SplitHandle split={split} />}
-      {(linked || narrow) && <ZoomBadge zoom={zoom} />}
+      {zoom.zoom === 1 && (linked || (zoomA.zoom === 1 && zoomB.zoom === 1)) && <SplitHandle split={split} />}
+      {linked && <ZoomBadge zoom={zoom} />}
       <AnimatePresence>
         {running && (
           <motion.div className="absolute inset-x-0 top-0 z-10" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>
@@ -160,23 +148,14 @@ export function PairView({ doc, pairs, linked, reveal, zoom }: { doc: DocRecord;
         )}
       </AnimatePresence>
 
-      {linked || narrow ? (
-        // 联动：同一个滚动容器，段落逐行对齐，每段以虚线分隔；窄屏时原文在上、译文在下
+      {linked ? (
+        // 联动：同一个滚动容器，段落逐行对齐，每段以虚线分隔
         <Zoomable zoom={zoom} memory={`${doc.id}/pair`} className="min-h-0 flex-1">
           {ordered.map((row) => (
-            <section key={row.index} data-pos="" style={narrow ? undefined : split.rows} className={cn('border-b border-dashed last:border-0', narrow ? 'flex flex-col' : 'grid')}>
-              {narrow ? (
-                <>
-                  <div className="flex"><Gutter row={row} /><div data-col="a" className="min-w-0 flex-1 py-4 pr-4">{source(row)}</div></div>
-                  <div data-col="b" className="border-t border-dashed py-4 pr-10 pl-12">{translation(row)}</div>
-                </>
-              ) : (
-                <>
-                  <Gutter row={row} />
-                  <div data-col="a" className="px-6 py-4">{source(row)}</div>
-                  <div data-col="b" className="border-l py-4 pr-10 pl-6">{translation(row)}</div>
-                </>
-              )}
+            <section key={row.index} data-pos="" style={split.rows} className="grid border-b border-dashed last:border-0">
+              <Gutter row={row} />
+              <div data-col="a" className="min-w-0 px-6 py-4 @max-2xl:px-3">{source(row)}</div>
+              <div data-col="b" className="min-w-0 border-l py-4 pr-10 pl-6 @max-2xl:pr-8 @max-2xl:pl-3">{translation(row)}</div>
             </section>
           ))}
           <div className="h-24" />

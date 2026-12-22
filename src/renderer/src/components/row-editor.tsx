@@ -16,9 +16,6 @@ import { cn } from '@/lib/utils'
 import { columnSelect, SplitHandle, useSplit } from '@/components/split'
 import { useZoom, Zoomable, ZoomBadge } from '@/components/zoomable'
 
-/** 窄于此宽度时，源码与预览上下排列，不再左右并排。 */
-const NARROW = 720
-
 const Preview = memo(function Preview({ docId, text }: { docId: string; text: string }) {
   return <Markdown fragment docId={docId}>{text}</Markdown>
 })
@@ -99,7 +96,6 @@ export function RowEditor({ docId, text, onChange, linked, history, inline, reve
   const sourceCol = useRef<HTMLDivElement>(null)
   const previewCol = useRef<HTMLDivElement>(null)
   const jumpFrame = useRef(0)
-  const [narrow, setNarrow] = useState(false)
   const [generation, setGeneration] = useState(0) // 撤销/重做后重建编辑器
   const zoom = useZoom()
   const Cell = useCell()
@@ -117,14 +113,7 @@ export function RowEditor({ docId, text, onChange, linked, history, inline, reve
     setActive(null)
     selection.clear()
   }, [text])
-  useEffect(() => {
-    const el = wrapEl
-    if (!el) return
-    const ro = new ResizeObserver(([e]) => setNarrow(e.contentRect.width < NARROW))
-    ro.observe(el)
-    return () => ro.disconnect()
-  }, [wrapEl])
-  const aligned = linked || narrow
+  const aligned = linked
   const split = useSplit()
   useEffect(() => () => cancelAnimationFrame(jumpFrame.current), [aligned, docId, clickLocation])
 
@@ -399,23 +388,17 @@ export function RowEditor({ docId, text, onChange, linked, history, inline, reve
     )
 
   return (
-    <div ref={attach} className="relative h-full" {...columnSelect}>
+    <div ref={attach} className="@container relative h-full" {...columnSelect}>
       {selection.element}
-      {!narrow && zoom.zoom === 1 && <SplitHandle split={split} />}
+      {zoom.zoom === 1 && <SplitHandle split={split} />}
       <ZoomBadge zoom={zoom} />
       {aligned ? (
         <Zoomable zoom={zoom} className="h-full">
           {blocks.map((b, i) => (
-            <section key={i} data-row={i} style={narrow ? undefined : split.rows} className={cn(rowCls, narrow ? 'flex flex-col' : 'grid')}>
-              {narrow ? (
-                <div className="flex"><Gutter index={i} active={active?.index === i} /><div data-src={i} data-col="a" className="min-w-0 flex-1 py-4 pr-4">{source(b, i)}</div></div>
-              ) : (
-                <>
-                  <Gutter index={i} active={active?.index === i} />
-                  <div data-src={i} data-col="a" className="min-w-0 px-6 py-4">{source(b, i)}</div>
-                </>
-              )}
-              <div data-col="b" className={cn('cursor-text', narrow ? 'border-t border-dashed py-4 pr-4 pl-12' : 'border-l px-6 py-4')} onClick={() => { if (!selection.justDragged() && window.getSelection()?.isCollapsed !== false) activate(i, -1) }}>
+            <section key={i} data-row={i} style={split.rows} className={cn(rowCls, 'grid')}>
+              <Gutter index={i} active={active?.index === i} />
+              <div data-src={i} data-col="a" className="min-w-0 px-6 py-4 @max-2xl:px-3">{source(b, i)}</div>
+              <div data-col="b" className="min-w-0 cursor-text border-l px-6 py-4 @max-2xl:px-3" onClick={() => { if (!selection.justDragged() && window.getSelection()?.isCollapsed !== false) activate(i, -1) }}>
                 <Preview docId={docId} text={b} />
               </div>
             </section>

@@ -23,7 +23,7 @@ const errors = []
 page.on('pageerror', (e) => errors.push(e.message))
 page.on('console', (m) => m.type() === 'error' && errors.push(m.text()))
 const wait = (ms) => page.waitForTimeout(ms)
-const shot = (name) => page.screenshot({ path: join(data, name + '.png'), clip: { x: 0, y: 0, width: 420, height: 640 } })
+const shot = (name) => page.screenshot({ path: join(data, name + '.png'), clip: { x: 0, y: 0, width: 420, height: 640 } }) // 截图时系统会把真实光标的位置也送进窗口，应用应当不理
 const doc = (id) => page.locator(`[data-doc="${id}"]`), folder = (id) => page.locator(`[data-folder="${id}"]`)
 const seq = () => page.evaluate(() => [...document.querySelectorAll('[data-doc],[data-folder]')].map((e) => e.dataset.doc ?? e.dataset.folder).join(' '))
 const index = () => JSON.parse(readFileSync(join(lib, '.yi-library.json'), 'utf8'))

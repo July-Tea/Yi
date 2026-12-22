@@ -2,7 +2,8 @@ import { useReading } from '@/lib/reading'
 import { usePdfLocation } from '@/hooks/use-pdf-location'
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { EditorView } from '@codemirror/view'
-import { createPortal } from 'react-dom'
+import { createPortal, flushSync } from 'react-dom'
+import { useSlide } from '@/lib/slide'
 import { Check, FileCode2, List, Loader2, PencilLine } from 'lucide-react'
 import { toast } from 'sonner'
 import { documentOwnsKeys, isSelectAll } from '@/lib/keys'
@@ -14,6 +15,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip
 import { Markdown } from '@/components/markdown'
 import { RowEditor, newHistory } from '@/components/row-editor'
 import { PairView } from '@/components/pair-view'
+import { ExportMenu } from '@/components/export-menu'
 import { PairControls } from '@/components/pair-controls'
 import { useZoom, Zoomable, ZoomBadge } from '@/components/zoomable'
 import { HoverPreview } from '@/components/hover-preview'
@@ -29,7 +31,15 @@ import { Skeleton } from '@/components/ui/skeleton'
 
 // PDF 渲染库很大，打开「原文」页时才加载
 const SourceEditor = lazy(() => import('@/components/source-editor').then((m) => ({ default: m.SourceEditor })))
-const ChatPanel = lazy(() => import('@/components/chat-panel').then((m) => ({ default: m.ChatPanel })))
+type ChatPanelType = typeof import('@/components/chat-panel').ChatPanel
+let chatReady: ChatPanelType | null = null
+const loadChat = () => import('@/components/chat-panel').then((m) => { chatReady = m.ChatPanel; return { default: m.ChatPanel } })
+const LazyChatPanel = lazy(loadChat)
+/** 预加载好了就直接渲染：lazy 第一次总要先显示占位，面板会空着滑出来。 */
+function ChatPanel(props: React.ComponentProps<ChatPanelType>) {
+  const [Panel] = useState<ChatPanelType | typeof LazyChatPanel>(() => chatReady ?? LazyChatPanel)
+  return <Panel {...props} />
+}
 const PdfViewer = lazy(() => import('@/components/pdf-viewer').then((m) => ({ default: m.PdfViewer })))
 
 type Mode = 'source' | 'edit' | 'preview' | 'pair'
@@ -60,6 +70,14 @@ export function DocumentView({ doc, chat, chatSlot, onQuestions, onLocationSetti
   // 目录是否固定在右侧（不固定时悬停右缘展开）
   const [outline, setOutline] = useState(() => localStorage.getItem('yi.outline') === 'true')
   useEffect(() => localStorage.setItem('yi.outline', String(outline)), [outline])
+  const [outlineMounted, setOutlineMounted] = useState(outline) // 收起时滑出去以后才换回短横线
+  const body = useRef<HTMLDivElement>(null)
+  const outlineBox = () => body.current?.querySelector<HTMLElement>('[data-toc]')
+  const showOutline = useSlide('toc', outline, {
+    begin: (open) => flushSync(() => { setOutline(open); if (open) setOutlineMounted(true) }),
+    frame: (p) => { const el = outlineBox(); if (el) el.style.marginRight = `${(p - 1) * el.offsetWidth}px` },
+    end: (open) => { const el = outlineBox(); if (el) el.style.marginRight = ''; if (!open) flushSync(() => setOutlineMounted(false)) }
+  })
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       // 按住 ⌥ 时 e.key 是别的字符，看物理键位
@@ -106,10 +124,11 @@ export function DocumentView({ doc, chat, chatSlot, onQuestions, onLocationSetti
   const pairs = usePairs(doc.id, doc.primary ?? file)
   // 有译文（或正在翻译）才出现「翻译」页签；没有时回落到编辑
   const hasPair = pairs.stats.done > 0 || pairs.stats.failed > 0 || pairs.running
-  const modes = useMemo<Mode[]>(() => [...(doc.hasPdf ? (['source'] as const) : []), 'edit', 'preview', ...(hasPair ? (['pair'] as const) : [])], [doc.hasPdf, hasPair])
+  const modes = useMemo<Mode[]>(() => [...(doc.hasPdf ? (['source'] as const) : []), 'edit', ...(hasPair ? (['pair'] as const) : []), 'preview'], [doc.hasPdf, hasPair])
   const modesRef = useRef(modes)
   modesRef.current = modes
   const mode: Mode = modes.includes(pickedMode) ? pickedMode : 'edit'
+  useEffect(() => { const t = window.setTimeout(() => void loadChat(), 1000); return () => window.clearTimeout(t) }, []) // 先备好，第一次滑出来时就有内容
   const { clickLocation } = useReading()
   const location = usePdfLocation(doc.id, text ?? '', clickLocation && mode === 'source')
   const lastOcrReady = useRef(ocrReady)
@@ -321,8 +340,8 @@ export function DocumentView({ doc, chat, chatSlot, onQuestions, onLocationSetti
           <TabsList className="group-data-[orientation=horizontal]/tabs:h-7">
             {doc.hasPdf && <TabsTrigger value="source">原文</TabsTrigger>}
             <TabsTrigger value="edit">编辑</TabsTrigger>
-            <TabsTrigger value="preview">预览</TabsTrigger>
             {hasPair && <TabsTrigger value="pair">翻译</TabsTrigger>}
+            <TabsTrigger value="preview">预览</TabsTrigger>
           </TabsList>
         </Tabs>
         {mode !== 'pair' && (
@@ -343,11 +362,12 @@ export function DocumentView({ doc, chat, chatSlot, onQuestions, onLocationSetti
           ) : (
           <PairControls pairs={pairsView} mode={mode} linked={linked} onLinkedChange={setLinked} onStarted={() => setMode('pair')} translated={showTranslated} onToggleTranslated={hasTranslation ? toggleTranslated : undefined} />
           )}
-          <Button size="icon" variant="outline" className={cn('size-7 [&_svg:not([class*=size-])]:size-3.5', outline && 'bg-accent')} aria-label="目录" aria-pressed={outline} onClick={() => setOutline((o) => !o)}><List /></Button>
+          <ExportMenu doc={doc} translated={hasTranslation} before={flush} />
+          <Button size="icon" variant="outline" className={cn('size-7 [&_svg:not([class*=size-])]:size-3.5', outline && 'bg-accent')} aria-label="目录" aria-pressed={outline} onClick={() => showOutline(!outline)}><List /></Button>
         </div>
       </div>
-      <div className="relative flex min-h-0 flex-1 overflow-clip">
-      <div className="relative min-h-0 min-w-0 flex-1">
+      <div ref={body} className="relative flex min-h-0 flex-1 overflow-clip">
+      <div data-doc-body="" className="relative min-h-0 min-w-0 flex-1">
         {find && (
           <FindBar
             root={content} request={find} units={byRow && pairs.running ? null : units} replacing={replacing} canReplace note={note}
@@ -381,7 +401,7 @@ export function DocumentView({ doc, chat, chatSlot, onQuestions, onLocationSetti
         )}
         </div>
       </div>
-        {text !== null && <Outline key={rawSource ? 'raw-source' : mode} root={content} pinned={outline} source={rawSource ? text : undefined} />}
+        {text !== null && <Outline key={rawSource ? 'raw-source' : mode} root={content} pinned={outlineMounted} source={rawSource ? text : undefined} />}
         {/* 面板在 App 里右侧独立的一栏；翻译页改的是译文，不开对话 */}
         {chat && chatSlot && createPortal(<Suspense fallback={null}><ChatPanel docId={doc.id} file={file} text={text} inputPlaceholder={mode === 'pair' ? '询问或修改原稿…' : undefined} questionCount={doc.reviewQuestions} onQuestions={onQuestions} onApply={applyProposal} /></Suspense>, chatSlot)}
       </div>

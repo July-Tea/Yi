@@ -269,6 +269,7 @@ const focus = await page.evaluate(() => { const c = getComputedStyle(document.ac
 assert(focus.outline === 'none' && !/ [1-9]px\)?$| 0px 0px 0px [1-9]/.test(focus.shadow), '不应出现聚焦框: ' + JSON.stringify(focus))
 assert.deepEqual(await page.evaluate(() => [...document.querySelectorAll('*')].filter((e) => getComputedStyle(e).scrollbarWidth !== 'none').map((e) => e.tagName + '.' + e.className).slice(0, 5)), [], '所有元素都不应显示原生滚动条')
 // ── 翻译后再改正文：对照必须跟着当前内容走 ──
+assert.deepEqual((await page.locator('[role=tab]').allInnerTexts()).map((t) => t.trim()), ['原文', '编辑', '翻译', '预览'], '页签顺序')
 const pairSources = () => page.evaluate(() => [...document.querySelectorAll('section.grid')].map((x) => x.children[1].innerText.trim()))
 const before = await pairSources()
 await page.click('role=tab[name="编辑"]'); await page.waitForTimeout(300)
@@ -303,7 +304,7 @@ const savedSidebar = () => page.evaluate(() => Number(localStorage.getItem('yi.s
 const kept = await savedSidebar()
 assert(kept > 240 && kept < 420, '宽度应被记住')
 const shown = async (open, how) => {
-  await page.waitForTimeout(350)
+  await page.waitForTimeout(700)
   const left = await mainLeft()
   assert(open ? Math.abs(left - kept) <= 3 : left <= 1, `${how}后正文左边应在 ${open ? kept : 0}，实际 ${left}`)
   assert.equal(await page.locator('[data-sidebar="input"]').isVisible(), open, `${how}后侧边栏的可见状态不对`)
@@ -481,11 +482,11 @@ if (part !== '1') {
   assert.equal(right2, right, '独立滚动：左侧滚动不带动右侧')
   await page.screenshot({ path: join(data, 'rows-independent.png') })
   await page.click('button[aria-label="联动滚动"]'); await page.waitForTimeout(300)
-  // 窄屏：上下排列
+  // 再窄也是左右双栏
   await page.setViewportSize({ width: 900, height: 900 }); await page.waitForTimeout(500)
   await page.screenshot({ path: join(data, 'rows-narrow.png') })
-  const stacked = await page.evaluate(() => { const sec = document.querySelector('section[data-row]'); return getComputedStyle(sec).display })
-  console.log('narrow layout display:', stacked)
+  const cols = await page.evaluate(() => ['a', 'b'].map((c) => { const r = document.querySelector(`section[data-row] [data-col="${c}"]`).getBoundingClientRect(); return { x: r.x, right: r.right, top: r.top, w: r.width } }))
+  assert(cols[1].x >= cols[0].right - 1 && Math.abs(cols[0].top - cols[1].top) < 2 && cols[0].w > 60, `窄窗口仍应左右双栏：${JSON.stringify(cols)}`)
   await page.setViewportSize({ width: 1280, height: 820 }); await page.waitForTimeout(400)
   await page.screenshot({ path: join(data, 'rows.png') })
 }

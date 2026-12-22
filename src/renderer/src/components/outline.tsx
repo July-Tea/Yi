@@ -6,9 +6,9 @@
 import { useEffect, useMemo, useRef, useState, type RefObject } from 'react'
 import { markdownLanguage } from '@codemirror/lang-markdown'
 import { EditorView } from '@codemirror/view'
-import { AnimatePresence, motion, useReducedMotion } from 'motion/react'
+import { AnimatePresence, motion } from 'motion/react'
 import { jumpTo } from '@/lib/flash'
-import { SLIDE_CURVE, SLIDE_MS } from '@/lib/slide'
+import { POPOVER } from '@/lib/slide'
 import { cn } from '@/lib/utils'
 
 type Item = { level: number; text: string; top(): number; jump(): void }
@@ -50,8 +50,6 @@ export function Outline({ root, pinned, source }: { root: RefObject<HTMLDivEleme
   const [open, setOpen] = useState(false)
   const rail = useRef<HTMLDivElement>(null)
   const list = useRef<HTMLDivElement>(null)
-  const column = useRef<HTMLDivElement>(null)
-  const transition = { duration: useReducedMotion() ? 0 : SLIDE_MS / 1000, ease: SLIDE_CURVE }
   const closing = useRef<number>(undefined)
 
   useEffect(() => {
@@ -103,7 +101,7 @@ export function Outline({ root, pinned, source }: { root: RefObject<HTMLDivEleme
 
   // 标题很多时横线和列表都会超高：让当前章节保持可见
   useEffect(() => {
-    for (const box of [rail.current, list.current, column.current]) {
+    for (const box of [rail.current, list.current]) {
       const at = box?.querySelector<HTMLElement>('[data-current]')
       if (!box || !at) continue
       // 看得见就不动（免得列表在手下跳）；看不见才滚到中间
@@ -137,25 +135,17 @@ export function Outline({ root, pinned, source }: { root: RefObject<HTMLDivEleme
       <span className="line-clamp-2">{h.text}</span>
     </button>
   ))
-  // 整串 transform（而不是 x）才会交给合成线程。popLayout：收起时立刻让出版面，自己浮在正文上滑出去
-  const fixed = (
-    <AnimatePresence initial={false} mode="popLayout">
-      {pinned && (
-        <motion.nav
-          key="pinned" aria-label="目录" className="bg-background relative z-30 w-60 max-w-[40%] shrink-0 border-l select-none"
-          initial={{ transform: 'translateX(100%)' }} animate={{ transform: 'translateX(0%)' }} exit={{ transform: 'translateX(100%)' }} transition={transition}
-        >
-          <div ref={column} className="relative h-full overflow-auto p-2">
-            {items.length ? entries : <p className="text-muted-foreground px-2.5 py-1.5 text-xs leading-relaxed">这篇没有标题，列不出目录。</p>}
-          </div>
-        </motion.nav>
-      )}
-    </AnimatePresence>
-  )
+  if (pinned)
+    return (
+      <nav data-toc="" aria-label="目录" className="bg-background w-60 max-w-[40%] shrink-0 border-l select-none">
+        <div ref={list} className="relative h-full overflow-auto p-2">
+          {items.length ? entries : <p className="text-muted-foreground px-2.5 py-1.5 text-xs leading-relaxed">这篇没有标题，列不出目录。</p>}
+        </div>
+      </nav>
+    )
+  if (items.length < 2) return null
   return (
-    <>
-    {fixed}
-    {!pinned && items.length > 1 && <nav
+    <nav
       aria-label="目录" onFocus={show}
       // 只有焦点明确移到别处（键盘 Tab 走开）才收；点到浮层空白处焦点会落空，不算
       onBlur={(e) => { if (e.relatedTarget && !e.currentTarget.contains(e.relatedTarget)) setOpen(false) }}
@@ -173,7 +163,7 @@ export function Outline({ root, pinned, source }: { root: RefObject<HTMLDivEleme
       <AnimatePresence>
         {open && (
           <motion.div
-            initial={{ opacity: 0, transform: 'translateX(2rem)' }} animate={{ opacity: 1, transform: 'translateX(0rem)' }} exit={{ opacity: 0, transform: 'translateX(2rem)' }} transition={transition}
+            initial={{ opacity: 0, transform: 'translateX(2rem)' }} animate={{ opacity: 1, transform: 'translateX(0rem)' }} exit={{ opacity: 0, transform: 'translateX(2rem)' }} transition={POPOVER}
             // 滚动放在里层：滚动条上下让开圆角
             className="bg-popover pointer-events-auto absolute right-0 flex max-h-[70%] w-72 flex-col rounded-xl border py-1.5 shadow-lg"
           >
@@ -183,7 +173,6 @@ export function Outline({ root, pinned, source }: { root: RefObject<HTMLDivEleme
       </AnimatePresence>
       {/* 收起时给键盘一个入口：聚焦即展开 */}
       {!open && <button type="button" className="sr-only pointer-events-auto" onFocus={show}>打开目录</button>}
-    </nav>}
-    </>
+    </nav>
   )
 }

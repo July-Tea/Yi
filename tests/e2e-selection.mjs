@@ -500,7 +500,7 @@ await test('空文档点开始写之后，版面响应与全选正常', async ()
   await page.keyboard.type('hello'); await press('Meta+a', 'Meta+a')
   assert.equal(await picked(), 'hello')
   await page.setViewportSize({ width: 900, height: 820 }); await wait(500)
-  assert.equal(await page.evaluate(() => getComputedStyle(document.querySelector('section[data-row]')).display), 'flex')
+  assert.equal(await page.evaluate(() => getComputedStyle(document.querySelector('section[data-row]')).display), 'grid', '再窄也是左右双栏')
   await page.setViewportSize({ width: 1280, height: 820 })
 })
 

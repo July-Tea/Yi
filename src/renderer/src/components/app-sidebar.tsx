@@ -3,9 +3,10 @@ import { createPortal } from 'react-dom'
 import { AnimatePresence, motion } from 'motion/react'
 import { DndContext, DragOverlay, PointerSensor, useDraggable, useSensor, useSensors, type Modifier } from '@dnd-kit/core'
 import {
-  AlertCircle, ArrowDownUp, ChevronRight, Clock, FileDown, FileText, Folder, FolderInput, FolderOpen, EyeOff, FolderPlus, Languages, Loader2, PanelLeft, Pencil, Plus, RotateCcw, Search, Settings, ShieldCheck, Trash2, X
+  AlertCircle, ArrowDownUp, ChevronRight, Clock, Copy, Download, FileDown, FileText, Folder, FolderInput, FolderOpen, EyeOff, FolderPlus, Languages, Loader2, PanelLeft, Pencil, Plus, RotateCcw, Search, Settings, ShieldCheck, Trash2, X
 } from 'lucide-react'
-import type { DocRecord, FolderRecord } from '@shared/types'
+import type { DocRecord, ExportKind, FolderRecord } from '@shared/types'
+import { copyMarkdown, exportFiles, KIND_NAME } from '@/lib/export'
 import { folderPath, sortDocs, sortFolders, subtreeIds, type SortMode } from '@shared/tree'
 import { useLibraryDrag } from '@/hooks/use-library-drag'
 import {
@@ -97,6 +98,30 @@ const canTranslate = (d: DocRecord) => (d.stage === 'ready' || d.stage === 'impo
 
 const canReview = (d: DocRecord) => d.stage === 'ready' && d.hasPdf && d.files.some((f) => f.endsWith('_cleaned.md'))
 
+const canExport = (d: DocRecord) => (d.stage === 'ready' || d.stage === 'imported') && !!d.primary
+
+/** 「导出」子菜单。多选时译文只导出已有译文的那些，篇数写在后面。 */
+function ExportMenu({ docs, onDone }: { docs: DocRecord[]; onDone?(): void }) {
+  const list = docs.filter(canExport)
+  const translated = list.filter((d) => d.translated)
+  if (!list.length) return null
+  const options = ([['source', list], ['translated', translated]] as [ExportKind, DocRecord[]][]).filter(([, of]) => of.length)
+  return (
+    <Sub>
+      <SubTrigger><Download className="text-muted-foreground size-4" /> 导出</SubTrigger>
+      <SubContent>
+        {docs.length === 1 && (
+          <>
+            {options.map(([kind, of]) => <Item key={kind} onClick={() => void copyMarkdown(of[0], kind)}><Copy /> 复制{KIND_NAME[kind]}</Item>)}
+            <Separator />
+          </>
+        )}
+        {options.map(([kind, of]) => <Item key={kind} onClick={() => { void exportFiles(of, kind); onDone?.() }}><FileDown /> 导出{KIND_NAME[kind]}{docs.length > 1 && ` ${of.length} 篇`}…</Item>)}
+      </SubContent>
+    </Sub>
+  )
+}
+
 function DocMenuItems({ doc }: { doc: DocRecord }) {
   const c = useContext(SidebarCtx)
   return (
@@ -108,6 +133,7 @@ function DocMenuItems({ doc }: { doc: DocRecord }) {
       {doc.translating && <Item onClick={() => c.onStopTranslate([doc])}><X /> 停止翻译</Item>}
       {canReview(doc) && <Item onClick={() => c.onReview([doc])}><ShieldCheck /> 重新复核</Item>}
       {doc.reviewIncomplete && doc.stage === 'ready' && <Item onClick={() => c.onDismissReview([doc])}><EyeOff /> 忽略复核提示</Item>}
+      <ExportMenu docs={[doc]} />
       <Item onClick={() => void window.yi.library.reveal(doc.id)}><FolderOpen /> 在访达中显示</Item>
       <Separator />
       <Item variant="destructive" onClick={() => c.onDelete([doc])}><Trash2 /> 移到废纸篓</Item>
@@ -134,6 +160,7 @@ function BatchMenuItems({ docs }: { docs: DocRecord[] }) {
       {translatable.length > 0 && <Item onClick={() => { c.onTranslate(translatable); c.clearSelection() }}><Languages /> 翻译 {translatable.length} 篇</Item>}
       {translating.length > 0 && <Item onClick={() => { c.onStopTranslate(translating); c.clearSelection() }}><X /> 停止翻译 {translating.length} 篇</Item>}
       {reviewable.length > 0 && <Item onClick={() => { c.onReview(reviewable); c.clearSelection() }}><ShieldCheck /> 重新复核 {reviewable.length} 篇</Item>}
+      <ExportMenu docs={docs} onDone={c.clearSelection} />
       {flagged.length > 0 && <Item onClick={() => { c.onDismissReview(flagged); c.clearSelection() }}><EyeOff /> 忽略 {flagged.length} 篇的复核提示</Item>}
       <Separator />
       <Item variant="destructive" onClick={() => c.onDelete(docs)}><Trash2 /> 将 {docs.length} 篇移到废纸篓</Item>
