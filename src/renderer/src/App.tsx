@@ -116,7 +116,7 @@ export default function App() {
     const title = watched.current.docs.find((d) => d.id === e.id)?.title
     if (!title) return
     if (e.saveError) toast.error('译文没有保存到磁盘', { description: `${title}：${e.saveError}` })
-    else if (e.failed) toast.warning(`翻译完成，${e.failed} 段失败`, { description: `${title}（打开「翻译」页可重试失败的段落）` })
+    else if (e.failed) toast.warning(`翻译完成，${e.failed} 段失败`, { description: `${title}：${e.reason ?? '打开「翻译」页可重试失败的段落'}` })
     else toast.success('翻译完成', { description: title })
   }), [])
   const lastStage = useRef<Record<string, string>>({})

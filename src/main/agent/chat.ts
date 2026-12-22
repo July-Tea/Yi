@@ -2,6 +2,7 @@
  * 对话 Agent 的会话管理（依赖 Electron：文档库路径、设置、PDF 页面）。
  * 日志只记轮数、工具次数、耗时与状态，不记对话和稿子的内容。
  */
+import { reasonOf } from '../reason'
 import { mkdir, mkdtemp, readFile, readdir, rm, stat } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { extname, join } from 'node:path'
@@ -165,7 +166,7 @@ async function execute(id: string, req: ChatRequest, deps: ChatDeps, controller:
     if (checkpoint && version && result.proposal !== undefined && await versionOf(id, req.file) !== version) {
       result = { ...result, proposal: undefined, stopped: '文档版本已变化，改动已过期' }
     }
-    log.info(`对话 ${Math.round(performance.now() - t)}ms：${result.turns} 轮，工具 ${JSON.stringify(result.toolCalls)}，${result.proposal ? '有改动' : '无改动'}${result.stopped ? '，' + result.stopped : ''}`)
+    log.info(`对话 ${Math.round(performance.now() - t)}ms：${result.turns} 轮，工具 ${JSON.stringify(result.toolCalls)}，${result.proposal ? '有改动' : '无改动'}${result.stopped ? '，' + result.stopped.split('：')[0] : ''}`) // 接口返回的原因可能带着对话内容，不进日志
     const { turns: _t, toolCalls: _c, ...out } = result
     if (checkpoint && !controller.signal.aborted) {
       await atomicWrite(await checkpointFile(id), JSON.stringify({ ...checkpoint, state: 'done', result: out }))
@@ -173,9 +174,9 @@ async function execute(id: string, req: ChatRequest, deps: ChatDeps, controller:
     return out
   } catch (e) {
     if (controller.signal.aborted) return { reply: '', stopped: '已停止' }
-    if (checkpoint) await atomicWrite(await checkpointFile(id), JSON.stringify({ ...checkpoint, state: 'done', result: { reply: '', stopped: 'Pi 任务执行失败' } }))
+    if (checkpoint) await atomicWrite(await checkpointFile(id), JSON.stringify({ ...checkpoint, state: 'done', result: { reply: '', stopped: reasonOf(e) } }))
     log.warn('对话出错')
-    throw new Error('对话执行失败')
+    throw new Error(reasonOf(e))
   } finally {
     await pages?.close().catch(() => {})
     session.busy = false
@@ -297,7 +298,7 @@ export async function learn(id: string, text: string, deps: Pick<ChatDeps, 'busy
     return { learned, changes: list.length }
   } catch (e) {
     if (controller.signal.aborted) return { learned, changes: list.length }
-    log.warn(`从手改学习出错：${e instanceof Error ? e.message : e}`)
+    log.warn('从手改学习出错')
     throw e
   } finally {
     learners.delete(id)

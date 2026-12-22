@@ -35,7 +35,7 @@ export function usePairs(id: string, file: string) {
         flush()
         setRunning(false)
         if (e.saveError) toast.error('译文没有保存到磁盘', { description: e.saveError })
-        else if (!e.cancelled) e.failed ? toast.warning(`翻译完成，${e.failed} 段失败`) : toast.success('翻译完成')
+        else if (!e.cancelled) e.failed ? toast.warning(`翻译完成，${e.failed} 段失败`, { description: e.reason }) : toast.success('翻译完成')
         return
       }
       setRunning(true)

@@ -1,6 +1,7 @@
 /** 逐段翻译：并发 3、失败重试、取消、每段完成即原子落盘（译文 md + 配对记录）。 */
 import OpenAI from 'openai'
 import { readFile } from 'node:fs/promises'
+import { modelError } from './reason'
 import type { PairRow, PairState, TranslateEvent } from '@shared/types'
 import { atomicWrite, docPath } from './library'
 import { buildRows, pairFiles, restoreMathDelimiters, toRecord, toTranslatedMarkdown, validateTranslation, type PairRecord } from './pairing'
@@ -209,7 +210,7 @@ export async function start(id: string, file: string, emit: (e: TranslateEvent) 
         return text
       } catch (e) {
         if (signal.aborted) throw e
-        lastError = e instanceof Error ? e.message : String(e)
+        lastError = modelError(e)
         dlog.warn(`第 ${row.index + 1} 段 请求失败（尝试${attempt + 1}/${MAX_ATTEMPTS}，${ms(tAttempt)}ms，status=${(e as { status?: number }).status ?? '-'}）：${lastError}`)
         const status = (e as { status?: number }).status
         if (status && status < 500 && status !== 429 && status !== 408) break // 鉴权等错误不重试
@@ -258,7 +259,7 @@ export async function start(id: string, file: string, emit: (e: TranslateEvent) 
     jobs.delete(k)
     const count = (st: string) => todo.filter((r) => r.status === st).length
     dlog.info(`翻译${signal.aborted ? '已停止' : '结束'} ${ms(t0)}ms：完成 ${count('done')} / 失败 ${count('failed')} / 未处理 ${todo.length - count('done') - count('failed')}`)
-    emit({ id, file, type: 'end', cancelled: signal.aborted, saveError, failed: count('failed') })
+    emit({ id, file, type: 'end', cancelled: signal.aborted, saveError, failed: count('failed'), reason: todo.find((r) => r.status === 'failed')?.error })
     finished.delete(k)
   })()
   finished.set(k, done)

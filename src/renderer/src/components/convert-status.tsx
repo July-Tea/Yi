@@ -30,7 +30,7 @@ export function ConvertStatus({ doc, event }: { doc: DocRecord; event?: ConvertE
           </CardHeader>
           <CardContent className="space-y-2">
             {failed ? (
-              <p className="text-destructive text-sm break-words">{doc.error}</p>
+              <p className="text-destructive text-sm break-words select-text">{doc.error}</p>
             ) : (
               <>
                 <ol className="text-muted-foreground mb-3 space-y-1.5 text-sm">
@@ -51,10 +51,10 @@ export function ConvertStatus({ doc, event }: { doc: DocRecord; event?: ConvertE
                 {!queued && !waiting && !!event?.agents?.length && (
                   <ul className="yi-agents max-h-40 space-y-1 overflow-auto border-t pt-2 text-xs" aria-label="进展">
                     {event.agents.map((a) => (
-                      <li key={a.name} className="flex items-center gap-2">
-                        {a.done ? <Check className="text-signal size-3 shrink-0" /> : <Loader2 className="size-3 shrink-0 animate-spin" />}
+                      <li key={a.name} className="flex items-start gap-2 [&>svg]:mt-0.5">
+                        {a.failed ? <AlertCircle className="text-destructive size-3 shrink-0" /> : a.done ? <Check className="text-signal size-3 shrink-0" /> : <Loader2 className="size-3 shrink-0 animate-spin" />}
                         <span className="w-16 shrink-0">{a.name}</span>
-                        <span className="text-muted-foreground truncate">{a.doing}</span>
+                        <span className={a.failed ? 'min-w-0 break-words' : 'text-muted-foreground line-clamp-2 min-w-0 break-words'}>{a.doing}</span>
                       </li>
                     ))}
                   </ul>

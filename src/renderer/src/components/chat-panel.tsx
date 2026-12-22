@@ -27,6 +27,16 @@ interface Msg {
   parts?: ChatReplyPart[]
   stopped?: boolean
 }
+/** 出了什么错：一行标题，下面是服务商返回的原话，可以选中复制。 */
+function ErrorNote({ text }: { text: string }) {
+  const [, title, reason] = /^(模型接口出错)：([\s\S]+)$/.exec(text) ?? [null, '没有完成', text]
+  return (
+    <div role="alert" className="border-destructive/60 mt-1.5 ml-1 w-full max-w-full border-l-2 pl-2.5 text-xs leading-relaxed">
+      <p className="text-destructive font-medium">{title}</p>
+      <p className="text-foreground break-words select-text">{reason}</p>
+    </div>
+  )
+}
 interface ChatState { msgs: Msg[]; busy: boolean; doing: string; loaded: boolean }
 
 const EMPTY: ChatState = { msgs: [], busy: false, doing: '', loaded: false }
@@ -116,7 +126,7 @@ async function send(id: string, file: string, text: string, message: string, sel
       ...lastAgent(s, (m) => {
         let parts = m.parts ?? []
         const textParts = parts.flatMap((part) => part.type === 'text' ? [part.text.trim()] : [])
-        const fallback = textParts.length ? '' : r.reply || (r.proposal ? '改好了，请看下面的改动。' : r.stopped ?? '')
+        const fallback = textParts.length ? '' : r.reply || (r.proposal ? '改好了，请看下面的改动。' : r.stopped === '已停止' ? r.stopped : '')
         if (fallback) parts = appendReply(parts, fallback)
         return {
           ...m,
@@ -425,7 +435,7 @@ export function ChatPanel({ docId, file, text, questionCount, onLocate, onPage, 
                   onDiscard={() => setMsg(docId, i, (x) => ({ ...x, proposal: { ...x.proposal!, state: 'discarded' } }))}
                 />
               )}
-              {m.error && <p className="text-destructive mt-1 text-xs break-words">{m.error}</p>}
+              {m.error && <ErrorNote text={m.error} />}
             </div>
           ))}
         </div>

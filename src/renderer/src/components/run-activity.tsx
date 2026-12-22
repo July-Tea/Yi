@@ -42,6 +42,7 @@ export function RunActivity({ steps, live, doing, failed, stopped }: { steps: Ch
   }, [live])
   if (!live && !steps.length) return null
   const toolCount = steps.filter((step) => step.tool).length
+  if (failed && !toolCount) return null // 什么都没做成：下面的出错原因已经说清楚了
   const failures = steps.filter((step) => step.status === 'failed').length
   const start = steps[0]?.startedAt
   const end = live ? Date.now() : Math.max(0, ...steps.map((step) => step.finishedAt ?? step.startedAt))

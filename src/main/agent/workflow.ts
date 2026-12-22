@@ -5,6 +5,7 @@ import { dirname, join } from 'node:path'
 import { createAgentSession, DefaultResourceLoader, ModelRuntime, SessionManager, SettingsManager, createEventBus, type ExtensionFactory, type ToolDefinition } from '@earendil-works/pi-coding-agent'
 import type { AgentEvent } from '@earendil-works/pi-agent-core'
 import type { ModelConf } from '../llm'
+import { modelError } from '../reason'
 import { fileTools, modelOf, streamFor, type RunInput, type RunResult } from './run'
 import piGoal from './vendor/pi-goal'
 import piTasks, { TASK_STATE_EVENT } from './vendor/pi-tasks/index.js'
@@ -82,6 +83,7 @@ export async function runWorkflow(input: WorkflowInput): Promise<RunResult & { r
     }
     manager.appendCustomEntry('pi-goal', { goal: null })
   }
+  let failure = '' // 接口最近一次报的错
   const stop = (reason: string) => { result.stopped ??= reason }
   const canComplete = async () => {
     if (tasks && (!progress.ready || progress.open || progress.blocked)) return '先完成任务计划及证据验收。'
@@ -134,7 +136,7 @@ export async function runWorkflow(input: WorkflowInput): Promise<RunResult & { r
       if (!goalCompleted && repeats >= 3) stop('没有取得新进展，任务已挂起')
     })
     pi.on('agent_before_settle', async (event) => {
-      if (event.outcome === 'error') stop('模型接口出错')
+      if (event.outcome === 'error') stop(modelError(failure))
       if (!keepGoing(event.outcome)) return
       if (tasks && !goal && (!progress.ready || progress.open)) return {
         entries: [...event.entries, { type: 'custom_message', customType: 'yi-tasks', content: '继续完成用户请求的 Pi Tasks。尚未建计划时先调用 task_plan。已建计划时按 task_next 和证据推进。确有阻塞时，记录为 blocked。', display: false }],
@@ -197,6 +199,7 @@ export async function runWorkflow(input: WorkflowInput): Promise<RunResult & { r
       if (event.type === 'turn_start') result.turns++
       if (event.type === 'tool_execution_end') result.toolCalls[event.toolName] = (result.toolCalls[event.toolName] ?? 0) + 1
       if (event.type === 'message_end' && event.message.role === 'assistant') {
+        if (event.message.stopReason === 'error') failure = event.message.errorMessage ?? ''
         const reply = event.message.content.map((part) => part.type === 'text' ? part.text : '').join('').trim()
         if (reply) result.reply = reply
       }

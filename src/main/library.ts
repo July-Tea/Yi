@@ -22,6 +22,7 @@ interface Meta {
   paper?: PaperCard
   duplicateOf?: string
   reviewIncomplete?: boolean
+  reviewError?: string
   reviewCount?: string
   reviewQuestions?: number
   reviewing?: boolean
@@ -110,6 +111,7 @@ export async function listDocs(isActive: (id: string) => boolean, isTranslating:
       paper: meta?.paper,
       duplicateOf: meta?.duplicateOf,
       reviewIncomplete,
+      reviewError: reviewIncomplete ? meta?.reviewError : undefined,
       reviewCount: meta?.reviewCount,
       reviewQuestions: meta?.reviewQuestions,
       reviewing,

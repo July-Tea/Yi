@@ -2,6 +2,7 @@
  * 对话 Agent 的核心：提示词与「一轮对话」的运行。不依赖 Electron，能在 Node 里直接测。
  * 它只改工作副本 doc.md；改动由用户在界面上看过之后再采纳，所以没有「丢正文」的护栏，用户自己就是护栏。
  */
+import { modelError } from '../reason'
 import { Agent, type AgentEvent } from '@earendil-works/pi-agent-core'
 import { copyFile, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
@@ -110,9 +111,9 @@ export async function runTurn(chat: ChatAgent, input: TurnInput): Promise<ChatRe
       finish('tool:' + event.toolCallId, signal.aborted ? 'interrupted' : event.isError ? 'failed' : 'succeeded')
     }
     if (event.type === 'turn_end') {
-      const m = event.message as { stopReason?: string }
+      const m = event.message as { stopReason?: string; errorMessage?: string }
       finish('turn:' + turns, signal.aborted ? 'interrupted' : m.stopReason === 'error' ? 'failed' : 'succeeded')
-      if (m.stopReason === 'error') stopped = '模型接口出错'
+      if (m.stopReason === 'error') stopped = modelError(m.errorMessage ?? '')
     }
   }
   const unsubscribe = input.run ? () => {} : agent.subscribe(onEvent)

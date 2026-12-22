@@ -4,6 +4,8 @@
  * 每段有自己的名额，一篇做完一段就让出名额，下一篇马上接上。一篇失败不影响其他篇。
  * 复核全程由模型和程序自行完成，不向用户暴露中间结果。
  */
+import OpenAI from 'openai'
+import { modelError, reasonOf } from './reason'
 import { createHash } from 'node:crypto'
 import { copyFile, mkdir, readdir, readFile, rm, writeFile, appendFile } from 'node:fs/promises'
 import { basename, extname, join } from 'node:path'
@@ -208,11 +210,14 @@ async function logEvent(job: ConvertJob, event: ConvertEvent) {
   if (job.ctx.folder) await appendFile(join(job.ctx.folder, 'stages.jsonl'), JSON.stringify(event) + '\n').catch(() => {})
 }
 
+/** 给用户看的原因；模型接口的错要点明是它，免得和提取服务混淆 */
+const failure = (e: unknown) => (e instanceof OpenAI.APIError ? modelError(e) : reasonOf(e))
+
 /** 任何一段出错或被取消：记下原因、标为失败，这一篇到此为止（其他篇不受影响）。 */
 async function failStage(job: ConvertJob, e: unknown): Promise<false> {
   const dlog = docLogger(job.id, 'convert')
   const cancelled = job.controller.signal.aborted
-  const message = cancelled ? '已取消' : e instanceof Error ? e.message : String(e)
+  const message = cancelled ? '已取消' : failure(e)
   const ran = Math.round(performance.now() - job.ctx.t0)
   if (cancelled) dlog.warn(`用户取消（已运行 ${ran}ms，在「${STAGE_LABEL[job.stage]}」）`)
   else dlog.error(`转换失败（已运行 ${ran}ms，在「${STAGE_LABEL[job.stage]}」）：${e instanceof Error ? (e.stack ?? e.message) : e}`)
@@ -466,7 +471,7 @@ async function runFinish(job: ConvertJob): Promise<boolean> {
     const questions = mergeQuestions(stillThere(result, left), checked?.questions ?? [])
     await writeMeta(id, { stage: 'ready', title, error: undefined, paper: card.paper, duplicateOf, ...(await reviewState(id, { incomplete: false, pending: null, ...checked, questions })), ...(filed ? { folder: filed } : {}) })
     dlog.info(`全部完成，标题长度 ${title.length}，总耗时 ${ms(ctx.t0)}ms`)
-    await logEvent(job, { id, stage: 'complete', incomplete: !!checked?.incomplete, summary: { figures: ctx.figures ?? 0, rescued: ctx.cleanerStats?.rescued ?? 0, questions: questions.length } })
+    await logEvent(job, { id, stage: 'complete', incomplete: !!checked?.incomplete, reason: checked?.reason, summary: { figures: ctx.figures ?? 0, rescued: ctx.cleanerStats?.rescued ?? 0, questions: questions.length } })
     if (settings.autoTranslate) readyHook?.(id, cleanedFile)
     return true
   } catch (e) {
@@ -477,7 +482,7 @@ async function runFinish(job: ConvertJob): Promise<boolean> {
 const pendingFile = async (id: string) => join(await docPath(id), 'review-pending.json')
 
 /** 记下没跑成的部分，返回要写进文档信息的字段。 */
-async function reviewState(id: string, done?: { incomplete: boolean; pending?: Pending | null; questions?: ReviewQuestion[] }) {
+async function reviewState(id: string, done?: { incomplete: boolean; reason?: string; pending?: Pending | null; questions?: ReviewQuestion[] }) {
   const file = await pendingFile(id)
   // pending 为 undefined：这次整个没跑起来，上次的记录留着
   if (done?.pending) await writeFile(file, JSON.stringify(done.pending), 'utf8')
@@ -489,7 +494,7 @@ async function reviewState(id: string, done?: { incomplete: boolean; pending?: P
   if (questions) {
     await saveQuestions(id, questions)
   }
-  return { reviewIncomplete: !!done?.incomplete, reviewCount, ...(questions ? { reviewQuestions: questions.length || undefined } : {}) }
+  return { reviewIncomplete: !!done?.incomplete, reviewError: done?.incomplete ? done.reason : undefined, reviewCount, ...(questions ? { reviewQuestions: questions.length || undefined } : {}) }
 }
 
 async function saveQuestions(id: string, list: ReviewQuestion[]) {
@@ -521,7 +526,7 @@ export async function dismissReview(id: string) {
   if (isActive(id)) return
   docLogger(id, 'convert').info('忽略复核提示')
   await rm(await pendingFile(id), { force: true })
-  await writeMeta(id, { reviewIncomplete: false, reviewCount: undefined }, false)
+  await writeMeta(id, { reviewIncomplete: false, reviewError: undefined, reviewCount: undefined }, false)
 }
 
 async function agentReview(id: string, markdown: string, raw: string, conf: ReturnType<typeof agentOf>, signal: AbortSignal, emit: Emit, reviewOnly?: boolean, resume?: Pending) {
@@ -553,11 +558,11 @@ async function agentReview(id: string, markdown: string, raw: string, conf: Retu
     const finder = new PageFinder({ pages: pages.pages, layout: (n) => pages!.layout(n).catch(() => ({ width: 0, height: 0, runs: [] })) })
     const questions = await locate(reviewed.markdown, all, finder).catch(() => all)
     dlog.info(`复核留下 ${questions.length} 处疑问`)
-    return { markdown: reviewed.markdown, review: reviewed.agents as AgentStat[] | { skipped: string }, incomplete: failed > 0, pending: reviewed.pending as Pending | null | undefined, questions: questions as ReviewQuestion[] | undefined }
+    return { markdown: reviewed.markdown, review: reviewed.agents as AgentStat[] | { skipped: string }, incomplete: failed > 0, reason: reviewed.agents.find((x) => x.failed)?.stopped, pending: reviewed.pending as Pending | null | undefined, questions: questions as ReviewQuestion[] | undefined }
   } catch (e) {
     if (signal.aborted) throw e
     dlog.warn('Agent 复核出错，保留整理稿')
-    return { markdown, review: { skipped: '复核出错' } as AgentStat[] | { skipped: string }, incomplete: true, pending: undefined as Pending | null | undefined, questions: undefined as ReviewQuestion[] | undefined }
+    return { markdown, review: { skipped: '复核出错' } as AgentStat[] | { skipped: string }, incomplete: true, reason: failure(e) as string | undefined, pending: undefined as Pending | null | undefined, questions: undefined as ReviewQuestion[] | undefined }
   } finally {
     await pages?.close()
   }
@@ -595,14 +600,14 @@ async function runReview(job: ConvertJob): Promise<boolean> {
     await rm(await recoveryFile(id), { force: true })
     if (done.questions) done.questions = done.questions.filter((q) => q.from !== 'clean' || after.includes(q.where))
     await writeMeta(id, { stage: 'ready', reviewing: false, ...(await reviewState(id, done)) })
-    emit({ id, stage: 'complete', reviewOnly: true, incomplete: done.incomplete })
+    emit({ id, stage: 'complete', reviewOnly: true, incomplete: done.incomplete, reason: done.reason })
     return true
   } catch (e) {
     const cancelled = signal.aborted
     if (cancelled) dlog.warn('用户取消复核')
     else dlog.error(`复核失败：${e instanceof Error ? (e.stack ?? e.message) : e}`)
-    await writeMeta(id, { stage: 'ready', reviewing: false, ...(cancelled ? {} : { reviewIncomplete: true }) })
-    emit({ id, stage: cancelled ? 'cancelled' : 'error', message: cancelled ? '已取消' : (e as Error).message, reviewOnly: true })
+    await writeMeta(id, { stage: 'ready', reviewing: false, ...(cancelled ? {} : { reviewIncomplete: true, reviewError: failure(e) }) })
+    emit({ id, stage: cancelled ? 'cancelled' : 'error', message: cancelled ? '已取消' : failure(e), reviewOnly: true })
     return false
   }
 }

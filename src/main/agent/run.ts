@@ -5,6 +5,7 @@ import { createEditTool } from 'pi-tools/edit.js'
 import { createReadTool } from 'pi-tools/read.js'
 import { isAbsolute, join } from 'node:path'
 import type { ModelConf } from '../llm'
+import { modelError } from '../reason'
 
 export type { AgentTool }
 
@@ -83,7 +84,7 @@ export const runAgent: Runner = async (input) => {
     if (event.type !== 'turn_end') return
     result.turns++
     const message = event.message as { stopReason?: string; errorMessage?: string }
-    if (message.stopReason === 'error') result.stopped = `模型接口出错：${(message.errorMessage ?? '').slice(0, 120)}`
+    if (message.stopReason === 'error') result.stopped = modelError(message.errorMessage ?? '')
   })
   const abort = () => agent.abort()
   const timer = setTimeout(() => {

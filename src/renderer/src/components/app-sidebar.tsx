@@ -257,8 +257,9 @@ function DocNode({ doc }: { doc: DocRecord }) {
           <div className="min-w-0 flex-1">
             <div className="truncate"><Title text={doc.title} /></div>
             <div className="text-muted-foreground text-xs">
-              {doc.stage === 'converting' ? (doc.reviewing ? '复核中…' : '转换中…') : doc.translating ? '翻译中…' : doc.stage === 'queued' ? '排队中' : doc.stage === 'failed' ? '转换失败' : cardLine(doc) ?? new Date(doc.updated).toLocaleDateString('zh-CN')}{doc.duplicateOf && doc.stage === 'ready' && <span className="text-signal ml-1.5">疑似重复</span>}{doc.reviewIncomplete && doc.stage === 'ready' && <span className="text-destructive ml-1.5">{doc.reviewCount ? `复核 ${doc.reviewCount}` : '复核未完成'}</span>}
+              {doc.stage === 'converting' ? (doc.reviewing ? '复核中…' : '转换中…') : doc.translating ? '翻译中…' : doc.stage === 'queued' ? '排队中' : doc.stage === 'failed' ? <span className="text-destructive line-clamp-2 break-words">{doc.error ?? '转换失败'}</span> : cardLine(doc) ?? new Date(doc.updated).toLocaleDateString('zh-CN')}{doc.duplicateOf && doc.stage === 'ready' && <span className="text-signal ml-1.5">疑似重复</span>}{doc.reviewIncomplete && doc.stage === 'ready' && <span className="text-destructive ml-1.5">{doc.reviewCount ? `复核 ${doc.reviewCount}` : '复核未完成'}</span>}
             </div>
+            {doc.reviewIncomplete && doc.stage === 'ready' && doc.reviewError && <div className="text-muted-foreground line-clamp-2 text-xs break-words">{doc.reviewError}</div>}
           </div>
           {found && <span className="text-muted-foreground self-start text-xs leading-5 tabular-nums" aria-label={`${found.count} 处`}>{found.count}</span>}
         </SidebarMenuButton>

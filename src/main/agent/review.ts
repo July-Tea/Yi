@@ -2,6 +2,7 @@
  * 复核阶段：几个 Agent 并行各管一段，再由一个终审 Agent 看全篇。
  * 每个 Agent 只改自己那份文件；改完过不了护栏就退回改前版本，所以复核最坏的结果是“没改”。
  */
+import { MODEL_ERROR, reasonOf } from '../reason'
 import { mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { AgentActivity, ReviewQuestion } from '@shared/types'
@@ -252,18 +253,18 @@ export async function reviewWithAgents(markdown: string, opt: ReviewOptions): Pr
         after = after.replace(/\n*$/, '') + tail
         const lost = gate(before, after, raw)
         const worse = formatProblems(after, raw).length > formatProblems(before, raw).length
-        const failed = (opt.strictCompletion && !!r.stopped) || r.stopped === '超时' || !!r.stopped?.startsWith('模型接口出错')
+        const failed = (opt.strictCompletion && !!r.stopped) || r.stopped === '超时' || !!r.stopped?.startsWith(MODEL_ERROR)
         const accepted = !failed && !lost.length && !(name === 'full.md' && worse)
         if (accepted) out = after
         stat = { name, turns: r.turns, toolCalls: r.toolCalls, accepted, stopped: r.stopped, ...(failed ? { failed } : accepted ? {} : { rejected: lost.length || 1 }) }
       } catch (e) {
         if (signal.aborted) throw e
-        stat = { name, turns: 0, toolCalls: {}, accepted: false, failed: true, stopped: e instanceof Error ? e.message.slice(0, 120) : String(e) }
+        stat = { name, turns: 0, toolCalls: {}, accepted: false, failed: true, stopped: reasonOf(e) }
       }
       // 超时已经等了很久，不再重试
-      if (!stat.failed || (opt.strictCompletion && stat.stopped !== '模型接口出错') || attempt >= delays.length || stat.stopped === '超时' || PERMANENT.test(stat.stopped ?? '')) break
+      if (!stat.failed || (opt.strictCompletion && !stat.stopped?.startsWith(MODEL_ERROR)) || attempt >= delays.length || stat.stopped === '超时' || PERMANENT.test(stat.stopped ?? '')) break
       log.warn(`${name}：${stat.stopped}，${delays[attempt]}ms 后第 ${attempt + 1} 次重试`)
-      live.doing = `出错，稍后重试（${attempt + 1}/${delays.length}）`
+      live.doing = `稍后重试（${attempt + 1}/${delays.length}）：${stat.stopped}`
       report()
       await sleep(delays[attempt], signal)
     }
@@ -271,7 +272,7 @@ export async function reviewWithAgents(markdown: string, opt: ReviewOptions): Pr
     agents.push(stat)
     log.info(`${name}：${stat.turns} 轮，工具 ${JSON.stringify(stat.toolCalls)}，${stat.failed ? '失败' : stat.accepted ? '采纳' : '退回'}${stat.stopped ? '，' + stat.stopped : ''}，${Date.now() - t}ms`)
     done++
-    Object.assign(live, { done: true, doing: stat.failed ? '复核失败，保留原稿' : !stat.accepted ? '未采纳，保留原稿' : stat.toolCalls.edit ? `完成，改了 ${stat.toolCalls.edit} 次` : '完成，无需修改' })
+    Object.assign(live, { done: true, failed: stat.failed, doing: stat.failed ? `保留原稿，${stat.stopped}` : !stat.accepted ? '未采纳，保留原稿' : stat.toolCalls.edit ? `完成，改了 ${stat.toolCalls.edit} 次` : '完成，无需修改' })
     report()
     return out
   }

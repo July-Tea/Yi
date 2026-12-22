@@ -101,6 +101,8 @@ export interface DocRecord {
   duplicateOf?: string
   /** 上次复核有 Agent 没跑成 */
   reviewIncomplete?: boolean
+  /** 没跑成的原因 */
+  reviewError?: string
   /** 复核跑成的个数，如 "10/11" */
   reviewCount?: string
   /** 复核时有几处拿不准、等用户决定 */
@@ -127,6 +129,8 @@ export interface ConvertEvent {
   reviewOnly?: boolean
   /** 结束时：有 Agent 没能完成复核 */
   incomplete?: boolean
+  /** 没能完成的原因 */
+  reason?: string
   /** 结束时：整理阶段做了什么（只有数量） */
   summary?: { figures: number; rescued: number; questions: number }
 }
@@ -135,6 +139,7 @@ export interface AgentActivity {
   name: string
   doing: string
   done?: boolean
+  failed?: boolean
 }
 
 export type RowStatus = 'done' | 'stale' | 'pending' | 'running' | 'failed'
@@ -170,7 +175,7 @@ export interface ExportResult {
 
 export type TranslateEvent =
   | { id: string; file: string; type: 'row'; row: Pick<PairRow, 'index' | 'status' | 'translation' | 'error' | 'manual'> }
-  | { id: string; file: string; type: 'end'; cancelled: boolean; saveError?: string; failed?: number }
+  | { id: string; file: string; type: 'end'; cancelled: boolean; saveError?: string; failed?: number; /** 失败的原因 */ reason?: string }
 
 export interface AppInfo {
   name: string
