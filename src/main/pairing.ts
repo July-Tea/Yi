@@ -35,8 +35,9 @@ export function isVerbatim(block: string): boolean {
 /**
  * 译文与当前原文配对：先按同位置哈希，再按哈希跨位置（段落增删后仍能对上），
  * 最后同位置但内容已变的标为 stale（保留旧译文供参考）。
+ * check 为假时不校验译文（全局查找只要文字，不看状态）。
  */
-export function buildRows(sourceText: string, record: PairRecord | null): PairRow[] {
+export function buildRows(sourceText: string, record: PairRecord | null, check = true): PairRow[] {
   const paragraphs = splitParagraphs(sourceText)
   const entries = record?.entries ?? []
   const used = new Set<number>()
@@ -55,7 +56,7 @@ export function buildRows(sourceText: string, record: PairRecord | null): PairRo
     if (verbatim) return { index, source, translation: source, status: 'done', verbatim }
     const hit = matched.get(index)
     // 校验规则升级后，旧译文里不合格的段落（手工改过的除外）自动回到待译，不用整篇重来。
-    const problem = hit && !hit.manual ? validateTranslation(source, hit.text, record?.language) : null
+    const problem = check && hit && !hit.manual ? validateTranslation(source, hit.text, record?.language) : null
     // 短段落保留英文（参考文献条目、人名、题注）是被接受的，不因软性问题回到待译。
     const softOk = !!problem && !!hit?.kept && /没有翻译|混入了英文原文/.test(problem)
     if (hit && problem && !softOk) return { index, source, translation: hit.text, status: 'stale', verbatim }
@@ -101,6 +102,9 @@ export function restoreMathDelimiters(source: string, translation: string): stri
   return out
 }
 
+/** 去掉地址。`\S+@` 在没有 @ 的长串上会反复回溯，长表格一段要几十毫秒，所以先看有没有 @。 */
+const dropLinks = (t: string) => t.replace(t.includes('@') ? /https?:\/\/\S+|\S+@\S+/g : /https?:\/\/\S+/g, ' ')
+
 /** 结构完整性校验：返回问题描述，通过则返回 null。 */
 export function validateTranslation(source: string, translation: string, language = ''): string | null {
   if (!translation.trim()) return '译文为空'
@@ -123,7 +127,7 @@ export function validateTranslation(source: string, translation: string, languag
   }
   if (source.length > 80 && translation.length < source.length * 0.15) return '译文疑似被截断'
   // 模型有时把整段英文原样返回，或只用英文改写了一遍：英文长段落，目标是中文时译文里必须有汉字；其他语言至少不能与原文相同。
-  const enWords = source.replace(/https?:\/\/\S+|\S+@\S+/g, ' ').match(/\b[a-z]{3,}\b/g)?.length ?? 0
+  const enWords = dropLinks(source).match(/\b[a-z]{3,}\b/g)?.length ?? 0
   if (source.length > 60 && enWords >= 8) {
     const flat = (t: string) => t.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '')
     if (/中文|汉语|Chinese/i.test(language) ? !/[\u4e00-\u9fff]/.test(translation) : flat(source) === flat(translation)) return '译文不是目标语言，没有翻译'
@@ -133,12 +137,13 @@ export function validateTranslation(source: string, translation: string, languag
   if (leak.test(translation) && !leak.test(source)) return '译文里混入了模型自述或提示词内容'
   // 译文里并排保留了英文原文：原文里连续 10 个词（其中至少 6 个小写开头的普通英文词）在译文里原样出现，
   // 且这样被原样保留的普通英文词超过一半。参考文献标题、问卷题项、表里的英文名只占一小部分，不算。
-  const toks = (t: string) => t.replace(/\]\([^)\s]*\)|https?:\/\/\S+|mailto:\S+|\S+@\S+/g, ' ').match(/[A-Za-z][A-Za-z'’-]*/g) ?? []
+  const toks = (t: string) => t.replace(t.includes('@') ? /\]\([^)\s]*\)|https?:\/\/\S+|mailto:\S+|\S+@\S+/g : /\]\([^)\s]*\)|https?:\/\/\S+|mailto:\S+/g, ' ').match(/[A-Za-z][A-Za-z'’-]*/g) ?? []
   const st = toks(source)
   const plain = (w: string) => /^[a-z]/.test(w) && w.length >= 3
   const total = st.filter(plain).length
-  if (st.length >= 14 && total >= 8) {
-    const hay = ' ' + toks(translation).join(' ').toLowerCase() + ' '
+  const left = st.length >= 14 && total >= 8 ? toks(translation) : []
+  if (left.length >= 10) { // 译文里英文词不足 10 个，下面的比对不可能命中
+    const hay = ' ' + left.join(' ').toLowerCase() + ' '
     const kept = new Set<number>()
     for (let i = 0; i + 10 <= st.length; i++) {
       const win = st.slice(i, i + 10)

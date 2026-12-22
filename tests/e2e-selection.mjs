@@ -227,10 +227,10 @@ for (const [name, away] of [
 await test('选中后去搜索框打字、⌘A，只作用于搜索框', async () => {
   await open('编辑')
   await makeSpan()
-  await page.click('input[placeholder="搜索文档"]')
+  await page.click('input[placeholder="搜索标题与全文"]')
   await page.keyboard.type('Pro'); await press('Meta+a', 'Backspace'); await saved()
   assert.equal(file(), ORIGINAL)
-  assert.equal(await page.inputValue('input[placeholder="搜索文档"]'), '')
+  assert.equal(await page.inputValue('input[placeholder="搜索标题与全文"]'), '')
 })
 await test('设置弹窗开着时，⌘A / ⌘Z 不动文档', async () => {
   await open('编辑')

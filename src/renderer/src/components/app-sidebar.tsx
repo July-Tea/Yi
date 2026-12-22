@@ -1,13 +1,17 @@
-import { createContext, useContext, useEffect, useMemo, useRef, useState, type MouseEvent } from 'react'
+import { createContext, useContext, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent } from 'react'
 import { createPortal } from 'react-dom'
 import { AnimatePresence, motion } from 'motion/react'
 import { DndContext, DragOverlay, PointerSensor, useDraggable, useSensor, useSensors, type Modifier } from '@dnd-kit/core'
 import {
-  AlertCircle, ArrowDownUp, ChevronRight, Clock, Copy, Download, FileDown, FileText, Folder, FolderInput, FolderOpen, EyeOff, FolderPlus, Languages, Loader2, PanelLeft, Pencil, Plus, RotateCcw, Search, Settings, ShieldCheck, Trash2, X
+  AlertCircle, ArrowDownUp, CaseSensitive, ChevronRight, Clock, Copy, Download, FileDown, FileText, Folder, FolderInput, FolderOpen, EyeOff, FolderPlus, Languages, Loader2, PanelLeft, Pencil, Plus, RotateCcw, Search, Settings, ShieldCheck, Trash2, WholeWord, X
 } from 'lucide-react'
 import type { DocRecord, ExportKind, FolderRecord } from '@shared/types'
 import { copyMarkdown, exportFiles, KIND_NAME } from '@/lib/export'
 import { folderPath, sortDocs, sortFolders, subtreeIds, type SortMode } from '@shared/tree'
+import { matcher, type FoundDoc, type FoundPlace, type LibraryQuery } from '@shared/library-search'
+import type { SearchTarget } from '@/components/document-view'
+import { useLibrarySearch, type LibrarySearch } from '@/hooks/use-library-search'
+import { pickedText } from '@/lib/keys'
 import { useLibraryDrag } from '@/hooks/use-library-drag'
 import {
   Sidebar, SidebarContent, SidebarFooter, SidebarGroup, SidebarGroupAction, SidebarGroupContent, SidebarGroupLabel, SidebarHeader,
@@ -30,6 +34,10 @@ interface Props {
   order: string[]
   activeId: string | null
   onSelect(id: string): void
+  /** 查找的词变了；没在查找为 null */
+  onSearch(query: LibraryQuery | null): void
+  /** 打开查找结果里的一处 */
+  onOpenFound(target: SearchTarget): void
   onImportPdf(): void
   onImportMarkdown(): void
   onOpenSettings(): void
@@ -47,7 +55,11 @@ interface Props {
 }
 
 interface Ctx extends Props {
-  q: string
+  /** 正显示着的查找结果；没在查找为 null */
+  search: LibrarySearch | null
+  /** 当前停在哪一条结果上 */
+  current: string | null
+  openPlace(doc: DocRecord, place: FoundPlace): void
   collapsed: string[]
   setOpen(id: string, open: boolean): void
   matches(d: DocRecord): boolean
@@ -189,25 +201,68 @@ function cardLine(doc: DocRecord): string | null {
   return [surname && (doc.paper!.authors.length > 1 ? `${surname} 等` : surname), doc.paper?.year].filter(Boolean).join(' · ')
 }
 
+/** 标题里命中的部分标出来 */
+function Title({ text }: { text: string }) {
+  const { search } = useContext(SidebarCtx)
+  const hits = useMemo(() => (search ? matcher(search)(text) : []), [search, text])
+  if (!hits.length) return text
+  return <>{hits.map((h, i) => <span key={h.start}>{text.slice(hits[i - 1]?.end ?? 0, h.start)}<mark className="yi-hit">{text.slice(h.start, h.end)}</mark></span>)}{text.slice(hits.at(-1)!.end)}</>
+}
+
+const SHOWN = 3
+const placeKey = (id: string, p: FoundPlace) => `${id}/${p.side}/${p.row}`
+
+/** 一篇里命中的段落，接在标题下面。 */
+function FoundList({ doc, found }: { doc: DocRecord; found: FoundDoc }) {
+  const c = useContext(SidebarCtx)
+  const [all, setAll] = useState(false)
+  useEffect(() => setAll(false), [c.search?.query])
+  const places = all ? found.places : found.places.slice(0, SHOWN)
+  const rest = found.places.length - places.length
+  return (
+    // 按下时不抢搜索框的焦点，好接着用方向键；也不开始拖文档
+    <div data-found="" className="border-sidebar-border mt-0.5 mb-1.5 ml-4 border-l pl-1.5" onPointerDown={stop} onMouseDown={(e) => { if (e.button === 0) e.preventDefault() }}>
+      {places.map((p) => {
+        const key = placeKey(doc.id, p)
+        return (
+          <button key={key} data-result={key} aria-current={c.current === key || undefined} onClick={() => c.openPlace(doc, p)}
+            className="yi-excerpt text-muted-foreground hover:bg-sidebar-accent/60 aria-current:bg-sidebar-accent aria-current:text-foreground block w-full rounded-md px-2 py-1 text-left">
+            <span className="line-clamp-2">
+              {p.side === 'translated' && <span className="text-signal mr-1.5 font-sans text-xs">译文</span>}
+              {p.parts.map((t, i) => (i % 2 ? <mark key={i}>{t}</mark> : t))}
+            </span>
+          </button>
+        )
+      })}
+      {rest > 0 && <button className="text-muted-foreground hover:text-foreground px-2 py-1 text-xs" onClick={() => setAll(true)}>再显示 {rest} 段</button>}
+      {all && found.total > found.places.length && <p className="text-muted-foreground px-2 py-1 text-xs">只列出前 {found.places.length} 段，共 {found.total} 段</p>}
+    </div>
+  )
+}
+
 function DocNode({ doc }: { doc: DocRecord }) {
   const c = useContext(SidebarCtx)
   const { listeners, setNodeRef } = useDraggable({ id: 'doc:' + doc.id })
   const picked = c.selected.includes(doc.id)
   const batch = picked && c.selected.length > 1
+  const found = c.search?.found.get(doc.id)
+  const row = 'doc:' + doc.id
   return (
-    <motion.li data-doc={doc.id} ref={setNodeRef} {...(listeners as object)} layout="position" initial={{ opacity: 0, y: -6 }} animate={{ opacity: c.held.includes(doc.id) ? 0.4 : 1, y: 0 }} exit={{ opacity: 0, height: 0 }} transition={{ duration: 0.16 }} className="group/menu-item relative list-none select-none">
+    <motion.li data-doc={doc.id} ref={setNodeRef} {...(listeners as object)} layout={c.search ? false : 'position'} initial={c.search ? false : { opacity: 0, y: -6 }} animate={{ opacity: c.held.includes(doc.id) ? 0.4 : 1, y: 0 }} exit={c.search ? undefined : { opacity: 0, height: 0 }} transition={{ duration: 0.16 }} className="group/menu-item relative list-none select-none">
       <ContextMenu>
       <ContextMenuTrigger asChild onContextMenu={(e) => { stop(e); if (!picked) c.clearSelection() }}>
       <SidebarMenuItem>
-        <SidebarMenuButton isActive={c.selected.length ? picked : doc.id === c.activeId} aria-selected={picked} onClick={(e) => c.clickDoc(doc, e)} className="h-auto py-2">
+        <SidebarMenuButton isActive={c.selected.length ? picked : doc.id === c.activeId} aria-selected={picked} onClick={(e) => c.clickDoc(doc, e)} data-result={c.search && !found ? row : undefined} className={cn('h-auto py-2', c.current === row && 'bg-sidebar-accent')}>
           {doc.stage === 'converting' || (doc.translating && doc.stage !== 'queued') ? <Loader2 className="animate-spin" /> : doc.stage === 'queued' ? <Clock className="text-muted-foreground" /> : doc.stage === 'failed' ? <AlertCircle className="text-destructive" /> : <FileText />}
-          <div className="min-w-0">
-            <div className="truncate">{doc.title}</div>
+          <div className="min-w-0 flex-1">
+            <div className="truncate"><Title text={doc.title} /></div>
             <div className="text-muted-foreground text-xs">
               {doc.stage === 'converting' ? (doc.reviewing ? '复核中…' : '转换中…') : doc.translating ? '翻译中…' : doc.stage === 'queued' ? '排队中' : doc.stage === 'failed' ? '转换失败' : cardLine(doc) ?? new Date(doc.updated).toLocaleDateString('zh-CN')}{doc.duplicateOf && doc.stage === 'ready' && <span className="text-signal ml-1.5">疑似重复</span>}{doc.reviewIncomplete && doc.stage === 'ready' && <span className="text-destructive ml-1.5">{doc.reviewCount ? `复核 ${doc.reviewCount}` : '复核未完成'}</span>}
             </div>
           </div>
+          {found && <span className="text-muted-foreground self-start text-xs leading-5 tabular-nums" aria-label={`${found.count} 处`}>{found.count}</span>}
         </SidebarMenuButton>
+        {found && <FoundList doc={doc} found={found} />}
       </SidebarMenuItem>
       </ContextMenuTrigger>
       <ContextMenuContent>{batch ? <BatchMenuItems docs={c.docs.filter((d) => c.selected.includes(d.id))} /> : <DocMenuItems doc={doc} />}</ContextMenuContent>
@@ -225,10 +280,10 @@ function FolderNode({ folder }: { folder: FolderRecord }) {
   const own = c.docs.filter((d) => d.folder === folder.id)
   const ids = useMemo(() => subtreeIds(c.folders, folder.id), [c.folders, folder.id])
   const total = c.docs.filter((d) => d.folder && ids.has(d.folder)).length
-  const hit = c.docs.some((d) => d.folder && ids.has(d.folder) && c.matches(d))
+  const hits = c.search ? c.docs.filter((d) => d.folder && ids.has(d.folder) && c.matches(d)).length : 0
   const { listeners, setNodeRef: dragRef, isDragging } = useDraggable({ id: 'folder:' + folder.id })
-  if (c.q && !hit) return null
-  const open = c.q ? true : !c.collapsed.includes(folder.id)
+  if (c.search && !hits) return null
+  const open = c.search ? true : !c.collapsed.includes(folder.id)
   return (
     <Collapsible open={open} onOpenChange={(o) => c.setOpen(folder.id, o)} asChild>
       <SidebarMenuItem className={isDragging ? 'opacity-40' : ''}>
@@ -246,7 +301,7 @@ function FolderNode({ folder }: { folder: FolderRecord }) {
           </ContextMenuTrigger>
           <ContextMenuContent><FolderMenuItems folder={folder} ids={ids} /></ContextMenuContent>
         </ContextMenu>
-        <SidebarMenuBadge className="top-1.5">{total}</SidebarMenuBadge>
+        <SidebarMenuBadge className="top-1.5">{c.search ? hits : total}</SidebarMenuBadge>
         <CollapsibleContent>
           <ul className="border-sidebar-border empty:hidden mt-0.5 ml-3.5 flex min-w-0 flex-col gap-1 border-l pl-1.5">
             {children.map((f) => <FolderNode key={f.id} folder={f} />)}
@@ -285,7 +340,59 @@ export function AppSidebar(input: Props) {
   const docs = useMemo(() => sortDocs(input.docs, sort, input.order), [input.docs, sort, input.order])
   const folders = useMemo(() => sortFolders(input.folders, sort, input.order), [input.folders, sort, input.order])
   const props: Props = { ...input, docs, folders }
-  const [query, setQuery] = useState('')
+  const finder = useLibrarySearch(input.docs)
+  const { query, result: search } = finder
+  const box = useRef<HTMLInputElement>(null)
+  const [current, setCurrent] = useState<string | null>(null)
+  const { setOpen: showSidebar } = useSidebar()
+  const word = search?.query
+  useEffect(() => { input.onSearch(search && { query: search.query, caseSensitive: search.caseSensitive, wholeWord: search.wholeWord }) }, [word, search?.caseSensitive, search?.wholeWord])
+  useEffect(() => {
+    setCurrent(null)
+    // 收起结果后，让正开着的那篇留在眼前
+    if (!word) list.current?.querySelector('[data-active="true"]')?.scrollIntoView({ block: 'nearest' })
+    else list.current?.closest('[data-slot="sidebar-content"]')?.scrollTo({ top: 0 })
+  }, [word])
+  // ⌘⇧F：展开侧边栏，光标进搜索框，选中的文字直接拿来查
+  const summon = useRef(() => {})
+  summon.current = () => {
+    const seed = pickedText().trim()
+    showSidebar(true)
+    if (seed) finder.setQuery(seed)
+    finder.refresh()
+    box.current?.focus({ preventScroll: true })
+    requestAnimationFrame(() => box.current?.select())
+  }
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (!(e.metaKey || e.ctrlKey) || !e.shiftKey || e.altKey || e.code !== 'KeyF' || document.querySelector('[role="dialog"], [role="alertdialog"], [role="menu"]')) return
+      e.preventDefault()
+      e.stopPropagation()
+      summon.current()
+    }
+    window.addEventListener('keydown', onKey, true)
+    return () => window.removeEventListener('keydown', onKey, true)
+  }, [])
+  /** 光标一直留在搜索框：↑↓ 挑一条，回车打开，Esc 清空。 */
+  const onSearchKey = (e: ReactKeyboardEvent) => {
+    if (e.nativeEvent.isComposing) return
+    if (e.key === 'Escape') {
+      e.preventDefault()
+      if (query) finder.setQuery('')
+      else box.current?.blur()
+      return
+    }
+    const step = e.key === 'ArrowDown' ? 1 : e.key === 'ArrowUp' ? -1 : 0
+    if (!step && e.key !== 'Enter') return
+    e.preventDefault()
+    const results = [...(list.current?.querySelectorAll<HTMLElement>('[data-result]') ?? [])]
+    if (!results.length) return
+    const at = results.findIndex((el) => el.dataset.result === current)
+    const next = results[step ? Math.max(0, Math.min(results.length - 1, at + step)) : Math.max(0, at)]
+    setCurrent(next.dataset.result!)
+    next.scrollIntoView({ block: 'nearest' })
+    if (!step) next.click()
+  }
   const [collapsed, setCollapsed] = useState<string[]>(() => JSON.parse(localStorage.getItem(COLLAPSED_KEY) ?? '[]'))
   useEffect(() => localStorage.setItem(COLLAPSED_KEY, JSON.stringify(collapsed)), [collapsed])
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 6 } }))
@@ -323,18 +430,24 @@ export function AppSidebar(input: Props) {
     props.onSelect(doc.id)
   }
 
-  const q = query.trim().toLowerCase()
-  const matches = (d: DocRecord) => !q || [d.title, ...(d.paper?.authors ?? []), d.paper?.year, d.paper?.venue, d.paper?.doi].some((v) => String(v ?? '').toLowerCase().includes(q))
+  const matches = (d: DocRecord) => !search || search.matches(d)
+  const matched = search ? docs.filter(matches).length : 0
+  const places = search ? [...search.found.values()].reduce((n, f) => n + f.count, 0) : 0
   const busy = props.docs.filter((d) => d.stage === 'converting' || d.stage === 'queued').length
   const topFolders = props.folders.filter((f) => !f.parent)
   const loose = props.docs.filter((d) => !d.folder && matches(d))
 
   const { dragging, start, finish } = useLibraryDrag({
-    list, line, docs, folders, manual: sort === 'manual', collapsed: q ? [] : collapsed, setCollapsed, selected,
+    list, line, docs, folders, manual: sort === 'manual', collapsed: search ? [] : collapsed, setCollapsed, selected,
     onMoveDocs: (moved, folder, level) => { props.onMoveDocs(moved, folder, level); clearSelection() }, onMoveFolder: props.onMoveFolder
   })
   const ctx: Ctx = {
-    ...props, q, collapsed, selected, held: dragging?.ids ?? [], clickDoc, clearSelection,
+    ...props, search, current, collapsed,
+    openPlace: (doc, p) => {
+      setCurrent(placeKey(doc.id, p))
+      clearSelection()
+      props.onOpenFound({ id: doc.id, side: p.side, row: p.row, query: search!.query, caseSensitive: search!.caseSensitive, wholeWord: search!.wholeWord })
+    }, selected, held: dragging?.ids ?? [], clickDoc, clearSelection,
     // 收起文件夹或改搜索词会藏起文档，一并取消多选，免得误操作看不见的
     setOpen: (id, open) => { clearSelection(); setCollapsed((c) => (open ? c.filter((x) => x !== id) : [...c, id])) },
     matches
@@ -359,7 +472,20 @@ export function AppSidebar(input: Props) {
           )}
           <div className="relative [-webkit-app-region:no-drag]">
             <Search className="pointer-events-none absolute top-1/2 left-2 size-4 -translate-y-1/2 opacity-50" />
-            <SidebarInput className="pl-8" placeholder="搜索文档" value={query} onChange={(e) => { setQuery(e.target.value); clearSelection() }} />
+            <SidebarInput
+              ref={box} className={cn('pl-8', query && 'pr-21')} placeholder="搜索标题与全文" aria-label="搜索标题与全文" value={query}
+              onChange={(e) => { finder.setQuery(e.target.value); clearSelection() }} onKeyDown={onSearchKey}
+              onCompositionStart={() => finder.setComposing(true)} onCompositionEnd={() => finder.setComposing(false)}
+            />
+            {query && (
+              <div className="absolute inset-y-0 right-1 flex items-center gap-0.5" onMouseDown={(e) => e.preventDefault()}>
+                {([['caseSensitive', '区分大小写', CaseSensitive], ['wholeWord', '全字匹配', WholeWord]] as const).map(([name, label, Icon]) => (
+                  <Button key={name} size="icon" variant="ghost" aria-label={label} aria-pressed={finder.options[name]} onClick={() => finder.toggle(name)}
+                    className={cn('text-muted-foreground size-6', finder.options[name] && 'bg-signal/20 text-signal hover:bg-signal/25 hover:text-signal')}><Icon /></Button>
+                ))}
+                <Button size="icon" variant="ghost" aria-label="清空搜索" className="text-muted-foreground size-6" onClick={() => finder.setQuery('')}><X /></Button>
+              </div>
+            )}
           </div>
         </SidebarHeader>
         <SidebarContent>
@@ -367,7 +493,7 @@ export function AppSidebar(input: Props) {
             <ContextMenu>
             <ContextMenuTrigger asChild>
             <SidebarGroup ref={list} className={cn('min-h-full pb-10', dragging && '*:pointer-events-none')}>
-              <SidebarGroupLabel data-root="" className={OVER}>文档库 · {docs.length}{selected.length > 0 && <span className="text-signal ml-2">已选 {selected.length}</span>}</SidebarGroupLabel>
+              <SidebarGroupLabel data-root="" className={OVER}>{search ? (matched ? `${matched} 篇${places ? `，正文 ${places} 处` : ''}` : '') : `文档库 · ${docs.length}`}{selected.length > 0 && <span className="text-signal ml-2">已选 {selected.length}</span>}</SidebarGroupLabel>
               <DropdownMenu>
                 <DropdownMenuTrigger asChild><SidebarGroupAction aria-label="排序" className="right-9"><ArrowDownUp /></SidebarGroupAction></DropdownMenuTrigger>
                 <DropdownMenuContent align="end">
@@ -392,7 +518,7 @@ export function AppSidebar(input: Props) {
                   <AnimatePresence initial={false}>{loose.map((d) => <DocNode key={d.id} doc={d} />)}</AnimatePresence>
                 </SidebarMenu>
                 {!props.docs.length && !props.folders.length && <p className="text-muted-foreground px-2 py-6 text-center text-sm">还没有文档</p>}
-                {q && !props.docs.some(ctx.matches) && <p className="text-muted-foreground px-2 py-6 text-center text-sm">没有匹配的文档</p>}
+                {search && !matched && <p className="text-muted-foreground px-2 py-6 text-center text-sm">标题、原文和译文里都没有找到</p>}
               </SidebarGroupContent>
             </SidebarGroup>
             </ContextMenuTrigger>

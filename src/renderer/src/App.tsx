@@ -6,10 +6,11 @@ import { FileDown, FileUp, KeyRound, MessageSquare } from 'lucide-react'
 import { usePanelRef } from 'react-resizable-panels'
 import { toast } from 'sonner'
 import type { DocRecord, FolderRecord } from '@shared/types'
+import type { LibraryQuery } from '@shared/library-search'
 import { AppSidebar, SidebarToggle } from '@/components/app-sidebar'
 import { ConvertStatus } from '@/components/convert-status'
 import { DeleteDialog, DeleteFolderDialog, NameDialog, type NameRequest } from '@/components/doc-dialogs'
-import { DocumentView } from '@/components/document-view'
+import { DocumentView, type SearchTarget } from '@/components/document-view'
 import { useReadingKeys } from '@/hooks/use-reading-keys'
 import { Button } from '@/components/ui/button'
 import { isSliding, useSlide } from '@/lib/slide'
@@ -35,6 +36,10 @@ const SIDEBAR_OPEN_KEY = 'yi.sidebar.open'
 export default function App() {
   const { docs, folders, order, progress, refresh, edit } = useLibrary()
   const [activeId, setActiveId] = useState<string | null>(null)
+  // 侧边栏的全局查找：正在查的词，和刚点开的那一处
+  const [search, setSearch] = useState<LibraryQuery | null>(null)
+  const [target, setTarget] = useState<SearchTarget | null>(null)
+  const openFound = (t: SearchTarget) => { setTarget(t); setActiveId(t.id) }
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [locationRequest, setLocationRequest] = useState(0)
   const [ocrReady, setOcrReady] = useState(0)
@@ -231,7 +236,7 @@ export default function App() {
       {/* 收起后内容保持原宽：再展开时不必重排 */}
       <div ref={sidebarBox} data-sidebar-box="" inert={!sidebarOpen} className={cn('h-full', !sidebarOpen && 'invisible')} style={{ minWidth: SIDEBAR_MIN, width: sidebarOpen ? undefined : savedWidth() }}>
       <AppSidebar
-        docs={docs} folders={folders} order={order} activeId={activeId} onSelect={setActiveId} onImportPdf={importPdf} onImportMarkdown={importMarkdown}
+        docs={docs} folders={folders} order={order} activeId={activeId} onSelect={setActiveId} onSearch={setSearch} onOpenFound={openFound} onImportPdf={importPdf} onImportMarkdown={importMarkdown}
         onOpenSettings={() => setSettingsOpen(true)} onRename={renameDoc} onDelete={setDeleting} onReview={reviewDocs} onTranslate={translateDocs} onStopTranslate={stopTranslate} onDismissReview={dismissReview}
         onMoveDocs={moveDocs} onMoveFolder={moveFolder} onCreateFolder={createFolder} onRenameFolder={renameFolder} onDeleteFolder={setDeletingFolder}
       />
@@ -281,7 +286,7 @@ export default function App() {
               ) : active.stage === 'converting' || active.stage === 'queued' || active.stage === 'failed' ? (
                 <ConvertStatus doc={active} event={progress[active.id]} />
               ) : active.files.length ? (
-                <DocumentView key={active.id} doc={active} chat={chatMounted} onOpenChat={() => showChat(true)} chatSlot={chatSlot} onQuestions={setAsked} onLocationSettings={openLocationSettings} ocrReady={ocrReady} />
+                <DocumentView key={active.id} doc={active} chat={chatMounted} onOpenChat={() => showChat(true)} chatSlot={chatSlot} onQuestions={setAsked} onLocationSettings={openLocationSettings} ocrReady={ocrReady} search={search} target={target} onArrived={() => setTarget(null)} />
               ) : (
                 <p className="text-muted-foreground p-8 text-sm">该文档没有 Markdown 文件。</p>
               )}

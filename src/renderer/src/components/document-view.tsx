@@ -6,7 +6,7 @@ import { createPortal, flushSync } from 'react-dom'
 import { useSlide } from '@/lib/slide'
 import { Check, FileCode2, List, Loader2, PencilLine } from 'lucide-react'
 import { toast } from 'sonner'
-import { documentOwnsKeys, isSelectAll } from '@/lib/keys'
+import { documentOwnsKeys, isSelectAll, pickedText } from '@/lib/keys'
 import { footnotesLast } from '@shared/footnotes'
 import { splitParagraphs } from '@shared/paragraphs'
 import { FindBar, TOAST, type Change, type FindRequest, type Undo, type Unit } from '@/components/find-bar'
@@ -31,6 +31,8 @@ import { savedPlace, savePlace } from '@/hooks/use-reading-position'
 import type { SourceHandle } from '@/components/source-editor'
 import { flash } from '@/lib/flash'
 import { lineStarts } from '@shared/rows'
+import { hitsIn, matcher, nearestRow, type LibraryQuery, type Side } from '@shared/library-search'
+import { SearchMarks, type Landing } from '@/components/search-marks'
 import { TextMenu } from '@/components/text-menu'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Skeleton } from '@/components/ui/skeleton'
@@ -50,8 +52,15 @@ const PdfViewer = lazy(() => import('@/components/pdf-viewer').then((m) => ({ de
 
 type Mode = 'source' | 'edit' | 'preview' | 'pair'
 type SaveState = 'saved' | 'dirty' | 'saving'
+/** 从全局查找的结果点过来：去哪一篇的哪一段 */
+export interface SearchTarget extends LibraryQuery { id: string; side: Side; row: number }
 
-export function DocumentView({ doc, chat, chatSlot, onOpenChat, onQuestions, onLocationSettings, ocrReady }: { onOpenChat(): void; doc: DocRecord; chat: boolean; chatSlot: HTMLElement | null; onQuestions(n: number): void; onLocationSettings(): void; ocrReady: number }) {
+export function DocumentView({ doc, chat, chatSlot, onOpenChat, onQuestions, onLocationSettings, ocrReady, search, target, onArrived }: {
+  /** 侧边栏正在查找的词 */
+  search: LibraryQuery | null
+  target: SearchTarget | null
+  onArrived(): void
+  onOpenChat(): void; doc: DocRecord; chat: boolean; chatSlot: HTMLElement | null; onQuestions(n: number): void; onLocationSettings(): void; ocrReady: number }) {
   const [file, setFile] = useState(doc.primary ?? '')
   const [text, setText] = useState<string | null>(null)
   const [pickedMode, setMode] = useState<Mode>(() => {
@@ -96,10 +105,8 @@ export function DocumentView({ doc, chat, chatSlot, onOpenChat, onQuestions, onL
       if (!(e.metaKey || e.ctrlKey) || e.shiftKey || (e.altKey ? e.code !== 'KeyF' : e.key.toLowerCase() !== 'f')) return
       e.preventDefault()
       e.stopPropagation() // 不让编辑器弹出它自带的查找框
-      // 跨段选区的文字在代理框里
-      const held = document.activeElement
-      const picked = held instanceof HTMLTextAreaElement && 'selection' in held.dataset ? held.value : (window.getSelection()?.toString() ?? '')
-      setFind((f) => ({ n: (f?.n ?? 0) + 1, seed: picked.includes('\n') || picked.length > 200 ? '' : picked }))
+      const seed = pickedText()
+      setFind((f) => ({ n: (f?.n ?? 0) + 1, seed }))
       if (e.altKey) {
         setReplaceOpen(true)
         if (modeRef.current === 'preview') go.current('edit') // 预览只读，替换在编辑页做
@@ -421,6 +428,45 @@ export function DocumentView({ doc, chat, chatSlot, onOpenChat, onQuestions, onL
     return () => { stops.forEach((stop) => stop()); cancelAnimationFrame(frame) }
   }, [arrival, ready])
 
+  // 从全局查找的结果点过来：留在当前视图，只有眼前这页没有那种文字时才换
+  const [landed, setLanded] = useState<{ row: number; at: number; text: string; translated: boolean } | null>(null)
+  const rowsReady = !!pairs.rows
+  useLayoutEffect(() => {
+    if (!target || target.id !== doc.id || text === null || (target.side === 'translated' && !pairs.rows)) return
+    onArrived()
+    const translated = target.side === 'translated' && hasPair
+    const blocks = translated ? pairs.rows!.map((r) => (r.verbatim ? null : r.translation)) : sourceBlocks
+    const find = matcher(target)
+    const row = nearestRow(blocks, target.row, find)
+    if (row < 0) { toast.info('这一处已经改动过，找不到原来的位置'); return }
+    closeFind()
+    const off = hitsIn(blocks[row]!, find)[0].start
+    const inPreview = mode === 'preview'
+    const next: Mode = translated && !(inPreview && showTranslated) ? 'pair' : mode
+    const height = content.current?.clientHeight ?? 0
+    // 译文的字和原文对不上，只到段内的大概位置
+    const place: Place = { row, d: off / Math.max(1, blocks[row]!.length), y: height * 0.35, cursor: false, ...(!translated && { off }) }
+    lastScrolled.current = null
+    caret.current = null
+    setArrival({ place, rest: new Map(), text })
+    setLanded({ row, at: performance.now(), text, translated })
+    if (next === 'source') location.follow({ row, fraction: place.d, screenY: (content.current?.getBoundingClientRect().top ?? 0) + place.y, mark: true }, pdfOpen.current)
+    else location.follow(null)
+    if (next !== mode) setMode(next)
+    if (!translated && inPreview && showTranslated) setWantTranslated(false)
+  }, [target, text === null, rowsReady])
+  const landing = useMemo<Landing | null>(() => {
+    if (!landed || landed.text !== text) return null
+    const lines = starts()
+    return {
+      at: landed.at,
+      locate: (scroller) => {
+        const el = placeElement(scroller, landed.row, lines)
+        return (landed.translated && el?.querySelector('[data-col="b"]')) || el
+      }
+    }
+  }, [landed, text, mode, showTranslated, translated])
+
   // 滚动停下后存盘；重新打开文档时回到这里
   const store = useRef({ timer: 0, run: () => {} })
   store.current.run = () => { window.clearTimeout(store.current.timer); store.current.timer = 0; const place = take(); if (place) savePlace(doc.id, place) }
@@ -448,6 +494,8 @@ export function DocumentView({ doc, chat, chatSlot, onOpenChat, onQuestions, onL
     const target = el.closest('.reading > [data-line]')
     if (target) flash(target)
   }
+  const pdfOpen = useRef(false)
+  if (mode !== 'source') pdfOpen.current = false
   const readingMode = mode === 'preview' || mode === 'pair'
   const editor = <Suspense fallback={null}><SourceEditor value={text ?? ''} onChange={onChange} onLocation={clickLocation ? location.fromText : undefined} destination={location.toText} arrival={arrival} hold={!find} handle={sourceHandle} /></Suspense>
   const preview = (
@@ -505,6 +553,7 @@ export function DocumentView({ doc, chat, chatSlot, onOpenChat, onQuestions, onL
             onReveal={onReveal} onClose={closeFind}
           />
         )}
+        {search && !find && ready && <SearchMarks root={content} query={search} landing={landing} />}
         <TextMenu
           root={content} rows={rowActions} pairs={pairActions} pairRows={pairs.rows} running={pairs.running}
           onQuote={(t) => { setQuote(t); onOpenChat() }} onFind={(seed) => setFind((f) => ({ n: (f?.n ?? 0) + 1, seed }))}
@@ -520,7 +569,7 @@ export function DocumentView({ doc, chat, chatSlot, onOpenChat, onQuestions, onL
         ) : mode === 'source' ? (
           <ResizablePanelGroup orientation="horizontal" defaultLayout={sourceLayout.defaultLayout} onLayoutChanged={sourceLayout.onLayoutChanged}>
             <ResizablePanel id="pdf" defaultSize="50%" minSize="25%">
-              <Suspense fallback={<div className="space-y-3 p-8"><Skeleton className="h-6 w-1/2" /><Skeleton className="h-4 w-full" /></div>}><PdfViewer docId={doc.id} onPdf={location.onPdf} onLocation={clickLocation ? location.fromPdf : undefined} destination={location.toPdf} /></Suspense>
+              <Suspense fallback={<div className="space-y-3 p-8"><Skeleton className="h-6 w-1/2" /><Skeleton className="h-4 w-full" /></div>}><PdfViewer docId={doc.id} onPdf={(pdf) => { pdfOpen.current = true; location.onPdf(pdf) }} onLocation={clickLocation ? location.fromPdf : undefined} destination={location.toPdf} /></Suspense>
             </ResizablePanel>
             <ResizableHandle withHandle />
             <ResizablePanel id="text" defaultSize="50%" minSize="25%">

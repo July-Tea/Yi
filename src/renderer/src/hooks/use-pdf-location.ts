@@ -181,7 +181,13 @@ export function usePdfLocation(id: string, text: string, enabled: boolean) {
   }, [id])
 
   return {
-    follow: (target: { row: number; fraction: number; screenY: number; mark: boolean } | null) => { window.clearTimeout(followTimer.current); followTimer.current = 0; following.current = target },
+    /** opened：PDF 已经开着，马上去找 */
+    follow: (target: { row: number; fraction: number; screenY: number; mark: boolean } | null, opened = false) => {
+      window.clearTimeout(followTimer.current)
+      followTimer.current = 0
+      following.current = opened ? null : target
+      if (opened && target) void locate({ side: 'text', row: target.row, fraction: target.fraction, screenY: target.screenY }, false, { mark: target.mark })
+    },
     onPdf: (value: PDFDocumentProxy) => {
       if (value === pdf.current) return
       cancel()

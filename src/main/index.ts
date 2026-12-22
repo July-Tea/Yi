@@ -6,6 +6,8 @@ import { pathToFileURL } from 'node:url'
 import type { ChatEvent, ChatRequest, ConvertEvent, ExportKind, MarkerEvent, Settings, StoredChatMessage, TranslateEvent } from '@shared/types'
 import * as convert from './convert'
 import * as translator from './translator'
+import { searchLibrary } from './search'
+import type { LibraryQuery } from '@shared/library-search'
 import { defaultName, exportAll, exportText, exportTo } from './export'
 import { atomicWrite, createFolder, docPath, importMarkdownFile, listDocs, moveDoc, moveFolder, removeFolder, renameDoc, renameFolder, trashDoc } from './library'
 import { appVersion, getSettings, markerHome, setSettings } from './settings'
@@ -110,8 +112,8 @@ const emitTranslate = (event: TranslateEvent) =>
 function handle(channel: string, fn: (event: Electron.IpcMainInvokeEvent, ...args: any[]) => unknown) {
   ipcMain.handle(channel, async (event, ...args) => {
     const t = performance.now()
-    // 设置、对话与偏好的内容不进日志
-    const privateChannel = channel.startsWith('chat:') || channel.startsWith('memory:') || channel.startsWith('locationOcr:')
+    // 设置、对话、偏好与查找词不进日志
+    const privateChannel = channel.startsWith('chat:') || channel.startsWith('memory:') || channel.startsWith('locationOcr:') || channel.startsWith('search:')
     const shown = channel === 'settings:set' || privateChannel ? `<${channel}>` : summarize(args)
     try {
       const result = await fn(event, ...args)
@@ -201,6 +203,7 @@ function registerIpc() {
   })
   handle('export:reveal', () => { if (exported) shell.showItemInFolder(exported) })
 
+  handle('search:library', (_e, docs: { id: string; file: string }[], query: LibraryQuery) => searchLibrary(docs, query))
   handle('library:list', () => listDocs(convert.isActive, translator.isTranslating))
   handle('library:read', async (_e, id: string, file: string) => readFile(await docPath(id, file), 'utf8'))
   handle('library:readPdf', async (_e, id: string) => readFile(await docPath(id, '00_original.pdf')))

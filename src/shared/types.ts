@@ -1,3 +1,4 @@
+import type { FoundDoc, LibraryQuery } from './library-search'
 import type { OcrLanguage, OcrOptions, OcrStatus, PdfRect, PdfTextPage } from './pdf-location'
 /** PDF 提取引擎：云端 Datalab，或本机运行的 Marker */
 export type ExtractEngine = 'datalab' | 'marker'
@@ -323,6 +324,10 @@ export interface YiApi {
     remove(id: string): Promise<Preference[]>
   }
   settings: { get(): Promise<Settings>; set(value: Settings): Promise<Settings>; pickLibraryDir(): Promise<string | null> }
+  search: {
+    /** 在这些文档的原文与译文里查找；又发起了新的查找时返回 null */
+    library(docs: { id: string; file: string }[], query: LibraryQuery): Promise<FoundDoc[] | null>
+  }
   library: {
     list(): Promise<LibraryState>
     createFolder(name: string, parent?: string): Promise<string>

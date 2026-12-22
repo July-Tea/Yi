@@ -9,7 +9,7 @@ import { renderedCaretY, renderedOffset } from '@/lib/caret'
 
 /** off 是这一段源码里的偏移；没有就只到段。 */
 export type Caret = { row: number; off?: number }
-/** cursor 为假时按 d（露出到这一段的几分之几）对齐，不放光标。y 从滚动容器顶上量起。 */
+/** cursor 为假时按 d（露出到这一段的几分之几）对齐，不放光标；带着 off 的（查找结果）对准那个字。y 从滚动容器顶上量起。 */
 export type Place = Caret & { d: number; y: number; cursor: boolean }
 /** 一次切换。rest 记下各栏对齐后停在哪：回头没动过，就沿用原来的位置，来回切换不漂移。 */
 export type Arrival = { place: Place; rest: Map<HTMLElement, number>; text: string }
@@ -62,7 +62,7 @@ export function screenY(scroller: HTMLElement, place: Pick<Place, 'row' | 'off' 
   const el = elementOf(scroller, place.row, starts)
   if (!el) return null
   const box = el.getBoundingClientRect()
-  if (!place.cursor) return box.top + place.d * box.height
+  if (!place.cursor && place.off === undefined) return box.top + place.d * box.height
   const block = blocks[place.row] ?? ''
   if (place.off === undefined) return box.top + Math.min(box.height / 2, 28)
   const reading = kindOf(scroller) === 'line' ? el : el.querySelector<HTMLElement>('.reading')

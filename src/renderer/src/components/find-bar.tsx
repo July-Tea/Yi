@@ -36,7 +36,7 @@ const loadOptions = (): SearchOptions => {
   try { return { ...none, ...JSON.parse(localStorage.getItem('yi.find') ?? '{}') } } catch { return none }
 }
 
-function domHits(root: HTMLElement, find: (text: string) => Hit[], accept: (el: Element) => boolean = () => true): Found[] {
+export function domHits(root: HTMLElement, find: (text: string) => Hit[], accept: (el: Element) => boolean = () => true): Found[] {
   const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, { acceptNode: (n) => (!n.parentElement || n.parentElement.closest(SKIP) || !accept(n.parentElement) ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT) })
   const nodes: { node: Text; start: number }[] = []
   let text = ''
@@ -76,7 +76,7 @@ const sourceView = (root: HTMLElement) => {
 }
 
 /** 把匹配处滚到所在滚动区的中部；已经看得见就不动。 */
-function scrollToRange(range: Range) {
+export function scrollToRange(range: Range) {
   const start = range.startContainer.parentElement
   if (!start) return
   let box: HTMLElement | null = start

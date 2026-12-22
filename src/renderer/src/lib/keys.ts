@@ -5,6 +5,14 @@ export function documentOwnsKeys(): boolean {
   return !document.querySelector('[role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"]')
 }
 
+/** 按下查找时选中的文字，用来预填；跨行或太长的不算。 */
+export function pickedText(): string {
+  // 跨段选区的文字在代理框里
+  const held = document.activeElement
+  const picked = held instanceof HTMLTextAreaElement && 'selection' in held.dataset ? held.value : (window.getSelection()?.toString() ?? '')
+  return picked.includes('\n') || picked.length > 200 ? '' : picked
+}
+
 export const isSelectAll = (e: KeyboardEvent) => (e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'a'
 
 /** 右键；macOS 上 Control + 点按也算。 */

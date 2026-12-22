@@ -75,6 +75,13 @@ export function SourceEditor({ value, onChange, onLocation, destination, arrival
     stopHold.current = hold(view.scrollDOM, measure, place.y, rest, { once: !keep, selfScrolling: true })
     if (place.cursor) requestAnimationFrame(() => { if (view.dom.isConnected && !view.hasFocus) view.focus() })
   }
+  // 编辑器已经开着时又来了新位置（点了全局查找的另一条结果）；刚打开时由 onCreateEditor 处理
+  const arrived = useRef(arrival)
+  useLayoutEffect(() => {
+    if (arrived.current === arrival) return
+    arrived.current = arrival
+    if (arrival && viewRef.current) arrive(viewRef.current, arrival)
+  }, [arrival])
   useImperativeHandle(handle, () => ({
     take(moved) {
       const view = viewRef.current

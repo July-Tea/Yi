@@ -301,8 +301,11 @@
 [data-flash] { animation: yi-flash 1.8s ease-out; border-radius: 3px; }
 ::highlight(yi-ref) { background-color: color-mix(in oklch, var(--signal) 18%, transparent); }
 .reading sup[data-footnote] { cursor: pointer; }
-::highlight(yi-find) { background-color: color-mix(in oklch, var(--warn) 35%, transparent); }
-::highlight(yi-find-now) { background-color: var(--warn); color: var(--background); }
+::highlight(yi-find), ::highlight(yi-search) { background-color: color-mix(in oklch, var(--warn) 35%, transparent); }
+::highlight(yi-find-now), ::highlight(yi-search-now) { background-color: var(--warn); color: var(--background); }
+/* 查找结果里的摘句：论文里的话用正文字体，和界面文字分开；命中处与正文里同一种标色 */
+.yi-excerpt { font: .8125rem/1.55 var(--reading-font-zh); overflow-wrap: anywhere; text-autospace: normal; }
+.yi-excerpt mark, mark.yi-hit { color: var(--foreground); background-color: color-mix(in oklch, var(--warn) 35%, transparent); border-radius: 2px; }
 /* 跨段选区：高亮自己画，输入由藏着的 textarea 接（打拼音时才显出来） */
 /* 右键菜单作用的那一段 */
 [data-context] { background-color: color-mix(in oklch, var(--signal) 9%, transparent); }

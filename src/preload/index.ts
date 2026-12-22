@@ -62,6 +62,9 @@ const api: YiApi = {
     save: (docs, kind) => invoke('export:save', docs, kind),
     reveal: () => invoke('export:reveal')
   },
+  search: {
+    library: (docs, query) => invoke('search:library', docs, query)
+  },
   library: {
     list: () => invoke('library:list'),
     read: (id, file) => invoke('library:read', id, file),
