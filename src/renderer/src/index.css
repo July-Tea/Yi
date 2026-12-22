@@ -131,7 +131,7 @@
   * { @apply border-border outline-ring/50; }
   body { @apply bg-background text-foreground antialiased; }
   /* macOS 的 antialiased 会让深字浅底显得发灰发细；亮色下阅读/编辑区改回默认渲染 */
-  html:not(.dark) .reading, html:not(.dark) .cm-editor { -webkit-font-smoothing: auto; }
+  html:not(.dark) .reading, html:not(.dark) .cm-editor, html:not(.dark) .yi-source { -webkit-font-smoothing: auto; }
 }
 
 @theme inline {
@@ -237,6 +237,41 @@
 .yi-row-cm .cm-editor { background: transparent; outline: none; }
 .yi-row-cm .cm-line { padding: 0; }
 .yi-row-cm .cm-content { caret-color: var(--foreground); }
+
+/* 原文页就地编辑：字体、字号、行距与渲染后的正文一致，点进去只多出标记符号，版面不跳。
+   行内代码等细节由语法色（lib/source-theme.ts）读这里的变量 */
+.yi-source {
+  --source-font: var(--reading-font-zh); --source-size: 1em; --source-leading: var(--reading-leading); --source-weight: 400;
+  --source-bold: 600; --source-quote: var(--foreground);
+  --source-code-font: ui-monospace, "SF Mono", Menlo, monospace; --source-code-size: .86em;
+  font-size: var(--reading-size);
+}
+.yi-source:lang(en) { --source-font: var(--reading-font-en); }
+.yi-source:is([data-kind="h1"], [data-kind="h2"], [data-kind="h3"], [data-kind="h4"]) { --source-leading: 1.35; --source-weight: 600; }
+.yi-source[data-kind="h1"] { --source-size: 1.35em; }
+.yi-source[data-kind="h2"] { --source-size: 1.2em; }
+.yi-source[data-kind="h3"] { --source-size: 1.07em; }
+.yi-source[data-kind="note"] { --source-size: .85em; }
+.yi-source[data-kind="raw"] {
+  --source-font: ui-monospace, "SF Mono", Menlo, "PingFang SC", "Noto Sans CJK SC", monospace;
+  --source-size: .9em; --source-leading: 1.6; --source-code-size: inherit;
+}
+.yi-source .yi-row-src, .yi-source .yi-row-cm .cm-content {
+  font: var(--source-weight) var(--source-size)/var(--source-leading) var(--source-font);
+  text-autospace: normal; text-spacing-trim: trim-start;
+}
+/* 列表与引用：缩进、条目间距照渲染后的来，标记落在缩进里 */
+.yi-source[data-kind="list"] { padding-block: .5em; }
+.yi-source[data-kind="list"] :is(pre.yi-row-src, .cm-line) { padding-inline-start: 1.625em; text-indent: -1em; }
+.yi-source[data-kind="list"] .cm-line + .cm-line { padding-top: .5em; }
+.yi-source[data-kind="quote"] { margin-block: .9em; border-inline-start: 4px solid color-mix(in oklch, var(--foreground) 14%, transparent); padding-inline-start: 1.2rem; }
+.yi-source[data-kind="raw"] :is(.yi-row-src, .cm-content) { text-autospace: no-autospace; }
+.yi-source .yi-row-cm .cm-editor { font-size: inherit; }
+
+/* 表格里正在编辑的那一格：格子本身不变，只加一圈强调色 */
+.yi-cell { width: max-content; outline: none; white-space: pre-wrap; overflow-wrap: anywhere; cursor: text; }
+.yi-cell:empty::before { content: "\200b"; }
+.reading :is(td, th):has(> .yi-cell) { box-shadow: inset 0 0 0 1.5px var(--signal); background: color-mix(in oklch, var(--signal) 6%, transparent); border-radius: 3px; }
 
 /* 关掉系统原生滚动条；看得见的滚动条由 components/scrollbars.tsx 悬浮绘制 */
 * { scrollbar-width: none; }

@@ -1,4 +1,4 @@
-import { Fragment, memo, useMemo, type ReactElement } from 'react'
+import { createContext, Fragment, memo, useContext, useMemo, type ReactElement, type ReactNode } from 'react'
 import { jsx, jsxs } from 'react/jsx-runtime'
 import { defaultUrlTransform } from 'react-markdown'
 import { unified } from 'unified'
@@ -13,7 +13,7 @@ import rehypeRaw from 'rehype-raw'
 import rehypeSanitize, { defaultSchema, type Options as Schema } from 'rehype-sanitize'
 import { toParse5 } from 'hast-util-to-parse5'
 import { serializeOuter } from 'parse5'
-import type { Root } from 'hast'
+import type { Element as HastElement, Root } from 'hast'
 import type { Root as MarkdownRoot } from 'mdast'
 import { isFootnoteBlock, renderableFragment } from '@shared/footnotes'
 import { cn } from '@/lib/utils'
@@ -110,14 +110,7 @@ let cachedSize = 0
 const MAX_CACHE_SIZE = 3_000_000
 const MAX_CACHE_ENTRIES = 4_000
 
-function renderMarkdown(text: string, docId: string, version: number) {
-  const key = docId + '\0' + version + '\0' + text
-  const entry = rendered.get(key)
-  if (entry) {
-    rendered.delete(key)
-    rendered.set(key, entry)
-    return entry.element
-  }
+function toTree(text: string, docId: string): Root {
   const hasHtml = text.includes('<') || /^[ \t]*(?:`{3,}|~{3,})[ \t]*html?\b/im.test(text)
   const processor = hasHtml ? rich : plain
   const tree = processor.runSync(processor.parse(hasHtml ? protectSvgBlankLines(text) : text))
@@ -132,7 +125,37 @@ function renderMarkdown(text: string, docId: string, version: number) {
     if ('children' in node) node.children.forEach(resolveUrls)
   }
   resolveUrls(tree)
-  const element = toJsxRuntime(tree, { Fragment, jsx, jsxs, passKeys: true, ignoreInvalidStyle: true })
+  return tree
+}
+const toElement = (tree: Root, components?: object): ReactElement =>
+  toJsxRuntime(tree, { Fragment, jsx, jsxs, passKeys: true, ignoreInvalidStyle: true, components })
+
+/** 表格里第 n 格换成输入框，其余照常渲染。输入框从上下文里取，打字时不用重新渲染整张表。 */
+const SlotContent = createContext<ReactNode>(null)
+const Slot = () => useContext(SlotContent)
+function renderWithSlot(text: string, docId: string, cell: number): ReactElement {
+  const tree = toTree(text, docId)
+  let n = 0
+  const walk = (node: Root | Root['children'][number]) => {
+    if (node.type === 'element' && (node.tagName === 'td' || node.tagName === 'th') && n++ === cell) {
+      node.children = [{ type: 'element', tagName: 'yi-slot', properties: {}, children: [] } as HastElement]
+      return
+    }
+    if ('children' in node) node.children.forEach(walk)
+  }
+  walk(tree)
+  return toElement(tree, { 'yi-slot': Slot })
+}
+
+function renderMarkdown(text: string, docId: string, version: number) {
+  const key = docId + '\0' + version + '\0' + text
+  const entry = rendered.get(key)
+  if (entry) {
+    rendered.delete(key)
+    rendered.set(key, entry)
+    return entry.element
+  }
+  const element = toElement(toTree(text, docId))
   if (key.length <= MAX_CACHE_SIZE) {
     rendered.set(key, { element, size: key.length })
     cachedSize += key.length
@@ -145,16 +168,20 @@ function renderMarkdown(text: string, docId: string, version: number) {
   return element
 }
 
+/** 语言决定西文字体和标点的取法：汉字占一定比例就按中文排 */
+export const readingLang = (text: string) => ((text.match(/[\u3400-\u9fff]/g)?.length ?? 0) > text.length * 0.08 ? 'zh-CN' : 'en')
+
 /** 带公式、表格与本地图片（yi-asset 协议）的 Markdown 渲染。内容没变就不重新解析：长文档里别处的状态变化（保存、翻译进度、缩放）不会再牵动每一段。 */
-export const Markdown = memo(function Markdown({ docId, children, className, fragment, sidebar }: { docId: string; children: string; className?: string; fragment?: boolean; sidebar?: boolean }) {
-  // 语言决定西文字体和标点的取法：汉字占一定比例就按中文排
-  const lang = useMemo(() => ((children.match(/[\u3400-\u9fff]/g)?.length ?? 0) > children.length * 0.08 ? 'zh-CN' : 'en'), [children])
+export const Markdown = memo(function Markdown({ docId, children, className, fragment, sidebar, cell }: { docId: string; children: string; className?: string; fragment?: boolean; sidebar?: boolean; cell?: { index: number; editor: ReactNode } }) {
+  const lang = useMemo(() => readingLang(children), [children])
   // 图片被 Agent 改过后版本号变，地址随之变化，图才会重新加载
   const version = useAssetVersion(docId)
-  const body = renderMarkdown(fragment ? renderableFragment(children) : children, docId, version)
+  const text = fragment ? renderableFragment(children) : children
+  const slot = cell?.index
+  const body = useMemo(() => (slot === undefined ? renderMarkdown(text, docId, version) : renderWithSlot(text, docId, slot)), [text, docId, version, slot])
   return (
     <div lang={lang} className={cn('reading prose prose-neutral dark:prose-invert max-w-none', sidebar && 'sidebar-markdown', fragment && isFootnoteBlock(children) && 'footnote-def', className)}>
-      {body}
+      {cell ? <SlotContent.Provider value={cell.editor}>{body}</SlotContent.Provider> : body}
     </div>
   )
 })

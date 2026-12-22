@@ -5,6 +5,7 @@ import { Prec } from '@codemirror/state'
 import { markdown } from '@codemirror/lang-markdown'
 import { languages } from '@codemirror/language-data'
 import { sourceHighlight } from '@/lib/source-theme'
+import { inlineMath } from '@/lib/markdown-math'
 import type { Edges } from '@/components/row-editor'
 
 /** 正在编辑的那一段：真正的 CodeMirror，其余段落是同样排版的纯文本，点一下才切换。 */
@@ -13,7 +14,7 @@ export function ActiveCell({ value, caret, viewRef, onChange, edges }: { value: 
   outer.current = edges
   const extensions = useMemo(
     () => [
-      markdown({ codeLanguages: languages }),
+      markdown({ codeLanguages: languages, extensions: [inlineMath] }),
       EditorView.lineWrapping,
       sourceHighlight,
       Prec.highest(EditorView.domEventHandlers({

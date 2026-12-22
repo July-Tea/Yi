@@ -112,6 +112,14 @@ export function TextMenu({ docId, onViewImage, root, rows, pairs, pairRows, runn
       const text = field.value.slice(field.selectionStart, field.selectionEnd)
       return text ? picked(() => text, text, command('copy'), { cut: command('cut'), paste: () => void insert() }) : [[{ label: '粘贴', icon: <ClipboardPaste />, run: insert }]]
     }
+    const cell = el.closest<HTMLElement>('.yi-cell')
+    if (cell) {
+      const native = window.getSelection()
+      const range = held.current.range ?? (native?.rangeCount && cell.contains(native.anchorNode) ? native.getRangeAt(0).cloneRange() : null)
+      held.current = { focus: cell, range }
+      const text = range?.toString() ?? ''
+      if (text) return picked(() => text, text, command('copy'), { cut: command('cut'), paste: () => void insert() })
+    }
     const editorEl = el.closest<HTMLElement>('.cm-editor')
     const view = editorEl && EditorView.findFromDOM(editorEl)
     const paste = async () => {
@@ -128,7 +136,7 @@ export function TextMenu({ docId, onViewImage, root, rows, pairs, pairRows, runn
       }
     }
     const range = held.current.range
-    if (range) {
+    if (range && !range.collapsed) {
       // 带段落换行的文字；执行时选区已经放回去了
       const text = () => window.getSelection()?.toString() ?? ''
       const inPdf = !!el.closest('.react-pdf__Document')
@@ -199,7 +207,8 @@ export function TextMenu({ docId, onViewImage, root, rows, pairs, pairRows, runn
         else toast.info('这一段刚被改过，请重试')
       }
       out.push([
-        ...(api.editing === i ? (view ? [{ label: '粘贴', icon: <ClipboardPaste />, run: paste }] : []) : [{ label: '编辑此段', icon: <Pencil />, run: act((a) => a.edit(i)) }]),
+        ...(cell ? [{ label: '粘贴', icon: <ClipboardPaste />, run: insert }] : []),
+        ...(api.editing === i ? (view ? [{ label: '粘贴', icon: <ClipboardPaste />, run: paste }] : []) : [{ label: table && el.closest('.yi-inline') ? '编辑表格源码' : '编辑此段', icon: <Pencil />, run: act((a) => a.edit(i)) }]),
         ...(text.trim() ? [{ label: '复制此段 Markdown', icon: <Copy />, run: () => copyText(text) }, quote(text)] : [])
       ])
       out.push([
