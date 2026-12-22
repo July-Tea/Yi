@@ -5,7 +5,8 @@
  */
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type RefObject } from 'react'
 import { caretRect, lineHeight, offsetAt, renderedOffset, scrollerOf, showCaret, stepOffset } from '@/lib/caret'
-import { documentOwnsKeys } from '@/lib/keys'
+import { documentOwnsKeys, isSecondary, lentToMenu } from '@/lib/keys'
+import { underPoint } from '@/lib/text-target'
 import { orderedRange, selectionText, type Point, type Sel } from '@shared/rows'
 
 type Move = { key: string; alt: boolean; meta: boolean }
@@ -227,6 +228,11 @@ export function useRowSelection(rows: Rows) {
     const down = (e: MouseEvent) => {
       const { rows: r, sel: current } = latest.current
       dragged.current = false
+      if (isSecondary(e)) {
+        // 压在选区上右键：选区留着给菜单用；点在别处就作废
+        if (current && r.wrap.current?.contains(e.target as Node) && !underPoint(CSS.highlights.get(HIGHLIGHT) ?? [], e.clientX, e.clientY)) clear()
+        return
+      }
       const el = (e.target as Element).closest<HTMLElement>('[data-src]')
       if (e.button !== 0 || !el || !r.wrap.current?.contains(el) || (e.target as Element).closest('a')) return
       const row = Number(el.dataset.src)
@@ -367,7 +373,7 @@ export function useRowSelection(rows: Rows) {
         else setTick((t) => t + 1) // 取消了输入：选中内容原样放回
       }}
       // 窗口切走时焦点元素不变，选区保留；焦点真去了别处才作废
-      onBlur={(e) => { if (document.activeElement !== e.currentTarget && !dragging.current) clear() }}
+      onBlur={(e) => { if (!lentToMenu(e) && document.activeElement !== e.currentTarget && !dragging.current) clear() }}
     />
   )
 

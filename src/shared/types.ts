@@ -305,6 +305,10 @@ export interface YiApi {
     edit(id: string, file: string, op: unknown): Promise<ImageEdit>
     /** 还原到某个备份；还原前会把当前版本也备份，所以还原本身也能撤销 */
     restore(id: string, backup: string): Promise<ImageEdit>
+    /** 把窗口里这个位置显示的图片放进剪贴板 */
+    copyAt(x: number, y: number): Promise<void>
+    /** 在访达中显示；只认当前文档 assets/ 下的图片 */
+    reveal(id: string, file: string): Promise<void>
   }
   memory: {
     list(): Promise<Preference[]>

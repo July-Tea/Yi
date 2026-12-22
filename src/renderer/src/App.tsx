@@ -281,7 +281,7 @@ export default function App() {
               ) : active.stage === 'converting' || active.stage === 'queued' || active.stage === 'failed' ? (
                 <ConvertStatus doc={active} event={progress[active.id]} />
               ) : active.files.length ? (
-                <DocumentView key={active.id} doc={active} chat={chatMounted} chatSlot={chatSlot} onQuestions={setAsked} onLocationSettings={openLocationSettings} ocrReady={ocrReady} />
+                <DocumentView key={active.id} doc={active} chat={chatMounted} onOpenChat={() => showChat(true)} chatSlot={chatSlot} onQuestions={setAsked} onLocationSettings={openLocationSettings} ocrReady={ocrReady} />
               ) : (
                 <p className="text-muted-foreground p-8 text-sm">该文档没有 Markdown 文件。</p>
               )}

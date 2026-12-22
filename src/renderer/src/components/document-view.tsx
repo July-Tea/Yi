@@ -13,8 +13,8 @@ import { FindBar, TOAST, type Change, type FindRequest, type Undo, type Unit } f
 import { Button } from '@/components/ui/button'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { Markdown } from '@/components/markdown'
-import { RowEditor, newHistory } from '@/components/row-editor'
-import { PairView } from '@/components/pair-view'
+import { RowEditor, newHistory, type RowActions } from '@/components/row-editor'
+import { PairView, type PairActions } from '@/components/pair-view'
 import { ExportMenu } from '@/components/export-menu'
 import { PairControls } from '@/components/pair-controls'
 import { useZoom, Zoomable, ZoomBadge } from '@/components/zoomable'
@@ -26,6 +26,7 @@ import type { DocRecord } from '@shared/types'
 import { cn } from '@/lib/utils'
 import { useDefaultLayout } from 'react-resizable-panels'
 import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from '@/components/ui/resizable'
+import { TextMenu } from '@/components/text-menu'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Skeleton } from '@/components/ui/skeleton'
 
@@ -45,7 +46,7 @@ const PdfViewer = lazy(() => import('@/components/pdf-viewer').then((m) => ({ de
 type Mode = 'source' | 'edit' | 'preview' | 'pair'
 type SaveState = 'saved' | 'dirty' | 'saving'
 
-export function DocumentView({ doc, chat, chatSlot, onQuestions, onLocationSettings, ocrReady }: { doc: DocRecord; chat: boolean; chatSlot: HTMLElement | null; onQuestions(n: number): void; onLocationSettings(): void; ocrReady: number }) {
+export function DocumentView({ doc, chat, chatSlot, onOpenChat, onQuestions, onLocationSettings, ocrReady }: { onOpenChat(): void; doc: DocRecord; chat: boolean; chatSlot: HTMLElement | null; onQuestions(n: number): void; onLocationSettings(): void; ocrReady: number }) {
   const [file, setFile] = useState(doc.primary ?? '')
   const [text, setText] = useState<string | null>(null)
   const [pickedMode, setMode] = useState<Mode>(() => {
@@ -66,6 +67,12 @@ export function DocumentView({ doc, chat, chatSlot, onQuestions, onLocationSetti
   const onReveal = useCallback((row: number | null) => setReveal(row === null ? null : { row, layout: layout.current }), [])
   const closeFind = useCallback(() => { setFind(null); setReveal(null) }, [])
   const content = useRef<HTMLDivElement>(null)
+  // 右键菜单
+  const rowActions = useRef<RowActions | null>(null)
+  const pairActions = useRef<PairActions | null>(null)
+  const [viewing, setViewing] = useState<{ src: string } | null>(null)
+  const [quote, setQuote] = useState<string | null>(null)
+  const [openBlock, setOpenBlock] = useState<string | null>(null) // 翻译页「去编辑页改原文」的那一段
   const zoom = useZoom() // 预览页与翻译页共用
   // 目录是否固定在右侧（不固定时悬停右缘展开）
   const [outline, setOutline] = useState(() => localStorage.getItem('yi.outline') === 'true')
@@ -379,9 +386,16 @@ export function DocumentView({ doc, chat, chatSlot, onQuestions, onLocationSetti
             onReveal={onReveal} onClose={closeFind}
           />
         )}
+        <TextMenu
+          root={content} rows={rowActions} pairs={pairActions} pairRows={pairs.rows} running={pairs.running}
+          onQuote={(t) => { setQuote(t); onOpenChat() }} onFind={(seed) => setFind((f) => ({ n: (f?.n ?? 0) + 1, seed }))}
+          docId={doc.id} onViewImage={(src) => setViewing({ src })}
+          onEditSource={(row) => { setOpenBlock(row.source); setMode('edit') }}
+          translated={showTranslated} onToggleTranslated={mode === 'preview' && hasTranslation ? toggleTranslated : undefined}
+        >
         <div ref={content} className="yi-paper h-full">
         {mode === 'pair' ? (
-          <PairView doc={doc} pairs={pairsView} linked={linked} reveal={byRow ? reveal : null} zoom={zoom} />
+          <PairView actions={pairActions} doc={doc} pairs={pairsView} linked={linked} reveal={byRow ? reveal : null} zoom={zoom} />
         ) : text === null ? (
           <div className="space-y-3 p-8"><Skeleton className="h-6 w-1/2" /><Skeleton className="h-4 w-full" /><Skeleton className="h-4 w-5/6" /></div>
         ) : mode === 'source' ? (
@@ -391,22 +405,23 @@ export function DocumentView({ doc, chat, chatSlot, onQuestions, onLocationSetti
             </ResizablePanel>
             <ResizableHandle withHandle />
             <ResizablePanel id="text" defaultSize="50%" minSize="25%">
-              {sourceMode ? <div className="h-full overflow-auto">{editor}</div> : <RowEditor inline onLocation={clickLocation ? location.fromText : undefined} destination={location.toText} docId={doc.id} text={text} onChange={onChange} linked={linked} history={history.current} reveal={reveal} />}
+              {sourceMode ? <div className="h-full overflow-auto">{editor}</div> : <RowEditor actions={rowActions} inline onLocation={clickLocation ? location.fromText : undefined} destination={location.toText} docId={doc.id} text={text} onChange={onChange} linked={linked} history={history.current} reveal={reveal} />}
             </ResizablePanel>
           </ResizablePanelGroup>
         ) : mode === 'edit' ? (
-          <RowEditor docId={doc.id} text={text} onChange={onChange} linked={linked} history={history.current} reveal={reveal} />
+          <RowEditor actions={rowActions} open={openBlock} onOpened={() => setOpenBlock(null)} docId={doc.id} text={text} onChange={onChange} linked={linked} history={history.current} reveal={reveal} />
         ) : (
           preview
         )}
         </div>
+        </TextMenu>
       </div>
         {text !== null && <Outline key={rawSource ? 'raw-source' : mode} root={content} pinned={outlineMounted} source={rawSource ? text : undefined} />}
         {/* 面板在 App 里右侧独立的一栏；翻译页改的是译文，不开对话 */}
-        {chat && chatSlot && createPortal(<Suspense fallback={null}><ChatPanel docId={doc.id} file={file} text={text} inputPlaceholder={mode === 'pair' ? '询问或修改原稿…' : undefined} questionCount={doc.reviewQuestions} onQuestions={onQuestions} onApply={applyProposal} /></Suspense>, chatSlot)}
+        {chat && chatSlot && createPortal(<Suspense fallback={null}><ChatPanel quote={quote} onQuoted={() => setQuote(null)} docId={doc.id} file={file} text={text} inputPlaceholder={mode === 'pair' ? '询问或修改原稿…' : undefined} questionCount={doc.reviewQuestions} onQuestions={onQuestions} onApply={applyProposal} /></Suspense>, chatSlot)}
       </div>
       <HoverPreview root={content} docId={doc.id} blocks={blocksFor} references={mode === 'pair' ? pairSourceBlocks : sourceBlocks} />
-      <Lightbox root={content} enabled={readingMode} />
+      <Lightbox root={content} enabled={readingMode} view={viewing} />
     </div>
   )
 }

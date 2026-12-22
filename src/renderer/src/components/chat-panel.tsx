@@ -259,7 +259,7 @@ function Questions({ list, onPick, onDismiss }: { list: ReviewQuestion[]; onPick
   )
 }
 
-export function ChatPanel({ docId, file, text, questionCount, onApply, onQuestions, inputPlaceholder }: { docId: string; file: string; text: string | null; questionCount?: number; inputPlaceholder?: string; onApply(base: string, after: string): boolean; onQuestions(n: number): void }) {
+export function ChatPanel({ docId, file, text, questionCount, onApply, onQuestions, inputPlaceholder, quote, onQuoted }: { /** 右键「引用到 Agent 对话」送来的文字；收下后调 onQuoted */ quote?: string | null; onQuoted?(): void; docId: string; file: string; text: string | null; questionCount?: number; inputPlaceholder?: string; onApply(base: string, after: string): boolean; onQuestions(n: number): void }) {
   const state = useSyncExternalStore(subscribe, () => read(docId))
   const [input, setInput] = useState('')
   const [picked, setPicked] = useState('')
@@ -323,6 +323,12 @@ export function ChatPanel({ docId, file, text, questionCount, onApply, onQuestio
     return () => { for (const ev of ['selectionchange', 'mouseup', 'keyup']) document.removeEventListener(ev, check) }
   }, [])
   useEffect(() => setPicked(''), [docId])
+  useEffect(() => {
+    if (!quote) return
+    setPicked(quote)
+    input$.current?.focus({ preventScroll: true })
+    onQuoted?.()
+  }, [quote])
   useEffect(() => { scroller.current?.scrollTo({ top: scroller.current.scrollHeight }) }, [state.msgs, state.doing])
 
   const submit = () => {

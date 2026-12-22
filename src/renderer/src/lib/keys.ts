@@ -6,3 +6,9 @@ export function documentOwnsKeys(): boolean {
 }
 
 export const isSelectAll = (e: KeyboardEvent) => (e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'a'
+
+/** 右键；macOS 上 Control + 点按也算。 */
+export const isSecondary = (e: { button: number; ctrlKey: boolean }) => e.button === 2 || (e.button === 0 && e.ctrlKey && navigator.platform.startsWith('Mac'))
+
+/** 焦点是被菜单借走的，关掉就会还回来。 */
+export const lentToMenu = (e: { relatedTarget: EventTarget | null }) => !!(e.relatedTarget as Element | null)?.closest?.('[role="menu"]')

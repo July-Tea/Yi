@@ -2,12 +2,13 @@ import * as React from "react"
 import { cn } from "@/lib/utils"
 import { ChevronRightIcon } from "lucide-react"
 import { ContextMenu as ContextMenuPrimitive } from "radix-ui"
+import { MenuBackdrop } from "@/components/ui/menu-backdrop"
 
 const panel =
   "z-50 min-w-[8rem] overflow-x-hidden overflow-y-auto rounded-md border bg-popover p-1 text-popover-foreground shadow-md data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=closed]:zoom-out-95 data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:zoom-in-95"
 
 function ContextMenu(props: React.ComponentProps<typeof ContextMenuPrimitive.Root>) {
-  return <ContextMenuPrimitive.Root data-slot="context-menu" {...props} />
+  return <ContextMenuPrimitive.Root data-slot="context-menu" modal={false} {...props} />
 }
 
 function ContextMenuTrigger(props: React.ComponentProps<typeof ContextMenuPrimitive.Trigger>) {
@@ -16,9 +17,12 @@ function ContextMenuTrigger(props: React.ComponentProps<typeof ContextMenuPrimit
 
 function ContextMenuContent({ className, ...props }: React.ComponentProps<typeof ContextMenuPrimitive.Content>) {
   return (
+    <>
+    <ContextMenuPrimitive.Portal><MenuBackdrop /></ContextMenuPrimitive.Portal>
     <ContextMenuPrimitive.Portal>
       <ContextMenuPrimitive.Content data-slot="context-menu-content" className={cn(panel, "max-h-(--radix-context-menu-content-available-height)", className)} {...props} />
     </ContextMenuPrimitive.Portal>
+    </>
   )
 }
 

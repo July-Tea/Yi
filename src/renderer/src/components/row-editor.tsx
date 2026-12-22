@@ -3,7 +3,7 @@ import { flash } from '@/lib/flash'
 import { scrollToLocation } from '@/lib/location-scroll'
 import { useLocationClick } from '@/hooks/use-location-click'
 import { useReading } from '@/lib/reading'
-import { memo, useCallback, useEffect, useRef, useState } from 'react'
+import { memo, useCallback, useEffect, useImperativeHandle, useRef, useState } from 'react'
 import type { EditorView } from '@codemirror/view'
 import { footnotesLast } from '@shared/footnotes'
 import { splitParagraphs } from '@shared/paragraphs'
@@ -82,8 +82,20 @@ function alignAtY(column: HTMLElement, row: HTMLElement, y: number, anchorY: () 
 export type History = { undo: Step[]; redo: Step[]; text: string | null; typing: { row: number; at: number } | null }
 export const newHistory = (): History => ({ undo: [], redo: [], text: null, typing: null })
 
+/** 右键菜单对段落的操作；段号按 blocks 算。 */
+export interface RowActions {
+  blocks: string[]
+  editing: number | null
+  canMerge(i: number): boolean
+  edit(i: number): void
+  /** side：0 在上方，1 在下方 */
+  insert(i: number, side: 0 | 1): void
+  merge(i: number): void
+  remove(i: number): void
+}
+
 /** inline：单栏阅读版式（原文页用），渲染结果即正文，点哪段哪段变成源码。 */
-export function RowEditor({ docId, text, onChange, linked, history, inline, reveal, onLocation, destination }: { docId: string; text: string; onChange(v: string): void; linked: boolean; history: History; inline?: boolean; reveal?: { row: number } | null; onLocation?(row: number, fraction: number, y: number): void; destination?: { row: number; screenY: number } | null }) {
+export function RowEditor({ docId, text, onChange, linked, history, inline, reveal, onLocation, destination, actions, open, onOpened }: { actions?: React.RefObject<RowActions | null>; open?: string | null; onOpened?(): void; docId: string; text: string; onChange(v: string): void; linked: boolean; history: History; inline?: boolean; reveal?: { row: number } | null; onLocation?(row: number, fraction: number, y: number): void; destination?: { row: number; screenY: number } | null }) {
   const { clickLocation } = useReading()
   const locationClick = useLocationClick()
   const [blocks, setBlocks] = useState<string[]>(() => splitParagraphs(text))
@@ -277,6 +289,49 @@ export function RowEditor({ docId, text, onChange, linked, history, inline, reve
       if (active) selection.extendFromEditor({ row: active.index, off: anchor }, { row: active.index, off: head }, move)
     }
   }
+
+  /** 先结束段内编辑再动整段；整理时段号可能变，一并换算。正在编辑的空段整理后就没了，row 为 null。 */
+  const settled = (i: number) => {
+    const gone = active?.index === i && !blocks[i].trim()
+    const done = finishEditing()
+    return { blocks: done.blocks, order: done.order, row: gone ? null : done.map({ row: i, off: 0 }).row }
+  }
+  const merged = (list: string[], shown: number[], i: number) => {
+    const r = list[i]?.trim() ? mergeUp(list, shown, i) : null
+    return r && r.blocks !== list ? r : null
+  }
+  useImperativeHandle(actions, () => ({
+    blocks,
+    editing: active?.index ?? null,
+    canMerge: (i) => !!merged(blocks, order, i),
+    edit(i) { activate(i, -1); scrollToRow(i) },
+    insert(i, side) {
+      const now = settled(i)
+      const at = Math.min((now.row ?? i) + (now.row === null ? 0 : side), now.blocks.length)
+      restructure([...now.blocks.slice(0, at), '', ...now.blocks.slice(at)], { row: at, off: 0 }, { index: i, caret: 0 })
+    },
+    merge(i) {
+      const now = settled(i)
+      const r = now.row === null ? null : merged(now.blocks, now.order, now.row)
+      if (r) restructure(r.blocks, r.caret, { index: i, caret: 0 })
+    },
+    remove(i) {
+      selection.clear()
+      const now = settled(i)
+      if (now.row === null) return
+      record(null)
+      const next = now.blocks.filter((_, j) => j !== now.row)
+      setBlocks(next)
+      emit(next)
+    }
+  }))
+  // 从翻译页过来改某段原文
+  useEffect(() => {
+    if (!open) return
+    const i = blocks.indexOf(open)
+    if (i >= 0) { activate(i, -1); scrollToRow(i) }
+    onOpened?.()
+  }, [open])
 
   /** 结束编辑，回到渲染结果。 */
   const close = () => void finishEditing()

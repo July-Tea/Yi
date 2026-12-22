@@ -3,9 +3,11 @@ import { useEffect, useState, type RefObject } from 'react'
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog'
 import { cn } from '@/lib/utils'
 
-export function Lightbox({ root, enabled }: { root: RefObject<HTMLDivElement | null>; enabled: boolean }) {
+/** view：右键「放大查看」送来的图片，任何页面都能看；换成新对象就打开。 */
+export function Lightbox({ root, enabled, view }: { root: RefObject<HTMLDivElement | null>; enabled: boolean; view: { src: string } | null }) {
   const [src, setSrc] = useState<string | null>(null)
   const [actual, setActual] = useState(false)
+  useEffect(() => { if (view) { setActual(false); setSrc(view.src) } }, [view])
   useEffect(() => {
     const el = root.current
     if (!el || !enabled) return

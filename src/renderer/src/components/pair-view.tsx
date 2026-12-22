@@ -1,10 +1,11 @@
-import { memo, useCallback, useEffect, useRef, useState } from 'react'
+import { memo, useCallback, useEffect, useImperativeHandle, useRef, useState } from 'react'
 import { AnimatePresence, motion } from 'motion/react'
 import { AlertCircle, Pencil, RefreshCw } from 'lucide-react'
 import type { DocRecord, PairRow } from '@shared/types'
 import type { Pairs } from '@/components/pair-controls'
 import { footnotesLast } from '@shared/footnotes'
 import { Markdown } from '@/components/markdown'
+import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '@/components/ui/alert-dialog'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Progress } from '@/components/ui/progress'
@@ -13,8 +14,11 @@ import { Textarea } from '@/components/ui/textarea'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { cn } from '@/lib/utils'
 import { columnSelect, SplitHandle, useSplit } from '@/components/split'
-import { documentOwnsKeys, isSelectAll } from '@/lib/keys'
+import { documentOwnsKeys, isSelectAll, lentToMenu } from '@/lib/keys'
 import { useZoom, Zoomable, ZoomBadge, type Zoom } from '@/components/zoomable'
+
+/** 右键菜单对某段译文的操作。 */
+export interface PairActions { edit(index: number): void; retranslate(index: number): void }
 
 function RowAction({ label, onClick, children }: { label: string; onClick(): void; children: React.ReactNode }) {
   return (
@@ -41,12 +45,14 @@ const Gutter = memo(function Gutter({ row }: { row: PairRow }) {
   )
 })
 
-const TranslationCell = memo(function TranslationCell({ row, docId, busy, asSource, onRetranslate, onSave }: {
-  row: PairRow; docId: string; busy: boolean; asSource: boolean; onRetranslate(index: number): void; onSave(index: number, text: string): Promise<void>
+const TranslationCell = memo(function TranslationCell({ row, docId, busy, asSource, editNow, onRetranslate, onSave }: {
+  /** 换成新对象就进入编辑 */
+  editNow: object | null; row: PairRow; docId: string; busy: boolean; asSource: boolean; onRetranslate(index: number): void; onSave(index: number, text: string): Promise<void>
 }) {
   const [editing, setEditing] = useState(false)
   const [draft, setDraft] = useState('')
   const begin = () => { setDraft(row.translation ?? ''); setEditing(true) }
+  useEffect(() => { if (editNow) begin() }, [editNow])
   const commit = async () => {
     setEditing(false)
     if (draft.trim() && draft !== row.translation) await onSave(row.index, draft.trim())
@@ -56,7 +62,7 @@ const TranslationCell = memo(function TranslationCell({ row, docId, busy, asSour
   if (editing)
     return (
       <Textarea
-        autoFocus value={draft} onChange={(e) => setDraft(e.target.value)} onBlur={() => void commit()}
+        autoFocus value={draft} onChange={(e) => setDraft(e.target.value)} onBlur={(e) => { if (!lentToMenu(e)) void commit() }}
         onKeyDown={(e) => {
           if (e.key === 'Escape') setEditing(false)
           if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) void commit()
@@ -93,13 +99,20 @@ const SourceCell = memo(function SourceCell({ docId, text }: { docId: string; te
   return <div className="text-foreground/70"><Markdown fragment docId={docId}>{text}</Markdown></div>
 })
 
-export function PairView({ doc, pairs, linked, reveal, zoom }: { doc: DocRecord; pairs: Pairs; linked: boolean; reveal: { row: number } | null; zoom: Zoom }) {
+export function PairView({ doc, pairs, linked, reveal, zoom, actions }: { actions: React.RefObject<PairActions | null>; doc: DocRecord; pairs: Pairs; linked: boolean; reveal: { row: number } | null; zoom: Zoom }) {
   const { rows, running, stats } = pairs
   const wrap = useRef<HTMLDivElement>(null)
   // 回调保持同一个引用，段落组件才能跳过无关的重绘
   const latest = useRef(pairs)
   latest.current = pairs
-  const retranslate = useCallback((index: number) => void latest.current.start([index]), [])
+  const [confirming, setConfirming] = useState<number | null>(null)
+  const [editing, setEditing] = useState<{ index: number } | null>(null)
+  const retranslate = useCallback((index: number) => {
+    const row = latest.current.rows?.[index]
+    if (row?.manual && row.translation) setConfirming(index)
+    else void latest.current.start([index])
+  }, [])
+  useImperativeHandle(actions, () => ({ edit: (index) => setEditing({ index }), retranslate }), [retranslate])
   const saveOne = useCallback((index: number, text: string) => latest.current.saveRow(index, text), [])
   const split = useSplit()
   // 不联动时两栏各放各的
@@ -131,7 +144,7 @@ export function PairView({ doc, pairs, linked, reveal, zoom }: { doc: DocRecord;
   const ordered = footnotesLast(rows, (r) => r.source)
   const translation = (row: PairRow) => (
     <div data-unit={row.index}>
-      <TranslationCell row={row} docId={doc.id} busy={running} asSource={reveal?.row === row.index} onRetranslate={retranslate} onSave={saveOne} />
+      <TranslationCell row={row} docId={doc.id} busy={running} asSource={reveal?.row === row.index} editNow={editing?.index === row.index ? editing : null} onRetranslate={retranslate} onSave={saveOne} />
     </div>
   )
 
@@ -152,7 +165,7 @@ export function PairView({ doc, pairs, linked, reveal, zoom }: { doc: DocRecord;
         // 联动：同一个滚动容器，段落逐行对齐，每段以虚线分隔
         <Zoomable zoom={zoom} memory={`${doc.id}/pair`} className="min-h-0 flex-1">
           {ordered.map((row) => (
-            <section key={row.index} data-pos="" style={split.rows} className="grid border-b border-dashed last:border-0">
+            <section key={row.index} data-pos="" data-pair={row.index} style={split.rows} className="grid border-b border-dashed last:border-0">
               <Gutter row={row} />
               <div data-col="a" className="min-w-0 px-6 py-4 @max-2xl:px-3">{source(row)}</div>
               <div data-col="b" className="min-w-0 border-l py-4 pr-10 pl-6 @max-2xl:pr-8 @max-2xl:pl-3">{translation(row)}</div>
@@ -167,7 +180,7 @@ export function PairView({ doc, pairs, linked, reveal, zoom }: { doc: DocRecord;
             <ZoomBadge zoom={zoomA} />
             <Zoomable expandable zoom={zoomA} memory={`${doc.id}/pair-a`} data-col="a" className="h-full">
               {ordered.map((row) => (
-                <div key={row.index} data-pos="" className="flex pr-6">
+                <div key={row.index} data-pos="" data-pair={row.index} className="flex pr-6">
                   <Gutter row={row} />
                   <div className="min-w-0 flex-1 py-4">{source(row)}</div>
                 </div>
@@ -178,12 +191,24 @@ export function PairView({ doc, pairs, linked, reveal, zoom }: { doc: DocRecord;
           <div className="min-h-0 min-w-0 border-l">
             <ZoomBadge zoom={zoomB} />
             <Zoomable expandable zoom={zoomB} memory={`${doc.id}/pair-b`} data-col="b" className="h-full">
-              {ordered.map((row) => <div key={row.index} data-pos="" className="py-4 pr-10 pl-6">{translation(row)}</div>)}
+              {ordered.map((row) => <div key={row.index} data-pos="" data-pair={row.index} className="py-4 pr-10 pl-6">{translation(row)}</div>)}
               <div className="h-24" />
             </Zoomable>
           </div>
         </div>
       )}
+      <AlertDialog open={confirming !== null} onOpenChange={(open) => !open && setConfirming(null)}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>重新翻译这一段？</AlertDialogTitle>
+            <AlertDialogDescription>这段译文你手动改过，重新翻译会覆盖它。</AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>取消</AlertDialogCancel>
+            <AlertDialogAction onClick={() => confirming !== null && void pairs.start([confirming])}>重新翻译</AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </div>
   )
 }

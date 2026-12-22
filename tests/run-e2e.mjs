@@ -3,7 +3,7 @@
 import { spawn } from 'node:child_process'
 import { availableParallelism } from 'node:os'
 
-const SHARDS = 5
+const SHARDS = 6
 const jobs = [
   ['e2e-1', 'tests/e2e.mjs', { PART: '1' }],
   ...Array.from({ length: SHARDS }, (_, i) => [`selection-${i + 1}`, 'tests/e2e-selection.mjs', { SHARD: `${i + 1}/${SHARDS}` }]),

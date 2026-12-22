@@ -269,6 +269,8 @@
 ::highlight(yi-find) { background-color: color-mix(in oklch, var(--warn) 35%, transparent); }
 ::highlight(yi-find-now) { background-color: var(--warn); color: var(--background); }
 /* 跨段选区：高亮自己画，输入由藏着的 textarea 接（打拼音时才显出来） */
+/* 右键菜单作用的那一段 */
+[data-context] { background-color: color-mix(in oklch, var(--signal) 9%, transparent); }
 ::highlight(yi-select) { background-color: color-mix(in oklch, var(--signal) 28%, transparent); }
 .yi-selection-proxy {
   position: fixed; left: 0; top: 0; z-index: 40; width: 1px; height: 1px; padding: 0; border: 0; resize: none; overflow: hidden;
@@ -281,7 +283,8 @@
 [data-dragging], [data-dragging] * { user-select: none !important; -webkit-user-select: none !important; }
 /* 不显示键盘聚焦框（编辑器的光标不受影响） */
 *:focus, *:focus-visible, .cm-editor.cm-focused { outline: none !important; }
-*:focus-within {
+/* 只认带 ring 的控件：写成 *:focus-within 会命中 <html>，焦点每次进出都让全文重算样式（长文近一秒） */
+[class*="ring-"]:focus-within {
   --tw-ring-shadow: 0 0 #0000 !important;
   --tw-ring-offset-shadow: 0 0 #0000 !important;
   --tw-inset-ring-shadow: 0 0 #0000 !important;

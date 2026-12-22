@@ -42,7 +42,9 @@ const api: YiApi = {
   },
   images: {
     edit: (id, file, op) => invoke('images:edit', id, file, op),
-    restore: (id, backup) => invoke('images:restore', id, backup)
+    restore: (id, backup) => invoke('images:restore', id, backup),
+    copyAt: (x, y) => invoke('images:copyAt', x, y),
+    reveal: (id, file) => invoke('images:reveal', id, file)
   },
   memory: {
     list: () => invoke('memory:list'),
