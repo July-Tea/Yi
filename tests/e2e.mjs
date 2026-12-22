@@ -1,15 +1,29 @@
 // 端到端：模拟 Datalab 与 OpenAI 兼容服务，驱动真实 Electron 窗口完成 PDF→Markdown→编辑。
-import { _electron as electron } from 'playwright-core'
+import { launch as launchApp } from './launch.mjs'
 import http from 'node:http'
 import { copyFileSync, mkdtempSync, writeFileSync, readFileSync, readdirSync, existsSync } from 'node:fs'
-import { homedir, tmpdir } from 'node:os'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import assert from 'node:assert/strict'
 
 const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64')
-const raw = '# Test Paper\n\nDOI: 10.1/x\n\n# Abstract\n\nHello $x^2$.\n\n![f](_p1.png)\n\nFigure 1. A figure.\n'
+const raw = '# Test Paper\n\nDOI: 10.1/x\n\n# Abstract\n\nHello $x^2$.\n\n![f](_p1.png)\n\n> **Figure 1.** A figure.\n\nClosing words.\n'
 const json = (res, body, code = 200) => (res.writeHead(code, { 'content-type': 'application/json' }), res.end(JSON.stringify(body)))
 let polls = 0, llmCalls = 0, translateCalls = 0, agentCalls = 0, agentTools = [], titleCalls = 0, visionImages = 0, filingCalls = 0
+// 复核 Agent 的固定剧本：看页面并校验 → 立计划 → 记证据 → 完成任务 → 完成目标
+const REVIEW = [
+  [['view_page', { n: 1 }], ['check', {}]],
+  [['task_plan', { title: '复核', objective: '核对稿件', acceptance_criteria: ['校验通过'], initial_steps: ['校验候选稿'] }]],
+  [['task_evidence', { task_id: 'T1', type: 'review', level: 'static_read', summary: 'check 返回通过', passed: 'true', references: ['check'], criterion_ids: ['T1-AC1'], step_ids: ['T1-S1'], quality: { source: 'check', reproducible: true, verifier: 'tool', command: 'check', artifactRefs: ['check'], observedOutput: '通过' } }]],
+  [['task_update', { task_id: 'T1', step_id: 'T1-S1', step_status: 'done', step_evidence_ids: ['E1'] }]],
+  [['task_complete', { task_id: 'T1', summary: '复核完成', evidence_ids: ['E1'], criterion_results: [{ criterionId: 'T1-AC1', status: 'satisfied', evidenceIds: ['E1'] }] }]],
+  [['update_goal', { status: 'complete' }]]
+]
+const sure = (value) => ({ value, confidence: 1 })
+const JUDGMENTS = {
+  submit_plan_semantic_assessment: { steps: [{ index: 0, specific: sure(true), actionCount: sure('one'), outputCount: sure('one'), verificationCount: sure('one'), hiddenSubtasks: sure(false) }] },
+  submit_evidence_semantic_assessment: { decision: 'supported', confidence: 1, issues: [] }
+}
 const server = http.createServer((req, res) => {
   let body = ''
   req.on('data', (c) => (body += c))
@@ -19,18 +33,20 @@ const server = http.createServer((req, res) => {
     if (req.url.includes('/executions/')) return json(res, { execution_id: 'pex_1', status: ++polls < 2 ? 'running' : 'completed', steps: [] })
     if (req.url.endsWith('/chat/completions')) {
       const msgs = JSON.parse(body).messages
-      // 复核 Agent（流式 + 工具）：第一轮看页面并校验，第二轮收尾。
+      // 复核 Agent（流式 + 工具）：按 REVIEW 一轮一步，走完就收尾。
       if (JSON.parse(body).tools) {
-        agentCalls++
-        agentTools = JSON.parse(body).tools.map((t) => t.function.name)
-        const answered = msgs.filter((m) => m.role === 'tool').length
+        const tools = JSON.parse(body).tools.map((t) => t.function.name)
+        const judging = tools.find((n) => n.startsWith('submit_')) // Pi Tasks 另发的语义评估请求
+        if (!judging) { agentCalls++; agentTools = [...new Set([...agentTools, ...tools])] }
+        const called = msgs.flatMap((m) => m.tool_calls ?? []).map((c) => c.function.name)
         visionImages += msgs.flatMap((m) => (Array.isArray(m.content) ? m.content : [])).filter((p) => p.type === 'image_url' && /^data:image\/jpeg;base64,/.test(p.image_url.url)).length
         const call = (i, name, args) => ({ index: i, id: 'call_' + name, type: 'function', function: { name, arguments: JSON.stringify(args) } })
-        const delta = answered ? { content: '复核完成' } : { tool_calls: [call(0, 'view_page', { n: 1 }), call(1, 'check', {})] }
+        const next = judging ? [call(0, judging, JUDGMENTS[judging])] : REVIEW.find((turn) => !called.includes(turn[0][0]))?.map(([name, args], i) => call(i, name, args))
+        const delta = next ? { tool_calls: next } : { content: '复核完成' }
         res.writeHead(200, { 'content-type': 'text/event-stream' })
         const send = (choice) => res.write(`data: ${JSON.stringify({ id: 'x', object: 'chat.completion.chunk', created: 0, model: 'm', choices: [{ index: 0, ...choice }] })}\n\n`)
         send({ delta: { role: 'assistant', ...delta }, finish_reason: null })
-        send({ delta: {}, finish_reason: answered ? 'stop' : 'tool_calls' })
+        send({ delta: {}, finish_reason: next ? 'tool_calls' : 'stop' })
         return res.end('data: [DONE]\n\n')
       }
       if (msgs[0].content.startsWith('将用户提供')) {
@@ -59,7 +75,7 @@ writeFileSync(join(data, '.env'), Object.entries({
 }).map(([k, v]) => `${k}="${v}"`).join('\n'))
 copyFileSync(new URL('./fixtures/sample.pdf', import.meta.url), join(data, 'in.pdf'))
 
-const app = await electron.launch({ args: ['.', `--user-data-dir=${data}`, '--disable-backgrounding-occluded-windows', '--disable-renderer-backgrounding', '--disable-background-timer-throttling'], env: { ...process.env, DATALAB_HOST: base } })
+const app = await launchApp(data, { DATALAB_HOST: base })
 const page = await app.firstWindow()
 page.on('pageerror', (e) => console.error('PAGE ERROR', e))
 await page.waitForSelector('text=把 PDF 拖到这里')
@@ -68,6 +84,15 @@ await page.waitForSelector('text=把 PDF 拖到这里')
 const id = await page.evaluate((p) => window.yi.convert.start(p), join(data, 'in.pdf'))
 await page.waitForSelector('[data-sidebar="menu-button"]:has-text("Test Paper")', { timeout: 30000 })
 await page.click('[data-sidebar="menu-button"]:has-text("Test Paper")')
+const folder = join(lib, id)
+// PART=1 转换、翻译、文件夹、批量、日志；PART=2 长文档编辑、配色、查找替换。run-e2e.mjs 用它并行，不设则全跑
+const part = process.env.PART
+if (part === '2') {
+  await page.evaluate((i) => window.yi.library.rename(i, '改名后'), id)
+  await page.reload()
+  await page.waitForSelector('[data-sidebar="menu-button"]:has-text("改名后")')
+}
+if (part !== '2') {
 // 右键菜单：文档行弹出文档菜单，且只弹一个（不连带空白处菜单）
 await page.click('[data-sidebar="menu-button"]:has-text("Test Paper")', { button: 'right' })
 await page.waitForSelector('[data-slot="context-menu-content"]')
@@ -118,7 +143,6 @@ await page.keyboard.press('Meta+e')
 await page.waitForSelector('.yi-inline')
 await page.click('role=tab[name="编辑"]')
 await page.waitForSelector('.yi-row-src')
-const folder = join(lib, id)
 const files = readdirSync(folder)
 console.log('files:', files.join(', '))
 for (const f of ['00_original.pdf', '01_datalab_raw.md', '01_images.json', 'in_source.md', 'in_cleaned.md', 'document.json', 'assets']) assert(files.includes(f), 'missing ' + f)
@@ -131,7 +155,7 @@ assert.match(cleaned, /> DOI: 10\.1\/x/) // 前置元信息引用化（finalize_
 assert(llmCalls >= 1)
 // Agent：视觉复核真的用隐藏窗口把页面渲染成图片发给了模型，命名走了模型，过程报告不含正文
 assert(agentCalls >= 4 && visionImages >= 1, `复核 Agent 应看过页面图片：calls=${agentCalls} images=${visionImages}`)
-assert.deepEqual(agentTools, ['read', 'edit', 'find_page', 'view_page', 'check', 'uncertain'], 'Agent 只应有这几个工具（没有 bash；uncertain 只是记下疑问）')
+assert.deepEqual(agentTools.filter((n) => !n.startsWith('task_')), ['read', 'edit', 'find_page', 'view_page', 'uncertain', 'check', 'yi_blocked', 'get_goal', 'update_goal'], 'Agent 只应有这几个工具（没有 bash；uncertain 只是记下疑问，goal / task 只管进度）')
 assert(titleCalls >= 1, '应调用模型命名')
 assert(files.includes('review.json'))
 const review = JSON.parse(readFileSync(join(folder, 'review.json'), 'utf8'))
@@ -205,8 +229,6 @@ assert.match(translated, /!\[f\]\(assets\/_p1\.png\)/) // 图片段原样保留
 const rec = JSON.parse(readFileSync(join(folder, 'in.yi.json'), 'utf8'))
 assert(rec.entries.filter(Boolean).length >= 3)
 const callsBefore = translateCalls
-// 手动编辑某段译文
-await page.dblclick('text=Hello $x^2$. 〔译〕').catch(() => {})
 console.log('translate calls:', translateCalls)
 await page.screenshot({ path: join(data, 'pair.png') })
 // 重新进入：已译段落不再重复请求
@@ -261,22 +283,41 @@ await page.click('role=tab[name="编辑"]'); await page.waitForTimeout(300)
 await page.keyboard.press('Meta+z'); await page.waitForTimeout(300)
 await page.click('role=tab[name="翻译"]'); await page.waitForTimeout(600)
 assert.deepEqual(await pairSources(), before, '撤销后（跨页签）对照应复原')
-// ── 侧边栏：不可收起，宽度限定在 240–420 ──
-assert.equal(await page.locator('[data-sidebar="trigger"]').count(), 0)
-await page.keyboard.press('Meta+b')
+// ── 侧边栏：宽度限定在 240–420；可用按钮、⌘B 或拖到底收起 ──
 const width = async () => Math.round((await page.locator('[data-slot="sidebar"]').boundingBox()).width)
+const mainLeft = () => page.evaluate(() => Math.round(document.querySelector('header').getBoundingClientRect().left))
 assert((await width()) >= 240 && (await width()) <= 420, '默认宽度越界')
-const grip = async () => { const b = await page.locator('[data-slot="resizable-handle"]').boundingBox(); return [b.x + b.width / 2, b.y + b.height / 2] }
-for (const [dx, expected] of [[600, 420], [-600, 240], [60, null]]) {
+const grip = async () => { const b = await page.locator('[data-slot="resizable-handle"]').first().boundingBox(); return [b.x + b.width / 2, b.y + b.height / 2] }
+const dragGrip = async (dx) => {
   const [x, y] = await grip()
   await page.mouse.move(x, y); await page.mouse.down(); await page.mouse.move(x + dx, y, { steps: 8 }); await page.mouse.up()
   await page.waitForTimeout(150)
+}
+for (const [dx, expected] of [[600, 420], [-250, 240], [60, null]]) {
+  await dragGrip(dx)
   const w = await width()
   if (expected) assert(Math.abs(w - expected) <= 2, `拖到极限应夹在 ${expected}px，实际 ${w}`)
   else assert(w > 240 && w < 420, '中间值应保持')
 }
-const kept = await page.evaluate(() => Number(localStorage.getItem('yi.sidebar.width')))
+const savedSidebar = () => page.evaluate(() => Number(localStorage.getItem('yi.sidebar.width')))
+const kept = await savedSidebar()
 assert(kept > 240 && kept < 420, '宽度应被记住')
+const shown = async (open, how) => {
+  await page.waitForTimeout(350)
+  const left = await mainLeft()
+  assert(open ? Math.abs(left - kept) <= 3 : left <= 1, `${how}后正文左边应在 ${open ? kept : 0}，实际 ${left}`)
+  assert.equal(await page.locator('[data-sidebar="input"]').isVisible(), open, `${how}后侧边栏的可见状态不对`)
+  assert.equal(await page.evaluate(() => localStorage.getItem('yi.sidebar.open')), String(open))
+  assert.equal(await savedSidebar(), kept, '收起不该改掉记住的宽度')
+}
+const spot = await page.locator('role=button[name=/收起侧边栏/]').boundingBox()
+assert(Math.abs(spot.x + spot.width + 8 - kept) <= 3, '收起按钮应在侧边栏右上角')
+await page.click('role=button[name=/收起侧边栏/]'); await shown(false, '点按钮收起')
+await page.click('role=button[name=/展开侧边栏/]'); await shown(true, '点按钮展开')
+await page.keyboard.press('Meta+b'); await shown(false, '⌘B 收起')
+await page.keyboard.press('Meta+b'); await shown(true, '⌘B 展开')
+await dragGrip(-kept); await shown(false, '拖到底收起')
+await page.keyboard.press('Meta+b'); await shown(true, '拖拽收起后展开')
 // ── 文件夹（嵌套）──
 const call = (fn, ...args) => page.evaluate(([f, a]) => window.yi.library[f](...a), [fn, args])
 const list = () => page.evaluate(() => window.yi.library.list())
@@ -353,6 +394,11 @@ await page.waitForTimeout(700)
 await page.screenshot({ path: join(data, 'settings-dark.png') })
 await page.click('role=tab[name="服务"]'); await page.waitForSelector('text=PDF 提取')
 await page.screenshot({ path: join(data, 'settings-services.png') })
+// 旧配置只写了 LLM_*：搬到 Agent 模型，清洗与翻译留空沿用
+assert.equal(await page.locator('#agentKey').inputValue(), 'sk-test-secret-123456')
+assert.equal(await page.locator('#apiKey').inputValue(), '')
+await page.locator('#apiKey').scrollIntoViewIfNeeded(); await page.waitForTimeout(200)
+await page.screenshot({ path: join(data, 'settings-models.png') })
 await page.click('role=tab[name="关于"]'); await page.waitForSelector('text=版本 9.9.9')
 await page.waitForTimeout(500)
 assert.equal(await page.locator('role=tab[name="关于"]').getAttribute('data-state'), 'active')
@@ -371,6 +417,8 @@ await page.screenshot({ path: join(data, 'cmp-preview-bottom.png') })
 await page.click('role=tab[name="原文"]'); await page.waitForSelector('.yi-inline [data-block]')
 await page.waitForTimeout(800)
 await page.screenshot({ path: join(data, 'cmp-inline.png') })
+}
+if (part !== '1') {
 // ── 逐段编辑（长文档）：行对齐、就地编辑、键盘跨段、独立滚动、窄屏 ──
 {
   const long = Array.from({ length: 60 }, (_, i) => `## 第 ${i + 1} 节\n\n这是第 ${i + 1} 节的正文，用来撑出滚动高度。这是第 ${i + 1} 节的正文，用来撑出滚动高度。这是第 ${i + 1} 节的正文。\n\n- 要点 ${i + 1}\n- 要点 ${i + 1}b\n`).join('\n')
@@ -567,6 +615,8 @@ await page.screenshot({ path: join(data, 'cmp-inline.png') })
   await page.keyboard.press('Escape')
 }
 
+}
+if (part !== '2') {
 // 外部链接交给系统浏览器，应用窗口不跳转（预加载 API 能读到密钥）
 await app.evaluate(({ shell }) => { globalThis.opened = []; shell.openExternal = async (u) => void globalThis.opened.push(u) })
 const home = page.url()
@@ -610,9 +660,11 @@ assert.deepEqual(await app.evaluate(() => globalThis.opened), ['https://example.
   assert.equal((await page.evaluate(() => window.yi.library.list())).docs.filter((d) => d.stage !== 'imported').length, 4, '重复导入不应新增文档')
 }
 
-// ── 日志：记录完整、密钥不落盘、不含正文 ──
+}
 await app.close().catch(() => {})
-const logText = readFileSync(join(homedir(), 'Library/Logs/Yi/main.log'), 'utf8')
+if (part !== '2') {
+// ── 日志：记录完整、密钥不落盘、不含正文 ──
+const logText = readFileSync(join(data, 'logs', 'main.log'), 'utf8')
 const mine = logText.slice(logText.lastIndexOf('启动 Yi'))
 for (const needle of ['启动 Yi', '(ipc)', '(datalab)', '(cleaner)', '模型响应', '执行状态', '开始翻译', '翻译结束', '全部完成', '新建文件夹', '移动文档', '删除文件夹'])
   assert(mine.includes(needle), '日志缺少：' + needle)
@@ -620,5 +672,6 @@ for (const secret of ['sk-test-secret-123456', 'dl-secret-abcdef', 'Test Paper',
   assert(!mine.includes(secret), '日志泄露：' + secret)
 const docLog = readFileSync(join(folder, 'debug.log'), 'utf8')
 assert(docLog.includes('提取完成') && docLog.includes('清洗完成') && docLog.includes('翻译结束'))
+}
 console.log('E2E OK; screenshot:', join(data, 'shot.png'))
 server.close()

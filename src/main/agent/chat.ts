@@ -13,7 +13,8 @@ import { atomicWrite, docPath, libraryDir } from '../library'
 import { readBaseline, writeBaseline } from '../baseline'
 import { listPreferences, rememberPreference } from '../memory'
 import { preferenceSection } from '../memory-store'
-import { agentOf, getSettings } from '../settings'
+import { agentOf } from '../models'
+import { getSettings } from '../settings'
 import { PdfPages } from '../pdfpages'
 import { rememberTool } from './chat-tools'
 import { CHAT_SYSTEM, LEARN_SYSTEM, createChatAgent, learnPrompt, resumeNote, runTurn, type ChatAgent } from './chat-core'
@@ -49,7 +50,7 @@ async function open(id: string, deps: ChatDeps): Promise<Session> {
   const existing = sessions.get(id)
   if (existing) return existing
   const conf = agentOf(await getSettings())
-  if (!configured(conf)) throw new Error('请先在设置中配置复核模型')
+  if (!configured(conf)) throw new Error('请先在设置中配置 Agent 模型')
   const dir = await chatDir(id)
   const prefs = preferenceSection(await listPreferences())
   const remember = rememberTool((text) => rememberPreference(text, 'chat'), (preference) => deps.emit({ id, type: 'remembered', preference }))
@@ -270,7 +271,7 @@ export async function learn(id: string, text: string, deps: Pick<ChatDeps, 'busy
   const list = baseline === null ? [] : pairChanges(paragraphDiff(baseline, text))
   if (!list.length) return { learned: [], changes: 0 }
   const conf = agentOf(await getSettings())
-  if (!configured(conf)) throw new Error('请先在设置中配置复核模型')
+  if (!configured(conf)) throw new Error('请先在设置中配置 Agent 模型')
   const controller = new AbortController()
   learners.set(id, controller)
   const t = performance.now()

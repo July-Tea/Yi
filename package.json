@@ -10,7 +10,7 @@
     "build": "npm run typecheck && electron-vite build",
     "typecheck": "tsc --noEmit -p tsconfig.node.json && tsc --noEmit -p tsconfig.web.json",
     "test": "vitest run",
-    "test:e2e": "npm run build && node tests/e2e.mjs && node tests/e2e-selection.mjs && node tests/e2e-reading.mjs && node tests/e2e-pdf-location.mjs",
+    "test:e2e": "npm run build && node tests/run-e2e.mjs",
     "pack": "npm run build && electron-builder --mac --dir --publish never",
     "deploy": "node scripts/deploy.mjs"
   },

@@ -1,4 +1,4 @@
-import type { FolderRecord } from './types'
+import type { DocRecord, FolderRecord } from './types'
 
 /** 文件夹树工具（主进程与界面共用）。 */
 
@@ -41,3 +41,38 @@ export function sanitize(folders: FolderRecord[]): FolderRecord[] {
 
 export const nameTaken = (folders: FolderRecord[], parent: string | undefined, name: string, exceptId?: string) =>
   folders.some((f) => f.id !== exceptId && (f.parent ?? undefined) === (parent ?? undefined) && f.name === name)
+
+// ── 排序 ──
+export type SortMode = 'manual' | 'updated' | 'title' | 'year'
+
+const ranks = (order: string[]) => new Map(order.map((id, i) => [id, i]))
+const byName = (a: string, b: string) => a.localeCompare(b, 'zh', { numeric: true })
+
+/** 手动排序时，没排过的（新导入、刚移进来的）按更新时间放在最前。 */
+export function sortDocs(docs: DocRecord[], mode: SortMode, order: string[]): DocRecord[] {
+  const recent = (a: DocRecord, b: DocRecord) => b.updated.localeCompare(a.updated)
+  if (mode === 'title') return [...docs].sort((a, b) => byName(a.title, b.title))
+  if (mode === 'year') return [...docs].sort((a, b) => Number(b.paper?.year ?? 0) - Number(a.paper?.year ?? 0) || recent(a, b))
+  if (mode === 'updated') return [...docs].sort(recent)
+  const rank = ranks(order)
+  return [...docs].sort((a, b) => (rank.get(a.id) ?? -1) - (rank.get(b.id) ?? -1) || recent(a, b))
+}
+
+/** 文件夹没有时间和年份：手动排序之外都按名称。没排过的放在最后。 */
+export function sortFolders(folders: FolderRecord[], mode: SortMode, order: string[]): FolderRecord[] {
+  const rank = mode === 'manual' ? ranks(order) : new Map<string, number>()
+  return [...folders].sort((a, b) => (rank.get(a.id) ?? order.length) - (rank.get(b.id) ?? order.length) || byName(a.name, b.name))
+}
+
+/** 把 moving 放到 before 之前（null 为末尾），返回这一层的新顺序。 */
+export function insertBefore(siblings: string[], moving: string[], before: string | null): string[] {
+  const rest = siblings.filter((id) => !moving.includes(id))
+  const at = before === null ? -1 : rest.indexOf(before)
+  return at < 0 ? [...rest, ...moving] : [...rest.slice(0, at), ...moving, ...rest.slice(at)]
+}
+
+/** 更新总顺序：moved 换了位置，level 是它们所在那一层的新顺序（不给则当作没排过）。 */
+export function reorder(order: string[], moved: string[], level: string[] = []): string[] {
+  const gone = new Set([...moved, ...level])
+  return [...order.filter((id) => !gone.has(id)), ...new Set(level)]
+}

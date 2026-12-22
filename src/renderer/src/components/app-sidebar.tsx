@@ -1,25 +1,32 @@
 import { createContext, useContext, useEffect, useMemo, useRef, useState, type MouseEvent } from 'react'
+import { createPortal } from 'react-dom'
 import { AnimatePresence, motion } from 'motion/react'
-import { DndContext, DragOverlay, PointerSensor, pointerWithin, useDraggable, useDroppable, useSensor, useSensors, type CollisionDetection, type DragEndEvent } from '@dnd-kit/core'
+import { DndContext, DragOverlay, PointerSensor, useDraggable, useSensor, useSensors, type Modifier } from '@dnd-kit/core'
 import {
-  AlertCircle, ChevronRight, Clock, FileDown, FileText, Folder, FolderInput, FolderOpen, EyeOff, FolderPlus, Languages, Loader2, Pencil, Plus, RotateCcw, Search, Settings, ShieldCheck, Trash2, X
+  AlertCircle, ArrowDownUp, ChevronRight, Clock, FileDown, FileText, Folder, FolderInput, FolderOpen, EyeOff, FolderPlus, Languages, Loader2, PanelLeft, Pencil, Plus, RotateCcw, Search, Settings, ShieldCheck, Trash2, X
 } from 'lucide-react'
 import type { DocRecord, FolderRecord } from '@shared/types'
-import { folderPath, subtreeIds } from '@shared/tree'
+import { folderPath, sortDocs, sortFolders, subtreeIds, type SortMode } from '@shared/tree'
+import { useLibraryDrag } from '@/hooks/use-library-drag'
 import {
   Sidebar, SidebarContent, SidebarFooter, SidebarGroup, SidebarGroupAction, SidebarGroupContent, SidebarGroupLabel, SidebarHeader,
-  SidebarInput, SidebarMenu, SidebarMenuBadge, SidebarMenuButton, SidebarMenuItem
+  SidebarInput, SidebarMenu, SidebarMenuBadge, SidebarMenuButton, SidebarMenuItem, useSidebar
 } from '@/components/ui/sidebar'
 import { Button } from '@/components/ui/button'
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible'
 import {
   ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuSeparator, ContextMenuSub, ContextMenuSubContent, ContextMenuSubTrigger, ContextMenuTrigger
 } from '@/components/ui/context-menu'
+import {
+  DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuTrigger
+} from '@/components/ui/dropdown-menu'
 import { cn } from '@/lib/utils'
 
 interface Props {
   docs: DocRecord[]
   folders: FolderRecord[]
+  /** 手动排过的顺序 */
+  order: string[]
   activeId: string | null
   onSelect(id: string): void
   onImportPdf(): void
@@ -31,11 +38,11 @@ interface Props {
   onDismissReview(docs: DocRecord[]): void
   onTranslate(docs: DocRecord[]): void
   onStopTranslate(docs: DocRecord[]): void
-  onMoveDocs(docs: DocRecord[], folder: string | null): void
+  onMoveDocs(docs: DocRecord[], folder: string | null, level?: string[]): void
   onCreateFolder(parent?: string, forDocs?: DocRecord[]): void
   onRenameFolder(folder: FolderRecord): void
   onDeleteFolder(folder: FolderRecord): void
-  onMoveFolder(folder: FolderRecord, parent: string | null): void
+  onMoveFolder(folder: FolderRecord, parent: string | null, level?: string[]): void
 }
 
 interface Ctx extends Props {
@@ -45,11 +52,15 @@ interface Ctx extends Props {
   matches(d: DocRecord): boolean
   /** 多选中的文档 id；空表示没在多选 */
   selected: string[]
+  /** 正拖着的文档或文件夹 id */
+  held: string[]
   clickDoc(doc: DocRecord, e: MouseEvent): void
   clearSelection(): void
 }
 const SidebarCtx = createContext<Ctx>(null as never)
 const COLLAPSED_KEY = 'yi.folders.collapsed'
+const SORT_KEY = 'yi.library.sort'
+const SORTS: Record<SortMode, string> = { manual: '手动排序', updated: '最近更新', title: '标题', year: '发表年份' }
 
 /** 嵌套的右键区域：里层处理后不再冒泡，避免外层「空白处」菜单一起弹出。 */
 const stop = (e: { stopPropagation(): void }) => e.stopPropagation()
@@ -153,11 +164,11 @@ function cardLine(doc: DocRecord): string | null {
 
 function DocNode({ doc }: { doc: DocRecord }) {
   const c = useContext(SidebarCtx)
-  const { attributes: _a, listeners, setNodeRef, isDragging } = useDraggable({ id: 'doc:' + doc.id })
+  const { listeners, setNodeRef } = useDraggable({ id: 'doc:' + doc.id })
   const picked = c.selected.includes(doc.id)
   const batch = picked && c.selected.length > 1
   return (
-    <motion.li data-doc={doc.id} ref={setNodeRef} {...(listeners as object)} layout initial={{ opacity: 0, y: -6 }} animate={{ opacity: isDragging ? 0.4 : 1, y: 0 }} exit={{ opacity: 0, height: 0 }} transition={{ duration: 0.16 }} className="group/menu-item relative list-none select-none">
+    <motion.li data-doc={doc.id} ref={setNodeRef} {...(listeners as object)} layout="position" initial={{ opacity: 0, y: -6 }} animate={{ opacity: c.held.includes(doc.id) ? 0.4 : 1, y: 0 }} exit={{ opacity: 0, height: 0 }} transition={{ duration: 0.16 }} className="group/menu-item relative list-none select-none">
       <ContextMenu>
       <ContextMenuTrigger asChild onContextMenu={(e) => { stop(e); if (!picked) c.clearSelection() }}>
       <SidebarMenuItem>
@@ -166,7 +177,7 @@ function DocNode({ doc }: { doc: DocRecord }) {
           <div className="min-w-0">
             <div className="truncate">{doc.title}</div>
             <div className="text-muted-foreground text-xs">
-              {doc.stage === 'converting' ? (doc.reviewing ? '复核中…' : '转换中…') : doc.translating ? '翻译中…' : doc.stage === 'queued' ? '排队中' : doc.stage === 'failed' ? '转换失败' : cardLine(doc) ?? new Date(doc.updated).toLocaleDateString('zh-CN')}{doc.duplicateOf && doc.stage === 'ready' && <span className="text-signal ml-1.5" title="文档库里有 DOI 或标题相同的另一篇">疑似重复</span>}{doc.reviewIncomplete && doc.stage === 'ready' && <span className="text-destructive ml-1.5" title="有 Agent 没能完成复核，右键可补跑或忽略">{doc.reviewCount ? `复核 ${doc.reviewCount}` : '复核未完成'}</span>}
+              {doc.stage === 'converting' ? (doc.reviewing ? '复核中…' : '转换中…') : doc.translating ? '翻译中…' : doc.stage === 'queued' ? '排队中' : doc.stage === 'failed' ? '转换失败' : cardLine(doc) ?? new Date(doc.updated).toLocaleDateString('zh-CN')}{doc.duplicateOf && doc.stage === 'ready' && <span className="text-signal ml-1.5">疑似重复</span>}{doc.reviewIncomplete && doc.stage === 'ready' && <span className="text-destructive ml-1.5">{doc.reviewCount ? `复核 ${doc.reviewCount}` : '复核未完成'}</span>}
             </div>
           </div>
         </SidebarMenuButton>
@@ -178,6 +189,9 @@ function DocNode({ doc }: { doc: DocRecord }) {
   )
 }
 
+/** 拖拽时「放进这里」的高亮，由 useLibraryDrag 打标记 */
+const OVER = 'data-[over]:bg-signal/10 data-[over]:ring-signal/60 data-[over]:ring-1'
+
 function FolderNode({ folder }: { folder: FolderRecord }) {
   const c = useContext(SidebarCtx)
   const children = c.folders.filter((f) => f.parent === folder.id)
@@ -185,7 +199,6 @@ function FolderNode({ folder }: { folder: FolderRecord }) {
   const ids = useMemo(() => subtreeIds(c.folders, folder.id), [c.folders, folder.id])
   const total = c.docs.filter((d) => d.folder && ids.has(d.folder)).length
   const hit = c.docs.some((d) => d.folder && ids.has(d.folder) && c.matches(d))
-  const { setNodeRef: dropRef, isOver } = useDroppable({ id: 'folder:' + folder.id })
   const { listeners, setNodeRef: dragRef, isDragging } = useDraggable({ id: 'folder:' + folder.id })
   if (c.q && !hit) return null
   const open = c.q ? true : !c.collapsed.includes(folder.id)
@@ -194,7 +207,7 @@ function FolderNode({ folder }: { folder: FolderRecord }) {
       <SidebarMenuItem className={isDragging ? 'opacity-40' : ''}>
         <ContextMenu>
           <ContextMenuTrigger asChild onContextMenu={stop}>
-            <div ref={(n) => { dropRef(n); dragRef(n) }} {...(listeners as object)} className={cn('rounded-md transition-colors', isOver && 'bg-accent ring-signal/60 ring-1')}>
+            <div data-folder={folder.id} ref={dragRef} {...(listeners as object)} className={cn('rounded-md', OVER)}>
               <CollapsibleTrigger asChild>
                 <SidebarMenuButton>
                   <ChevronRight className={'transition-transform ' + (open ? 'rotate-90' : '')} />
@@ -208,10 +221,9 @@ function FolderNode({ folder }: { folder: FolderRecord }) {
         </ContextMenu>
         <SidebarMenuBadge className="top-1.5">{total}</SidebarMenuBadge>
         <CollapsibleContent>
-          <ul className="border-sidebar-border mt-0.5 ml-3.5 flex min-w-0 flex-col gap-1 border-l pl-1.5">
+          <ul className="border-sidebar-border empty:hidden mt-0.5 ml-3.5 flex min-w-0 flex-col gap-1 border-l pl-1.5">
             {children.map((f) => <FolderNode key={f.id} folder={f} />)}
             <AnimatePresence initial={false}>{own.filter(c.matches).map((d) => <DocNode key={d.id} doc={d} />)}</AnimatePresence>
-            {!children.length && !own.length && <li className="text-muted-foreground px-2 py-1.5 text-xs">空文件夹，把文档拖进来</li>}
           </ul>
         </CollapsibleContent>
       </SidebarMenuItem>
@@ -219,29 +231,48 @@ function FolderNode({ folder }: { folder: FolderRecord }) {
   )
 }
 
-/** 指针所在位置优先命中文件夹行，其次才是整个文档库（根目录）。 */
-const collision: CollisionDetection = (args) => {
-  const hits = pointerWithin(args)
-  return [...hits.filter((h) => h.id !== 'root'), ...hits.filter((h) => h.id === 'root')].slice(0, 1)
+/** 拖着的小标签跟在指针右下，不挡住落点 */
+const besidePointer: Modifier = ({ activatorEvent, activeNodeRect, transform }) => {
+  const e = activatorEvent as PointerEvent | null
+  return e && activeNodeRect ? { ...transform, x: transform.x + e.clientX - activeNodeRect.left + 12, y: transform.y + e.clientY - activeNodeRect.top + 8 } : transform
 }
 
-export function AppSidebar(props: Props) {
+/** 展开时在侧边栏右上角，收起后在正文标题左边。 */
+export function SidebarToggle({ className }: { className?: string }) {
+  const { open, toggleSidebar } = useSidebar()
+  return (
+    <Button
+      size="icon" variant="ghost" aria-label={open ? '收起侧边栏（⌘B）' : '展开侧边栏（⌘B）'} aria-expanded={open}
+      className={cn('text-muted-foreground hover:text-foreground size-8 shrink-0 [-webkit-app-region:no-drag]', className)}
+      onClick={toggleSidebar}
+    >
+      <PanelLeft />
+    </Button>
+  )
+}
+
+export function AppSidebar(input: Props) {
+  const { open: shown } = useSidebar()
+  const [sort, setSort] = useState<SortMode>(() => { const s = localStorage.getItem(SORT_KEY); return s && s in SORTS ? (s as SortMode) : 'manual' })
+  useEffect(() => localStorage.setItem(SORT_KEY, sort), [sort])
+  const docs = useMemo(() => sortDocs(input.docs, sort, input.order), [input.docs, sort, input.order])
+  const folders = useMemo(() => sortFolders(input.folders, sort, input.order), [input.folders, sort, input.order])
+  const props: Props = { ...input, docs, folders }
   const [query, setQuery] = useState('')
   const [collapsed, setCollapsed] = useState<string[]>(() => JSON.parse(localStorage.getItem(COLLAPSED_KEY) ?? '[]'))
-  const [dragging, setDragging] = useState<string | null>(null)
   useEffect(() => localStorage.setItem(COLLAPSED_KEY, JSON.stringify(collapsed)), [collapsed])
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 6 } }))
-  const { setNodeRef: rootRef, isOver: overRoot } = useDroppable({ id: 'root' })
 
   const [selection, setSelection] = useState<string[]>([])
   const anchor = useRef<string | null>(null)
   const list = useRef<HTMLDivElement>(null)
+  const line = useRef<HTMLDivElement>(null)
   // 已删掉的文档不再算选中
   const selected = selection.filter((id) => props.docs.some((d) => d.id === id))
   const clearSelection = () => setSelection([])
   useEffect(() => {
     if (!selection.length) return
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape' && !e.defaultPrevented) setSelection([]) }
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape' && !e.defaultPrevented && !document.querySelector('[data-drop-line]:not([hidden]), [data-over]')) setSelection([]) }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
   }, [selection.length])
@@ -266,41 +297,29 @@ export function AppSidebar(props: Props) {
   }
 
   const q = query.trim().toLowerCase()
-  const ctx: Ctx = {
-    ...props, q, collapsed, selected, clickDoc, clearSelection,
-    // 收起文件夹或改搜索词会藏起文档，一并取消多选，免得误操作看不见的
-    setOpen: (id, open) => { clearSelection(); setCollapsed((c) => (open ? c.filter((x) => x !== id) : [...c, id])) },
-    matches: (d) => !q || [d.title, ...(d.paper?.authors ?? []), d.paper?.year, d.paper?.venue, d.paper?.doi].some((v) => String(v ?? '').toLowerCase().includes(q))
-  }
+  const matches = (d: DocRecord) => !q || [d.title, ...(d.paper?.authors ?? []), d.paper?.year, d.paper?.venue, d.paper?.doi].some((v) => String(v ?? '').toLowerCase().includes(q))
   const busy = props.docs.filter((d) => d.stage === 'converting' || d.stage === 'queued').length
   const topFolders = props.folders.filter((f) => !f.parent)
-  const loose = props.docs.filter((d) => !d.folder && ctx.matches(d))
+  const loose = props.docs.filter((d) => !d.folder && matches(d))
 
-  const onDragEnd = (e: DragEndEvent) => {
-    setDragging(null)
-    if (!e.over) return
-    const [kind, id] = String(e.active.id).split(':')
-    const target = e.over.id === 'root' ? null : String(e.over.id).split(':')[1]
-    if (kind === 'doc') {
-      const doc = props.docs.find((d) => d.id === id)
-      if (!doc) return
-      const moving = selected.includes(doc.id) ? props.docs.filter((d) => selected.includes(d.id)) : [doc]
-      const changed = moving.filter((d) => (d.folder ?? null) !== target)
-      if (changed.length) props.onMoveDocs(changed, target)
-      clearSelection()
-    } else {
-      const folder = props.folders.find((f) => f.id === id)
-      if (folder && (folder.parent ?? null) !== target && !(target && subtreeIds(props.folders, id).has(target))) props.onMoveFolder(folder, target)
-    }
+  const { dragging, start, finish } = useLibraryDrag({
+    list, line, docs, folders, manual: sort === 'manual', collapsed: q ? [] : collapsed, setCollapsed, selected,
+    onMoveDocs: (moved, folder, level) => { props.onMoveDocs(moved, folder, level); clearSelection() }, onMoveFolder: props.onMoveFolder
+  })
+  const ctx: Ctx = {
+    ...props, q, collapsed, selected, held: dragging?.ids ?? [], clickDoc, clearSelection,
+    // 收起文件夹或改搜索词会藏起文档，一并取消多选，免得误操作看不见的
+    setOpen: (id, open) => { clearSelection(); setCollapsed((c) => (open ? c.filter((x) => x !== id) : [...c, id])) },
+    matches
   }
-  const draggingLabel = dragging
-    ? dragging.startsWith('doc:') && selected.length > 1 && selected.includes(dragging.slice(4)) ? `${selected.length} 篇文档` : dragging.startsWith('doc:') ? props.docs.find((d) => 'doc:' + d.id === dragging)?.title : props.folders.find((f) => 'folder:' + f.id === dragging)?.name
-    : null
+  const held = dragging && (dragging.kind === 'doc' ? docs.find((d) => d.id === dragging.id)?.title : folders.find((f) => f.id === dragging.id)?.name)
 
   return (
     <SidebarCtx.Provider value={ctx}>
       <Sidebar collapsible="none" className="w-full select-none">
-        <SidebarHeader className="gap-3 pt-12 [-webkit-app-region:drag]">
+        {/* 收起后还在正文底下，不能再占着拖动窗口的区域 */}
+        <SidebarHeader className={cn('relative gap-3 pt-12', shown && '[-webkit-app-region:drag]')}>
+          <SidebarToggle className="absolute top-1.5 right-2" />
           <div className="flex gap-2 [-webkit-app-region:no-drag]">
             <Button className="flex-1" size="sm" onClick={props.onImportPdf}><Plus /> 导入 PDF</Button>
             <Button size="sm" variant="outline" onClick={props.onImportMarkdown}><FileDown /> MD</Button>
@@ -316,13 +335,29 @@ export function AppSidebar(props: Props) {
             <SidebarInput className="pl-8" placeholder="搜索文档" value={query} onChange={(e) => { setQuery(e.target.value); clearSelection() }} />
           </div>
         </SidebarHeader>
-        <SidebarContent ref={list}>
-          <DndContext sensors={sensors} collisionDetection={collision} onDragStart={(e) => setDragging(String(e.active.id))} onDragEnd={onDragEnd} onDragCancel={() => setDragging(null)}>
+        <SidebarContent>
+          <DndContext sensors={sensors} onDragStart={start} onDragEnd={() => finish(true)} onDragCancel={() => finish(false)}>
             <ContextMenu>
             <ContextMenuTrigger asChild>
-            <SidebarGroup ref={rootRef} className={cn('min-h-full transition-colors', overRoot && dragging && 'bg-accent/60')}>
-              <SidebarGroupLabel>文档库 · {props.docs.length}{selected.length > 0 && !dragging && <span className="text-signal ml-2">已选 {selected.length}</span>}{dragging && <span className="text-signal ml-2">拖到空白处移回根目录</span>}</SidebarGroupLabel>
+            <SidebarGroup ref={list} className={cn('min-h-full pb-10', dragging && '*:pointer-events-none')}>
+              <SidebarGroupLabel data-root="" className={OVER}>文档库 · {docs.length}{selected.length > 0 && <span className="text-signal ml-2">已选 {selected.length}</span>}</SidebarGroupLabel>
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild><SidebarGroupAction aria-label="排序" className="right-9"><ArrowDownUp /></SidebarGroupAction></DropdownMenuTrigger>
+                <DropdownMenuContent align="end">
+                  <DropdownMenuRadioGroup value={sort} onValueChange={(v) => { clearSelection(); setSort(v as SortMode) }}>
+                    {Object.entries(SORTS).map(([value, name]) => <DropdownMenuRadioItem key={value} value={value}>{name}</DropdownMenuRadioItem>)}
+                  </DropdownMenuRadioGroup>
+                  {folders.length > 0 && (
+                    <>
+                      <DropdownMenuSeparator />
+                      <DropdownMenuItem onSelect={() => setCollapsed([])}>全部展开</DropdownMenuItem>
+                      <DropdownMenuItem onSelect={() => { clearSelection(); setCollapsed(folders.map((f) => f.id)) }}>全部折叠</DropdownMenuItem>
+                    </>
+                  )}
+                </DropdownMenuContent>
+              </DropdownMenu>
               <SidebarGroupAction aria-label="新建文件夹" onClick={() => props.onCreateFolder()}><FolderPlus /></SidebarGroupAction>
+              <div ref={line} data-drop-line="" hidden className="bg-signal absolute z-10 h-0.5 rounded-full" />
               <SidebarGroupContent>
                 <SidebarMenu>
                   {topFolders.map((f) => <FolderNode key={f.id} folder={f} />)}
@@ -341,9 +376,16 @@ export function AppSidebar(props: Props) {
               <ContextMenuItem onClick={() => props.onCreateFolder()}><FolderPlus /> 新建文件夹…</ContextMenuItem>
             </ContextMenuContent>
             </ContextMenu>
-            <DragOverlay dropAnimation={null}>
-              {draggingLabel && <div className="bg-popover text-popover-foreground w-fit max-w-56 truncate rounded-md border px-3 py-1.5 text-sm shadow-md">{draggingLabel}</div>}
-            </DragOverlay>
+            {createPortal(
+              <DragOverlay dropAnimation={null} modifiers={[besidePointer]} className="pointer-events-none">
+                {held && (
+                  <div className="bg-popover text-popover-foreground flex w-fit max-w-56 items-center gap-2 rounded-md border px-2.5 py-1.5 text-sm shadow-md">
+                    {dragging!.kind === 'folder' ? <Folder className="text-muted-foreground size-4 shrink-0" /> : <FileText className="text-muted-foreground size-4 shrink-0" />}
+                    <span className="truncate">{held}</span>
+                    {dragging!.ids.length > 1 && <span className="bg-signal text-background rounded-full px-1.5 text-xs tabular-nums">{dragging!.ids.length}</span>}
+                  </div>
+                )}
+              </DragOverlay>, document.body)}
           </DndContext>
         </SidebarContent>
         <SidebarFooter>

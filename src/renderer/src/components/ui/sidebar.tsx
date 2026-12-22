@@ -95,8 +95,10 @@ function SidebarProvider({
   React.useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
       if (
-        event.key === SIDEBAR_KEYBOARD_SHORTCUT &&
-        (event.metaKey || event.ctrlKey)
+        event.key.toLowerCase() === SIDEBAR_KEYBOARD_SHORTCUT &&
+        // ⌃B 在 macOS 的输入框里是光标左移，不占用
+        event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey && !event.repeat &&
+        !document.querySelector('[role="dialog"], [role="alertdialog"], [role="menu"]')
       ) {
         event.preventDefault()
         toggleSidebar()

@@ -4,7 +4,7 @@ import { basename, extname, join, resolve, sep } from 'node:path'
 import { createHash, randomUUID } from 'node:crypto'
 import type { DocRecord, DocStage, FolderRecord, LibraryState, PaperCard } from '@shared/types'
 import { getSettings } from './settings'
-import { nameTaken, sanitize, subtreeIds } from '@shared/tree'
+import { nameTaken, reorder, sanitize, subtreeIds } from '@shared/tree'
 import { logger } from './log'
 import { pairFiles } from './pairing'
 
@@ -117,14 +117,14 @@ export async function listDocs(isActive: (id: string) => boolean, isTranslating:
       translating: isTranslating(id)
     })
   }
-  const folders = await readFolders()
+  const { folders, order } = await readIndex()
   const known = new Set(folders.map((f) => f.id))
   for (const d of out) if (d.folder && !known.has(d.folder)) d.folder = undefined // 文件夹已不存在 → 视为未分类
   out.sort((a, b) => b.updated.localeCompare(a.updated))
-  return { docs: out, folders: folders.sort((a, b) => a.name.localeCompare(b.name, 'zh')) }
+  return { docs: out, folders: folders.sort((a, b) => a.name.localeCompare(b.name, 'zh')), order }
 }
 
-export const listFolders = () => readFolders()
+export const listFolders = async () => (await readIndex()).folders
 
 export const sha256File = async (path: string) => createHash('sha256').update(await readFile(path)).digest('hex')
 
@@ -163,31 +163,41 @@ export async function findDuplicate(self: string, title: string, doi?: string): 
   }
 }
 
-// ── 文件夹：逻辑分组，记在文档库根目录的 .yi-library.json，不改动磁盘上的文档路径 ──
+// ── 文件夹与手动顺序：逻辑分组，记在文档库根目录的 .yi-library.json，不改动磁盘上的文档路径 ──
 const indexFile = async () => join(await libraryDir(), '.yi-library.json')
 
-async function readFolders(): Promise<FolderRecord[]> {
+interface Index { folders: FolderRecord[]; order: string[] }
+
+async function readIndex(): Promise<Index> {
   const path = await indexFile()
   let text: string
   try {
     text = await readFile(path, 'utf8')
   } catch (e) {
-    if ((e as NodeJS.ErrnoException).code === 'ENOENT') return []
+    if ((e as NodeJS.ErrnoException).code === 'ENOENT') return { folders: [], order: [] }
     throw e // 读不到时不能当作空，否则下次保存会覆盖掉原有文件夹
   }
   try {
-    return sanitize(JSON.parse(text).folders ?? [])
+    const raw = JSON.parse(text)
+    return { folders: sanitize(raw.folders ?? []), order: Array.isArray(raw.order) ? raw.order.filter((x: unknown) => typeof x === 'string') : [] }
   } catch (e) {
     const backup = `${path}.corrupt-${Math.round((await stat(path)).mtimeMs)}`
     await copyFile(path, backup)
     log.error(`文件夹索引损坏，已备份到 ${backup}，按空处理: ${e}`)
-    return []
+    return { folders: [], order: [] }
   }
 }
 
-async function writeFolders(folders: FolderRecord[]) {
-  await mkdir(await libraryDir(), { recursive: true })
-  await atomicWrite(await indexFile(), JSON.stringify({ folders }, null, 2))
+/** 读、改、写排队进行：连着拖几下时后一次不会盖掉前一次。change 抛错则什么都不写。 */
+let indexQueue: Promise<unknown> = Promise.resolve()
+function updateIndex(change: (index: Index) => Index | Promise<Index>): Promise<void> {
+  const run = indexQueue.then(async () => {
+    const next = await change(await readIndex())
+    await mkdir(await libraryDir(), { recursive: true })
+    await atomicWrite(await indexFile(), JSON.stringify(next, null, 2))
+  })
+  indexQueue = run.catch(() => {})
+  return run
 }
 
 const cleanName = (name: string) => {
@@ -197,60 +207,72 @@ const cleanName = (name: string) => {
 }
 
 export async function createFolder(name: string, parent?: string): Promise<string> {
-  const folders = await readFolders()
   const clean = cleanName(name)
-  if (parent && !folders.some((f) => f.id === parent)) throw new Error('上级文件夹不存在')
-  if (nameTaken(folders, parent, clean)) throw new Error('同一位置已有同名文件夹')
   const id = randomUUID()
-  await writeFolders([...folders, { id, name: clean, ...(parent ? { parent } : {}) }])
+  await updateIndex(({ folders, order }) => {
+    if (parent && !folders.some((f) => f.id === parent)) throw new Error('上级文件夹不存在')
+    if (nameTaken(folders, parent, clean)) throw new Error('同一位置已有同名文件夹')
+    return { folders: [...folders, { id, name: clean, ...(parent ? { parent } : {}) }], order }
+  })
   log.info(`新建文件夹 ${id} 「${clean}」 parent=${parent ?? '-'}`)
   return id
 }
 
 export async function renameFolder(id: string, name: string) {
-  const folders = await readFolders()
   const clean = cleanName(name)
-  const target = folders.find((f) => f.id === id)
-  if (!target) throw new Error('文件夹不存在')
-  if (nameTaken(folders, target.parent, clean, id)) throw new Error('同一位置已有同名文件夹')
-  await writeFolders(folders.map((f) => (f.id === id ? { ...f, name: clean } : f)))
+  await updateIndex(({ folders, order }) => {
+    const target = folders.find((f) => f.id === id)
+    if (!target) throw new Error('文件夹不存在')
+    if (nameTaken(folders, target.parent, clean, id)) throw new Error('同一位置已有同名文件夹')
+    return { folders: folders.map((f) => (f.id === id ? { ...f, name: clean } : f)), order }
+  })
   log.info(`重命名文件夹 ${id} → 「${clean}」`)
 }
 
 /** 移动文件夹（连同其内容）；不能移入自身或自己的子孙。parent 为 null 表示移到顶层。 */
-export async function moveFolder(id: string, parent: string | null) {
-  const folders = await readFolders()
-  const target = folders.find((f) => f.id === id)
-  if (!target) throw new Error('文件夹不存在')
-  if (parent) {
-    if (!folders.some((f) => f.id === parent)) throw new Error('目标文件夹不存在')
-    if (subtreeIds(folders, id).has(parent)) throw new Error('不能把文件夹移到它自己的子文件夹里')
-  }
-  if (nameTaken(folders, parent ?? undefined, target.name, id)) throw new Error('目标位置已有同名文件夹')
-  await writeFolders(folders.map((f) => (f.id === id ? { id: f.id, name: f.name, ...(parent ? { parent } : {}) } : f)))
+export async function moveFolder(id: string, parent: string | null, level?: string[]) {
+  await updateIndex(({ folders, order }) => {
+    const target = folders.find((f) => f.id === id)
+    if (!target) throw new Error('文件夹不存在')
+    if (parent) {
+      if (!folders.some((f) => f.id === parent)) throw new Error('目标文件夹不存在')
+      if (subtreeIds(folders, id).has(parent)) throw new Error('不能把文件夹移到它自己的子文件夹里')
+    }
+    if (nameTaken(folders, parent ?? undefined, target.name, id)) throw new Error('目标位置已有同名文件夹')
+    return { folders: folders.map((f) => (f.id === id ? { id: f.id, name: f.name, ...(parent ? { parent } : {}) } : f)), order: reorder(order, [id], level) }
+  })
   log.info(`移动文件夹 ${id} → ${parent ?? '根目录'}`)
 }
 
 /** 删除文件夹：其中的文档与子文件夹上移一级，不会删除任何文档。 */
 export async function removeFolder(id: string) {
-  const folders = await readFolders()
-  const target = folders.find((f) => f.id === id)
-  if (!target) return
-  const up = target.parent
-  log.info(`删除文件夹 ${id} 「${target.name}」，内容上移到 ${up ?? '根目录'}`)
-  await writeFolders(
-    folders.filter((f) => f.id !== id).map((f) => (f.parent === id ? { id: f.id, name: f.name, ...(up ? { parent: up } : {}) } : f))
-  )
-  for (const entry of await readdir(await libraryDir(), { withFileTypes: true })) {
-    if (!entry.isDirectory()) continue
-    if ((await readMeta(entry.name))?.folder === id) await writeMeta(entry.name, { folder: up }, false)
-  }
+  await updateIndex(async ({ folders, order }) => {
+    const target = folders.find((f) => f.id === id)
+    if (!target) return { folders, order }
+    const up = target.parent
+    log.info(`删除文件夹 ${id} 「${target.name}」，内容上移到 ${up ?? '根目录'}`)
+    const moved = [id, ...folders.filter((f) => f.parent === id).map((f) => f.id)]
+    for (const entry of await readdir(await libraryDir(), { withFileTypes: true })) {
+      if (!entry.isDirectory() || (await readMeta(entry.name))?.folder !== id) continue
+      await writeMeta(entry.name, { folder: up }, false)
+      moved.push(entry.name)
+    }
+    return {
+      folders: folders.filter((f) => f.id !== id).map((f) => (f.parent === id ? { id: f.id, name: f.name, ...(up ? { parent: up } : {}) } : f)),
+      order: reorder(order, moved)
+    }
+  })
 }
 
-export async function moveDoc(id: string, folder: string | null) {
-  if (folder && !(await readFolders()).some((f) => f.id === folder)) throw new Error('文件夹不存在')
-  await writeMeta(id, { folder: folder ?? undefined }, false)
-  log.info(`移动文档 ${id} → ${folder ?? '根目录'}`)
+/** 移动一篇或多篇文档，或只在原位置换顺序。 */
+export async function moveDoc(id: string | string[], folder: string | null, level?: string[]) {
+  const ids = [id].flat()
+  await updateIndex(async ({ folders, order }) => {
+    if (folder && !folders.some((f) => f.id === folder)) throw new Error('文件夹不存在')
+    for (const d of ids) if (((await readMeta(d))?.folder ?? null) !== folder) await writeMeta(d, { folder: folder ?? undefined }, false)
+    return { folders, order: reorder(order, ids, level) }
+  })
+  log.info(`移动文档 ${ids.join('、')} → ${folder ?? '根目录'}`)
 }
 
 export async function renameDoc(id: string, title: string) {

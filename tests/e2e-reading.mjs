@@ -1,5 +1,5 @@
 // 端到端：阅读体验——偏好设置、双指放大、悬停预览、目录、阅读位置、图片放大。不需要任何模型服务。
-import { _electron as electron } from 'playwright-core'
+import { launch as launchApp } from './launch.mjs'
 import { createHash } from 'node:crypto'
 import { mkdirSync, mkdtempSync, writeFileSync, copyFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -34,7 +34,7 @@ writeFileSync(join(lib, 'doc2', 'in.md'), [...filler(3), rawTable, fencedTable, 
 writeFileSync(join(lib, 'doc2', 'document.json'), JSON.stringify({ title: 'Plain', stage: 'ready', updated: new Date(0).toISOString() }))
 writeFileSync(join(data, '.env'), `LIBRARY_DIR="${lib}"\n`)
 
-const app = await electron.launch({ args: ['.', `--user-data-dir=${data}`, '--disable-backgrounding-occluded-windows', '--disable-renderer-backgrounding', '--disable-background-timer-throttling'] })
+const app = await launchApp(data)
 const page = await app.firstWindow()
 const errors = []
 page.on('pageerror', (e) => errors.push(e.message))
@@ -74,12 +74,20 @@ const pinch = (selector, delta, times = 8) => page.evaluate(([selector, delta, t
   for (let i = 0; i < times; i++) el.dispatchEvent(new WheelEvent('wheel', { deltaY: delta, ctrlKey: true, clientX: r.x + r.width / 2, clientY: r.y + r.height / 3, bubbles: true, cancelable: true }))
 }, [selector, delta, times])
 const PREVIEW = '.yi-paper .overflow-auto'
+const PAIR = '.yi-paper .overflow-auto'
+const toc = page.locator('nav[aria-label="目录"]')
+const smart = () => app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].webContents.send('gesture:smartzoom'))
 const metrics = (selector) => page.evaluate((s) => { const el = document.querySelector(s); const p = el.querySelector('.reading p'); return { top: el.scrollTop, sw: el.scrollWidth, cw: el.clientWidth, lines: Math.round(p.offsetHeight / parseFloat(getComputedStyle(p).lineHeight)), font: parseFloat(getComputedStyle(p).fontSize), seen: p.getBoundingClientRect().width } }, selector)
 
 await open()
 await tab('预览')
 await shot('01-preview')
 
+// 三段互不依赖，PART=1 / 2 / 3 只跑其中一段（run-e2e.mjs 用它并行），不设则全跑
+const part = process.env.PART
+const runs = (n) => !part || part === n
+if (part && part !== '1') { await page.click('button[aria-label="目录"]'); await wait(500) } // 第 1 段结束时目录是固定展开的
+if (runs('1')) {
 // ── 悬停预览 ──
 await page.hover('a[data-footnote-ref]'); await wait(450)
 assert.match(await cardText(), /footnote body/)
@@ -132,7 +140,6 @@ assert.match(await page.locator('[data-flash]').innerText(), /footnote body/, '�
 
 // ── 目录 ──
 await page.evaluate((s) => (document.querySelector(s).scrollTop = 0), PREVIEW)
-const toc = page.locator('nav[aria-label="目录"]')
 const current = () => toc.locator('[aria-current]').innerText().then((t) => t.trim())
 // 默认不占版面：右缘一排短横线，指上去展开
 assert.equal(await toc.getByRole('button', { name: /^(?!打开目录$).+/ }).count(), 0)
@@ -163,7 +170,8 @@ await page.mouse.move((await page.evaluate(() => innerWidth)) - 2, pop.y + 40); 
 assert.equal(await toc.getByRole('button', { name: /^(?!打开目录$).+/ }).count(), 6, '挪到右缘不应收起')
 assert.equal(await current(), 'Method', '当前章节应高亮')
 await shot('05-rail-open')
-await page.mouse.move(400, 400); await wait(600)
+await page.mouse.move(400, 400) // 停留 400ms 后开始收，再滑 200ms
+await toc.getByRole('button', { name: /^(?!打开目录$).+/ }).first().waitFor({ state: 'detached', timeout: 1500 })
 assert.equal(await toc.getByRole('button', { name: /^(?!打开目录$).+/ }).count(), 0, '移开后收起')
 // 顶栏最右的按钮把目录固定在右侧
 const toggle = page.locator('button[aria-label="目录"]')
@@ -226,7 +234,6 @@ await cdp.send('Input.synthesizePinchGesture', { x: 100, y: 500, scaleFactor: 2,
 assert.equal(await page.evaluate(() => visualViewport.scale), 1, '在侧栏上捏合，窗口不应缩放')
 
 // ── 双指轻点两下（智能缩放）：放大指针下的段落，再来一次复原 ──
-const smart = () => app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].webContents.send('gesture:smartzoom'))
 const para = page.locator(PREVIEW + ' .reading p').first()
 await para.scrollIntoViewIfNeeded(); await para.hover()
 const s0 = await metrics(PREVIEW)
@@ -260,6 +267,9 @@ await shot('07-lightbox')
 await page.keyboard.press('Escape'); await wait(400)
 assert.equal(await page.locator('role=dialog').count(), 0)
 
+}
+
+if (runs('2')) {
 // ── 译文预览与翻译页 ──
 await page.click('button[aria-label="显示译文"]'); await wait(600)
 await page.evaluate((s) => (document.querySelector(s).scrollTop = 0), PREVIEW); await wait(300)
@@ -285,7 +295,6 @@ assert.match(await cardText(), /中文内容/, '译文栏显示译文注释')
 await shot('09-pair-footnote')
 await page.mouse.move(5, 5); await wait(400)
 assert((await toc.getByRole('button', { name: /^(?!打开目录$).+/ }).first().innerText()).includes('译·'), '翻译页目录用译文标题')
-const PAIR = '.yi-paper .overflow-auto'
 await page.evaluate((s) => (document.querySelector(s).scrollTop = 0), PAIR); await wait(300)
 const p0 = await metrics(PAIR)
 await pinch(PAIR, -8); await wait(500)
@@ -323,6 +332,9 @@ await wait(300)
 await shot('14-dark')
 await page.evaluate(() => { document.documentElement.classList.remove('dark'); localStorage.removeItem('yi.reading') })
 
+}
+
+if (runs('3')) {
 // ── 原文页右侧（阅读版式）与编辑页、窄窗口 ──
 await page.reload(); await open()
 await tab('编辑')
@@ -489,6 +501,7 @@ for (const mode of ['预览', '编辑', '原文', '翻译']) {
     await page.keyboard.press('Meta+0')
     await page.getByRole('button', { name: '恢复原大小' }).waitFor({ state: 'hidden' })
   }
+}
 }
 
 assert.deepEqual(errors, [])

@@ -23,6 +23,9 @@ protocol.registerSchemesAsPrivileged([{ scheme: 'yi-asset', privileges: { standa
 
 /** 用户看得见的主窗口。复核时另有渲染 PDF 的隐藏窗口，不能拿窗口总数来判断。 */
 let mainWindow: BrowserWindow | null = null
+/** 端到端测试用：窗口照常渲染，但完全透明、不抢焦点、不进程序坞。打包后的应用不认这个开关。 */
+const hidden = !app.isPackaged && !!process.env.YI_E2E_HIDDEN
+if (hidden) app.setActivationPolicy?.('accessory')
 
 function createWindow() {
   const win = new BrowserWindow({
@@ -34,9 +37,14 @@ function createWindow() {
     backgroundColor: nativeTheme.shouldUseDarkColors ? '#0f0f0f' : '#ffffff',
     titleBarStyle: 'hiddenInset',
     trafficLightPosition: { x: 16, y: 16 },
+    ...(hidden ? { show: false, opacity: 0 } : {}),
     webPreferences: { preload: join(__dirname, '../preload/index.js'), sandbox: true, contextIsolation: true }
   })
   mainWindow = win
+  if (hidden) {
+    win.setIgnoreMouseEvents(true)
+    win.showInactive()
+  }
   win.on('closed', () => (mainWindow = null))
   const wc = win.webContents
   // 上限锁在 1 时，系统的捏合手势传不到页面。放开后由页面拦下，只放大阅读区，窗口本身不缩放
@@ -178,10 +186,10 @@ function registerIpc() {
     atomicWrite(await docPath(id, file), content)
   )
   handle('library:createFolder', (_e, name: string, parent?: string) => createFolder(name, parent))
-  handle('library:moveFolder', (_e, id: string, parent: string | null) => moveFolder(id, parent))
+  handle('library:moveFolder', (_e, id: string, parent: string | null, order?: string[]) => moveFolder(id, parent, order))
   handle('library:renameFolder', (_e, id: string, name: string) => renameFolder(id, name))
   handle('library:removeFolder', (_e, id: string) => removeFolder(id))
-  handle('library:moveDoc', (_e, id: string, folder: string | null) => moveDoc(id, folder))
+  handle('library:moveDoc', (_e, id: string | string[], folder: string | null, order?: string[]) => moveDoc(id, folder, order))
   handle('library:rename', (_e, id: string, title: string) => renameDoc(id, title))
   handle('library:remove', async (_e, id: string) => { cancelLocationOcr(id); translator.cancelDoc(id, emitTranslate); await chat?.dispose(id); await convert.cancel(id); await trashDoc(id) }) // 在翻译或排队的先停掉，免得往已删的文件夹里写
   handle('library:reveal', async (_e, id: string) => shell.showItemInFolder(await docPath(id)))
@@ -241,7 +249,7 @@ app.whenReady().then(() => {
     }
   })
   // 打包版用 Info.plist 里的 icns；开发模式跑的是 Electron.app，需手动替换 Dock 图标
-  if (!app.isPackaged) app.dock?.setIcon(join(__dirname, '../../build/icon.png'))
+  if (!app.isPackaged && !hidden) app.dock?.setIcon(join(__dirname, '../../build/icon.png'))
   registerIpc()
   // 「自动翻译」打开时，转换完成后接着翻译（默认关闭）。
   convert.onReady((id, file) => void translator.start(id, file, emitTranslate).catch((e) => log.warn(`自动翻译未启动 ${id}: ${e instanceof Error ? e.message : e}`)))
@@ -256,7 +264,7 @@ app.whenReady().then(() => {
       `启动 Yi ${await appVersion()} | electron ${process.versions.electron} chrome ${process.versions.chrome} node ${process.versions.node} | ${process.platform}-${process.arch} | packaged=${app.isPackaged}`
     )
     log.info(`日志=${logPath()} userData=${app.getPath('userData')} 文档库=${settings.libraryDir}`)
-    log.info(`配置状态：datalabKey=${!!settings.datalabKey} pipeline=${!!settings.pipelineId} apiKey=${!!settings.apiKey} model=${settings.model} base=${settings.baseUrl} 语言=${settings.targetLanguage}`)
+    log.info(`配置状态：datalabKey=${!!settings.datalabKey} pipeline=${!!settings.pipelineId} agentKey=${!!settings.agentKey} agentModel=${settings.agentModel} agentBase=${settings.agentBaseUrl} 翻译模型=${settings.model || '沿用 Agent'} 语言=${settings.targetLanguage}`)
   })()
 })
 

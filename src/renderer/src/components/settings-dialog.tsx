@@ -142,8 +142,8 @@ export function SettingsDialog({ open, onOpenChange, locationRequest, onOcrReady
   const text = (k: 'pipelineId' | 'baseUrl' | 'model' | 'agentBaseUrl' | 'agentModel', placeholder?: string) => (
     <Input className="h-8 w-72" value={value[k]} placeholder={placeholder} onChange={(e) => set(k, e.target.value)} />
   )
-  const secret = (k: 'datalabKey' | 'apiKey' | 'agentKey', id: string) => (
-    <Input id={id} className="h-8 w-72" type="password" autoComplete="off" placeholder="未设置" value={value[k]} onChange={(e) => set(k, e.target.value)} />
+  const secret = (k: 'datalabKey' | 'apiKey' | 'agentKey', id: string, placeholder = '未设置') => (
+    <Input id={id} className="h-8 w-72" type="password" autoComplete="off" placeholder={placeholder} value={value[k]} onChange={(e) => set(k, e.target.value)} />
   )
   const copyDiagnostics = async () => {
     if (!info) return
@@ -168,7 +168,11 @@ export function SettingsDialog({ open, onOpenChange, locationRequest, onOcrReady
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent showCloseButton={false} className="h-[36rem] grid-rows-[minmax(0,1fr)] gap-0 overflow-hidden p-0 sm:max-w-[52rem]" aria-describedby={undefined}>
+      <DialogContent
+        showCloseButton={false}
+        // 正在改一条偏好时，Esc 只撤回这次修改，不关整个设置
+        onEscapeKeyDown={(e) => { if ((e.target as HTMLElement | null)?.closest?.('[data-own-escape]')) e.preventDefault() }}
+        className="h-[36rem] grid-rows-[minmax(0,1fr)] gap-0 overflow-hidden p-0 sm:max-w-[52rem]" aria-describedby={undefined}>
         <DialogTitle className="sr-only">设置</DialogTitle>
         <DialogDescription className="sr-only">外观、阅读、翻译、文档库、服务密钥与关于</DialogDescription>
         <Tabs value={section} onValueChange={(v) => setSection(v as Section)} orientation="vertical" className="h-full min-h-0 gap-0">
@@ -254,18 +258,20 @@ export function SettingsDialog({ open, onOpenChange, locationRequest, onOcrReady
                       onMode={(m) => set('markerMode', m)}
                       onPath={(p) => set('markerPath', p)}
                     />
-                    <Group title="模型" note="清洗与翻译使用，需要 OpenAI 兼容的接口。">
-                      <Row label="接口地址">{text('baseUrl', 'https://api.deepseek.com/v1')}</Row>
-                      <Row label="模型">{text('model')}</Row>
-                      <Row label="API Key" htmlFor="apiKey">{secret('apiKey', 'apiKey')}</Row>
+                    <Group title="Agent 模型" note="用于 Agent 复核和对话，需要 OpenAI 兼容的接口，并支持工具调用和图片输入。">
+                      <Row label="接口地址">{text('agentBaseUrl', 'https://api.deepseek.com/v1')}</Row>
+                      <Row label="模型">{text('agentModel', '例如 gpt-6.2-sol')}</Row>
+                      <Row label="API Key" htmlFor="agentKey">{secret('agentKey', 'agentKey')}</Row>
+                    </Group>
+                    <Group title="清洗与翻译模型（可选）" note="想用更快或更便宜的模型清洗和翻译时再填。留空的项沿用 Agent 模型。">
+                      <Row label="接口地址">{text('baseUrl', value.agentBaseUrl || '沿用 Agent 模型')}</Row>
+                      <Row label="模型">{text('model', value.agentModel || '沿用 Agent 模型')}</Row>
+                      <Row label="API Key" htmlFor="apiKey" hint="换了接口地址时，记得填对应的密钥。">{secret('apiKey', 'apiKey', '沿用 Agent 模型')}</Row>
+                    </Group>
+                    <Group title="清洗">
                       <Row label="每块清洗段落数" hint="模型输出被截断时调小。">
                         <Input type="number" min={1} className="h-8 w-20 text-right tabular-nums" value={value.chunkParagraphs} onChange={(e) => set('chunkParagraphs', Number(e.target.value))} />
                       </Row>
-                    </Group>
-                    <Group title="复核 Agent 模型" note="只用于清洗后的 Agent 复核，需要支持工具调用和图片输入。任一项留空则沿用上面的模型。">
-                      <Row label="接口地址" hint="留空沿用上面的">{text('agentBaseUrl', value.baseUrl)}</Row>
-                      <Row label="模型">{text('agentModel', '例如 gpt-6.2-sol')}</Row>
-                      <Row label="API Key" htmlFor="agentKey" hint="留空沿用上面的">{secret('agentKey', 'agentKey')}</Row>
                     </Group>
                     <p className="text-muted-foreground px-1 text-xs">密钥保存在本机用户目录（仅你可读），不会写入文档，也不会出现在日志里。</p>
                   </>

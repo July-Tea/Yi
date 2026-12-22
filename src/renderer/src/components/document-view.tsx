@@ -346,7 +346,7 @@ export function DocumentView({ doc, chat, chatSlot, onQuestions, onLocationSetti
           <Button size="icon" variant="outline" className={cn('size-7 [&_svg:not([class*=size-])]:size-3.5', outline && 'bg-accent')} aria-label="目录" aria-pressed={outline} onClick={() => setOutline((o) => !o)}><List /></Button>
         </div>
       </div>
-      <div className="relative flex min-h-0 flex-1">
+      <div className="relative flex min-h-0 flex-1 overflow-clip">
       <div className="relative min-h-0 min-w-0 flex-1">
         {find && (
           <FindBar

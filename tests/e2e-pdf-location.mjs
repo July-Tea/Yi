@@ -1,5 +1,5 @@
 // Use a Markdown-only extraction result. The PDF supplies all coordinates.
-import { _electron as electron } from 'playwright-core'
+import { launch as launchApp } from './launch.mjs'
 import { copyFileSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -24,7 +24,7 @@ if (withOcr) {
   copyFileSync(join(folder, 'in.md'), join(scan, 'in.md'))
   execFileSync('gs', ['-q', '-dBATCH', '-dNOPAUSE', '-sDEVICE=pdfimage24', '-r300', '-sOutputFile=' + join(scan, '00_original.pdf'), join(folder, '00_original.pdf')])
 }
-const app = await electron.launch({ args: ['.', '--user-data-dir=' + data] })
+const app = await launchApp(data)
 const page = await app.firstWindow()
 const errors = []
 page.on('pageerror', (error) => errors.push(error.message))

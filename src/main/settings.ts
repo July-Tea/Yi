@@ -11,7 +11,7 @@ import { join } from 'node:path'
 import type { Settings } from '@shared/types'
 import { logger, registerSecrets } from './log'
 import { parseEngine, parseMode } from './marker'
-import type { ModelConf } from './llm'
+import { DEFAULT_BASE_URL, normalizeModels } from './models'
 
 const log = logger('settings')
 
@@ -55,7 +55,7 @@ async function readEnv(path: string): Promise<Record<string, string>> {
 const defaults = (): Settings => ({
   datalabKey: '',
   pipelineId: '',
-  baseUrl: 'https://api.deepseek.com/v1',
+  baseUrl: '',
   model: '',
   apiKey: '',
   chunkParagraphs: 10,
@@ -104,15 +104,17 @@ export async function getSettings(): Promise<Settings> {
     else if (field === 'agentReview' || field === 'autoTranslate' || field === 'autoFile') out[field] = truthy(value)
     else (out[field] as string) = value
   }
+  // 旧的 .env 可能只写了 LLM 的密钥、没写地址，那时默认是 DeepSeek
+  if (env[KEYS.baseUrl] === undefined && out.apiKey) out.baseUrl = DEFAULT_BASE_URL
   registerSecrets(out.apiKey, out.datalabKey, out.agentKey)
-  return out
+  return normalizeModels(out)
 }
 
 const quote = (v: string | number) => '"' + String(v).replace(/\\/g, '\\\\').replace(/"/g, '\\"').replace(/\n/g, '\\n') + '"'
 
 /** 应用内「设置」保存：写入用户目录的 .env。 */
 export async function setSettings(value: Settings): Promise<Settings> {
-  const next: Settings = { ...defaults(), ...value, chunkParagraphs: Math.max(1, Math.floor(value.chunkParagraphs) || 10), extractEngine: parseEngine(value.extractEngine), markerMode: parseMode(value.markerMode), markerPath: (value.markerPath ?? '').trim(), concurrency: clampConcurrency(value.concurrency), extractConcurrency: clampConcurrency(value.extractConcurrency) }
+  const next: Settings = { ...defaults(), ...value, agentBaseUrl: value.agentBaseUrl.trim() || DEFAULT_BASE_URL, chunkParagraphs: Math.max(1, Math.floor(value.chunkParagraphs) || 10), extractEngine: parseEngine(value.extractEngine), markerMode: parseMode(value.markerMode), markerPath: (value.markerPath ?? '').trim(), concurrency: clampConcurrency(value.concurrency), extractConcurrency: clampConcurrency(value.extractConcurrency) }
   registerSecrets(next.apiKey, next.datalabKey, next.agentKey)
   const before = await getSettings()
   const changed = (Object.keys(next) as (keyof Settings)[]).filter((k) => next[k] !== before[k])
@@ -126,9 +128,4 @@ export async function setSettings(value: Settings): Promise<Settings> {
   await chmod(userEnv(), 0o600)
   fileEnv = null
   return next
-}
-
-/** 复核 Agent 用的模型：需支持工具调用和图片输入；各项留空则沿用主模型。 */
-export function agentOf(s: Settings): ModelConf {
-  return { model: s.agentModel.trim() || s.model, baseUrl: s.agentBaseUrl.trim() || s.baseUrl, apiKey: s.agentKey.trim() || s.apiKey }
 }

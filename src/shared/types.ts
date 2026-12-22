@@ -32,6 +32,7 @@ export interface Settings {
   markerMode: MarkerMode
   /** 自己装好的 marker_single 路径；留空用 Yi 安装的那份 */
   markerPath: string
+  /** 清洗与翻译的模型（可选）：留空的项沿用 Agent 模型 */
   baseUrl: string
   model: string
   apiKey: string
@@ -40,7 +41,7 @@ export interface Settings {
   chunkParagraphs: number
   libraryDir: string
   targetLanguage: string
-  /** 主管模型（可选）：小模型自检不过时接手，并承担视觉复核。接口地址与密钥留空则沿用「模型」的 */
+  /** Agent 模型（主配置）：复核与对话用，需支持工具调用和图片输入 */
   agentBaseUrl: string
   agentModel: string
   agentKey: string
@@ -66,6 +67,8 @@ export interface FolderRecord {
 export interface LibraryState {
   docs: DocRecord[]
   folders: FolderRecord[]
+  /** 手动排过的文档与文件夹 id；只有同一层里的先后有意义，没排过的不在里面 */
+  order: string[]
 }
 
 /** 从文首提取的文献信息（每项都有文内依据，缺的留空） */
@@ -304,9 +307,10 @@ export interface YiApi {
     list(): Promise<LibraryState>
     createFolder(name: string, parent?: string): Promise<string>
     renameFolder(id: string, name: string): Promise<void>
-    moveFolder(id: string, parent: string | null): Promise<void>
+    /** order：移动后目标位置里同类各项的完整顺序；不给则按没排过处理 */
+    moveFolder(id: string, parent: string | null, order?: string[]): Promise<void>
     removeFolder(id: string): Promise<void>
-    moveDoc(id: string, folder: string | null): Promise<void>
+    moveDoc(id: string | string[], folder: string | null, order?: string[]): Promise<void>
     read(id: string, file: string): Promise<string>
     readPdf(id: string): Promise<Uint8Array>
     write(id: string, file: string, content: string): Promise<void>

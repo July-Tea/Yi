@@ -1,6 +1,6 @@
 // 端到端：Agent 对话、偏好、复核疑问、对话记录落盘、从手改学习。
 // 第一部分不需要模型服务；设置环境变量 LIVE_CHAT=1 时再用项目 .env 里的模型实测（只发送下面自造的文稿）。
-import { _electron as electron } from 'playwright-core'
+import { launch as launchApp } from './launch.mjs'
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -47,7 +47,7 @@ if (live) {
 writeFileSync(join(data, '.env'), Object.entries(env).map(([k, v]) => `${k}="${v}"`).join('\n'))
 
 // 开发模式会读项目根目录的 .env；不实测模型时显式清空密钥，模拟「没配模型」
-const launch = () => electron.launch({ args: ['.', `--user-data-dir=${data}`], env: { ...process.env, ...(live ? {} : { LLM_API_KEY: '', AGENT_API_KEY: '' }) } })
+const launch = () => launchApp(data, { ...(live ? {} : { LLM_API_KEY: '', AGENT_API_KEY: '' }) })
 let app = await launch()
 let page = await app.firstWindow()
 const errors = []
@@ -133,6 +133,17 @@ await panel().waitFor({ state: 'hidden' })
 await chatToggle.click()
 await panel().waitFor()
 assert.ok(Math.abs((await panel().boundingBox()).width - resizedWidth) <= 1, '重新打开侧栏会恢复已记住的宽度')
+// 完全收起、卸载之后再打开，宽度也要回来
+await chatToggle.click()
+await panel().waitFor({ state: 'detached' })
+await chatToggle.click()
+await panel().waitFor(); await wait(400)
+assert.ok(Math.abs((await panel().boundingBox()).width - resizedWidth) <= 1, '收起停稳后再打开会恢复宽度')
+// 滑到一半反复点：最后停在开着，宽度不变
+for (let i = 0; i < 4; i++) { await chatToggle.click(); await wait(60) }
+await wait(400)
+assert.ok(Math.abs((await panel().boundingBox()).width - resizedWidth) <= 1, '连点之后宽度不变')
+assert.ok(Math.abs((await panel().boundingBox()).x + resizedWidth - (await page.evaluate(() => innerWidth))) <= 1, '连点之后贴着窗口右边')
 await chatToggle.hover()
 assert.equal(await page.getByRole('tooltip').count(), 0)
 const sendButton = panel().getByRole('button', { name: '新对话' })
@@ -143,6 +154,9 @@ await page.getByText('设置', { exact: true }).first().click(); await wait(400)
 await page.getByRole('tab', { name: '偏好' }).click()
 await page.getByText('还没有保存的偏好').waitFor()
 const add = page.getByRole('textbox', { name: '新增偏好' })
+await page.screenshot({ path: join(data, 'prefs-empty.png') })
+await page.getByRole('button', { name: '人名保留英文，不翻译' }).click()
+assert.equal(await add.inputValue(), '人名保留英文，不翻译', '点例子填进输入框，不直接保存')
 await add.fill('目录一律删掉'); await add.press('Enter'); await wait(400)
 const rows = page.getByRole('textbox', { name: /第 \d+ 条偏好的内容/ })
 await rows.first().waitFor()
@@ -158,6 +172,14 @@ await row.fill('目录和图目录一律删掉'); await row.blur(); await wait(4
 assert.equal(prefs()[0].text, '目录和图目录一律删掉')
 await page.getByRole('switch', { name: '启用第 1 条偏好' }).click(); await wait(300)
 assert.equal(prefs()[0].enabled, false)
+await row.fill('不要这次修改'); await row.press('Escape'); await wait(300)
+assert.equal(await row.inputValue(), '目录和图目录一律删掉', 'Esc 撤回修改，设置仍开着')
+assert.equal(prefs()[0].text, '目录和图目录一律删掉')
+await page.screenshot({ path: join(data, 'prefs-list.png') })
+await page.getByRole('button', { name: '删除' }).first().click(); await wait(300)
+assert.equal(prefs().length, 1)
+await page.getByRole('button', { name: '撤销', exact: true }).click(); await wait(300)
+assert.deepEqual(prefs().map((p) => [p.text, p.enabled]), [[long, true], ['目录和图目录一律删掉', false]], '撤销删除后仍是停用状态')
 await page.getByRole('button', { name: '删除' }).first().click(); await wait(300)
 await page.getByRole('button', { name: '删除' }).first().click(); await wait(300)
 assert.equal(prefs().length, 0)
@@ -167,7 +189,7 @@ await page.keyboard.press('Escape'); await wait(300)
 if (!live) {
   await panel().locator('textarea').fill('把标题改一下')
   await panel().getByRole('button', { name: '发送' }).click()
-  await panel().getByText('请先在设置中配置复核模型').waitFor()
+  await panel().getByText('请先在设置中配置 Agent 模型').waitFor()
   assert.equal(await panel().getByRole('button', { name: '发送' }).count(), 1, '出错后恢复成可发送')
   await wait(700)
   assert.equal(JSON.parse(readFileSync(join(folder, 'chat.json'), 'utf8')).length, 2, '出错的这一轮也记下了')
@@ -180,7 +202,7 @@ await panel().getByText('你相对复核结果手改了 3 处').waitFor({ timeou
 const learnBtn = panel().getByRole('button', { name: '学习', exact: true })
 if (!live) {
   await learnBtn.click()
-  await panel().getByText('请先在设置中配置复核模型').waitFor()
+  await panel().getByText('请先在设置中配置 Agent 模型').waitFor()
   assert.equal(readFileSync(join(lib, 'doc2', 'review-baseline.txt'), 'utf8').includes('Fig. 1.'), true, '学习失败时基线不动，下次还能学')
 }
 

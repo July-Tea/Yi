@@ -28,7 +28,7 @@ step('检查 .env')
 const envPath = join(root, '.env')
 if (!existsSync(envPath)) fail('找不到 .env。请先 `cp .env.example .env` 并填写密钥。')
 const env = parse(readFileSync(envPath, 'utf8'))
-const required = ['DATALAB_API_KEY', 'DATALAB_PIPELINE_ID', 'LLM_BASE_URL', 'LLM_MODEL', 'LLM_API_KEY']
+const required = ['DATALAB_API_KEY', 'DATALAB_PIPELINE_ID', 'AGENT_MODEL', 'AGENT_API_KEY']
 // 版本号以 .env 的 APP_VERSION 为准，同步到 package.json（打包进 Info.plist）
 const version = env.APP_VERSION?.trim()
 if (!version) fail('.env 缺少 APP_VERSION，例如 APP_VERSION="2.0.0"')
@@ -41,7 +41,7 @@ if (pkg.version !== version) {
   console.log(`  package.json 版本 → ${version}`)
 }
 console.log(`  版本 ${version}`)
-const missing = required.filter((k) => !env[k]?.trim())
+const missing = required.filter((k) => !env[k]?.trim() && !env[k.replace('AGENT_', 'LLM_')]?.trim()) // 旧配置只写了 LLM_* 也能用
 console.log(missing.length ? `  ⚠ 以下配置为空（可稍后在应用「设置」中补）：${missing.join(', ')}` : '  配置完整（不显示值）')
 
 // 2. 构建与打包

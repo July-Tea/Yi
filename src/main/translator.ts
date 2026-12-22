@@ -4,6 +4,8 @@ import { readFile } from 'node:fs/promises'
 import type { PairRow, PairState, TranslateEvent } from '@shared/types'
 import { atomicWrite, docPath } from './library'
 import { buildRows, pairFiles, restoreMathDelimiters, toRecord, toTranslatedMarkdown, validateTranslation, type PairRecord } from './pairing'
+import { configured, type ModelConf } from './llm'
+import { workerOf } from './models'
 import { getSettings } from './settings'
 import { docLogger } from './doclog'
 import { ms } from './log'
@@ -76,14 +78,14 @@ async function persist(id: string, file: string, rows: PairRow[], language: stri
 export async function saveRow(id: string, file: string, index: number, text: string) {
   if (jobs.has(key(id, file))) throw new Error('翻译进行中，请先取消再编辑')
   docLogger(id, 'translate').info(`手动编辑第 ${index + 1} 段译文（${text.length} 字符）`)
-  const settings = await getSettings()
+  const { model } = workerOf(await getSettings())
   const { rows, language } = await load(id, file)
   const row = rows[index]
   if (!row || row.verbatim) throw new Error('该段落不可编辑')
   row.translation = text
   row.status = 'done'
   row.manual = true
-  await persist(id, file, rows, language, settings.model)
+  await persist(id, file, rows, language, model)
 }
 
 /** 一批一起停：先把排队的清掉，再停进行中的；中间不会有空出的名额被排队的补上。 */
@@ -123,13 +125,13 @@ export async function start(id: string, file: string, emit: (e: TranslateEvent) 
   // 先占位再读文件：读取期间再来的请求看到的就是「已在翻译」，不会重复开工
   const controller = new AbortController()
   jobs.set(k, controller)
-  let settings: Awaited<ReturnType<typeof getSettings>>
+  let conf: ModelConf
   let rows: PairRow[]
   let language: string
   let todo: PairRow[]
   try {
-    settings = await getSettings()
-    if (!settings.apiKey || !settings.baseUrl || !settings.model) throw new Error('请先在设置中填写模型接口、模型与 API Key')
+    conf = workerOf(await getSettings())
+    if (!configured(conf)) throw new Error('请先在设置中填写模型接口、模型与 API Key')
     ;({ rows, language } = await load(id, file))
     todo = rows.filter((r) => !r.verbatim && (indices ? indices.includes(r.index) : r.status !== 'done'))
     if (!todo.length) docLogger(id, 'translate').info('没有需要翻译的段落')
@@ -145,13 +147,13 @@ export async function start(id: string, file: string, emit: (e: TranslateEvent) 
 
   const dlog = docLogger(id, 'translate')
   const t0 = performance.now()
-  dlog.info(`开始翻译 ${file}：待译 ${todo.length}/${rows.filter((r) => !r.verbatim).length} 段（${indices ? '指定段落 ' + indices.join(',') : '全部未译'}），语言=${language} 模型=${settings.model}`)
+  dlog.info(`开始翻译 ${file}：待译 ${todo.length}/${rows.filter((r) => !r.verbatim).length} 段（${indices ? '指定段落 ' + indices.join(',') : '全部未译'}），语言=${language} 模型=${conf.model}`)
   const { signal } = controller
   const system = SYSTEM(language) + (await preferencePrompt().catch(() => ''))
-  const client = new OpenAI({ apiKey: settings.apiKey, baseURL: settings.baseUrl, maxRetries: 0, timeout: 180_000 })
+  const client = new OpenAI({ apiKey: conf.apiKey, baseURL: conf.baseUrl, maxRetries: 0, timeout: 180_000 })
   const extra: Record<string, unknown> = {}
   try {
-    if (new URL(settings.baseUrl).hostname === 'api.deepseek.com') extra.thinking = { type: 'disabled' }
+    if (new URL(conf.baseUrl).hostname === 'api.deepseek.com') extra.thinking = { type: 'disabled' }
   } catch {
     /* 非法地址交给请求报错 */
   }
@@ -163,7 +165,7 @@ export async function start(id: string, file: string, emit: (e: TranslateEvent) 
   let saveError: string | undefined // 每次落盘都写全量，后一次成功即可补回
   const save = () =>
     (writing = writing
-      .then(() => persist(id, file, rows, language, settings.model))
+      .then(() => persist(id, file, rows, language, conf.model))
       .then(() => {
         saveError = undefined
       })
@@ -182,7 +184,7 @@ export async function start(id: string, file: string, emit: (e: TranslateEvent) 
       try {
         const response = await client.chat.completions.create(
           {
-            model: settings.model,
+            model: conf.model,
             messages: [
               { role: 'system', content: system },
               { role: 'user', content: JSON.stringify(retryNote ? { source_markdown: row.source, retry_note: retryNote } : { source_markdown: row.source }) }

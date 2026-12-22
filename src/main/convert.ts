@@ -17,7 +17,8 @@ import { Llm, configured } from './llm'
 import { localizeImageLinks } from './markup'
 import { PdfPages } from './pdfpages'
 import type { AgentStat, Pending } from './agent/review'
-import { agentOf, getSettings, markerHome } from './settings'
+import { agentOf, workerOf } from './models'
+import { getSettings, markerHome } from './settings'
 import { preferencePrompt } from './memory'
 import { writeBaseline } from './baseline'
 import { clearChunkCache, extractWithMarker, hasLlama, needsLlama, resolveBinary } from './marker'
@@ -169,7 +170,7 @@ export async function retry(id: string, emit: Emit) {
 /** 只重新复核：在当前整理稿上再跑一遍 Agent。 */
 export async function review(id: string, emit: Emit) {
   if (isActive(id)) return
-  if (!configured(agentOf(await getSettings()))) throw new Error('请先在设置中配置复核模型')
+  if (!configured(agentOf(await getSettings()))) throw new Error('请先在设置中配置 Agent 模型')
   docLogger(id, 'convert').info('重新复核')
   await writeMeta(id, { stage: 'queued', reviewing: true, error: undefined })
   enqueue(id, emit, true)
@@ -229,7 +230,7 @@ async function runExtract(job: ConvertJob): Promise<boolean> {
     const pdf = join(folder, '00_original.pdf')
     const reviewer = agentOf(settings)
 
-    dlog.info(`开始 | 模型=${settings.model} 复核=${settings.agentReview ? reviewer.model : '关'} 分块=${settings.chunkParagraphs} 引擎=${settings.extractEngine}${settings.extractEngine === 'marker' ? '/' + settings.markerMode : ''} pipeline=${!!settings.pipelineId} keys(datalab=${!!settings.datalabKey},model=${!!settings.apiKey})`)
+    dlog.info(`开始 | 模型=${workerOf(settings).model} 复核=${settings.agentReview ? reviewer.model : '关'} 分块=${settings.chunkParagraphs} 引擎=${settings.extractEngine}${settings.extractEngine === 'marker' ? '/' + settings.markerMode : ''} pipeline=${!!settings.pipelineId} keys(datalab=${!!settings.datalabKey},model=${!!workerOf(settings).apiKey})`)
     const local = settings.extractEngine === 'marker'
     // 均衡/高精度要靠 llama.cpp；没装时 Marker 会悄悄退回快速模式（不提取插图），这里明确说出来
     const noLlama = local && needsLlama(settings.markerMode) && !(await hasLlama())
@@ -294,7 +295,7 @@ async function runClean(job: ConvertJob): Promise<boolean> {
     const tClean = performance.now()
     const partial = (ctx.partial = join(folder, `${stem}_cleaned.partial.md`))
     const cleaner = new MarkdownCleaner({
-      worker: { baseUrl: settings.baseUrl, model: settings.model, apiKey: settings.apiKey },
+      worker: workerOf(settings),
       chunkParagraphs: settings.chunkParagraphs,
       preferences: await preferencePrompt(),
       cacheDir: join(folder, '.ai-cache'),
@@ -327,7 +328,7 @@ async function runFinish(job: ConvertJob): Promise<boolean> {
     const { folder, stem, raw, settings, partial } = ctx
     let result = ctx.result
     if (!folder || stem === undefined || raw === undefined || result === undefined || !settings || !partial) throw new Error('缺少整理结果，无法复核')
-    const worker = { baseUrl: settings.baseUrl, model: settings.model, apiKey: settings.apiKey }
+    const worker = workerOf(settings)
     const reviewer = agentOf(settings)
 
     // Agent 复核：并行分段处理，再终审全篇；出任何问题都不影响文档。

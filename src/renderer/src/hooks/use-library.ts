@@ -1,21 +1,30 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { toast } from 'sonner'
-import type { ConvertEvent, DocRecord, FolderRecord } from '@shared/types'
+import type { ConvertEvent, LibraryState } from '@shared/types'
 
 /** 文档库列表 + 转换进度的单一数据源。 */
 export function useLibrary() {
-  const [docs, setDocs] = useState<DocRecord[]>([])
-  const [folders, setFolders] = useState<FolderRecord[]>([])
+  const [library, setLibrary] = useState<LibraryState>({ docs: [], folders: [], order: [] })
   const [progress, setProgress] = useState<Record<string, ConvertEvent>>({})
   const [loaded, setLoaded] = useState(false)
   const timer = useRef<number>(undefined)
+  const edits = useRef(0)
+  const pending = useRef(0)
 
   const refresh = useCallback(async () => {
+    const seen = edits.current
     const state = await window.yi.library.list()
-    setDocs(state.docs)
-    setFolders(state.folders)
+    if (seen !== edits.current || pending.current) return // 读的时候又拖了一下：以那次存完后的刷新为准
+    setLibrary(state)
     setLoaded(true)
   }, [])
+  /** 先改界面再存盘，松手就到位；存不成时刷新会把界面恢复成磁盘上的样子。 */
+  const edit = useCallback(async (change: (s: LibraryState) => LibraryState, save: () => Promise<void>) => {
+    edits.current++
+    pending.current++
+    setLibrary(change)
+    try { await save() } finally { pending.current--; void refresh() }
+  }, [refresh])
 
   useEffect(() => {
     void refresh()
@@ -45,5 +54,5 @@ export function useLibrary() {
     return () => { offTranslate(); offConvert() }
   }, [refresh])
 
-  return { docs, folders, progress, loaded, refresh }
+  return { ...library, progress, loaded, refresh, edit }
 }

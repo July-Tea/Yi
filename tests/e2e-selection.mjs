@@ -1,5 +1,5 @@
 // 端到端：跨段选择、全选、键盘与输入法、剪贴板、段首段尾合并，逐页面验证。不需要任何模型服务。
-import { _electron as electron } from 'playwright-core'
+import { launch as launchApp } from './launch.mjs'
 import { createHash } from 'node:crypto'
 import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -20,12 +20,19 @@ writeFileSync(join(folder, 'in.yi.json'), JSON.stringify({ language: '简体中�
 copyFileSync(new URL('./fixtures/sample.pdf', import.meta.url), join(folder, '00_original.pdf'))
 writeFileSync(join(data, '.env'), `LIBRARY_DIR="${lib}"\n`)
 
-const app = await electron.launch({ args: ['.', `--user-data-dir=${data}`, '--disable-backgrounding-occluded-windows', '--disable-renderer-backgrounding', '--disable-background-timer-throttling'] })
+const app = await launchApp(data)
 const page = await app.firstWindow()
 const errors = []
 page.on('pageerror', (e) => errors.push(e.message))
 const cdp = await page.context().newCDPSession(page)
 
+// 记下最后一次操作的时刻：离它够久，自动保存就已落盘，不必再等
+let lastInput = Date.now()
+for (const [device, names] of [[page.keyboard, ['press', 'type', 'down', 'up', 'insertText']], [page.mouse, ['down', 'up', 'click']]])
+  for (const name of names) {
+    const original = device[name].bind(device)
+    device[name] = async (...args) => { try { return await original(...args) } finally { lastInput = Date.now() } }
+  }
 const wait = (n = 150) => page.waitForTimeout(n)
 const file = () => readFileSync(join(folder, 'in.md'), 'utf8')
 const saved = () => wait(1100)
@@ -39,7 +46,7 @@ const clipboard = (text) => app.evaluate(({ clipboard }, t) => (t === undefined 
 const pre = (n) => page.locator(`pre[data-pre="${n}"]`)
 
 async function open(tab, content = ORIGINAL) {
-  await wait(900) // 上一项的自动保存先落盘，免得盖掉这次写入的内容
+  await wait(Math.max(0, 900 - (Date.now() - lastInput))) // 上一项的自动保存先落盘，免得盖掉这次写入的内容
   writeFileSync(join(folder, 'in.md'), content)
   await page.reload()
   await page.click('[data-sidebar="menu-button"]:has-text("Probe")')
@@ -70,7 +77,12 @@ const SPAN = 'paragraph has **bold** words.\n\nThird'
 const makeSpan = async () => { await drag(1, 7, 2, 5); assert.equal(await picked(), SPAN) }
 const replaced = (insert) => doc(B[0], `Second ${insert}${B[2].slice(5)}`, ...B.slice(3))
 let count = 0
+// SHARD=2/3 只跑第 2 片。会读写系统剪贴板的项都归第 1 片，几片同时跑也不会互相覆盖
+const [shard, shards] = (process.env.SHARD ?? '1/1').split('/').map(Number)
+let turn = 0
+const mine = (fn) => shards === 1 || (/clipboard|Meta\+[cxv]'/.test(fn.toString()) ? shard === 1 : (turn++ % (shards - 1)) + 2 === shard)
 async function test(name, fn) {
+  if (!mine(fn)) return
   try {
     await fn()
     assert.deepEqual(errors, [], '页面报错')

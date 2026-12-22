@@ -1,16 +1,19 @@
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
+import { flushSync } from 'react-dom'
 import { AnimatePresence, motion } from 'motion/react'
 import { useDropzone } from 'react-dropzone'
 import { FileDown, FileUp, KeyRound, MessageSquare } from 'lucide-react'
 import { usePanelRef } from 'react-resizable-panels'
 import { toast } from 'sonner'
 import type { DocRecord, FolderRecord } from '@shared/types'
-import { AppSidebar } from '@/components/app-sidebar'
+import { AppSidebar, SidebarToggle } from '@/components/app-sidebar'
 import { ConvertStatus } from '@/components/convert-status'
 import { DeleteDialog, DeleteFolderDialog, NameDialog, type NameRequest } from '@/components/doc-dialogs'
 import { DocumentView } from '@/components/document-view'
 import { useReadingKeys } from '@/hooks/use-reading-keys'
 import { Button } from '@/components/ui/button'
+import { slide } from '@/lib/slide'
+import { reorder } from '@shared/tree'
 import { cn } from '@/lib/utils'
 import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from '@/components/ui/resizable'
 import { SidebarProvider } from '@/components/ui/sidebar'
@@ -27,19 +30,10 @@ const CHAT_MIN = 240
 const CHAT_MAX = 720
 const savedChatWidth = () => Math.min(CHAT_MAX, Math.max(CHAT_MIN, Number(localStorage.getItem(CHAT_WIDTH_KEY)) || 352))
 
-let widthTimer = 0
-/** 拖动侧栏时每帧都会触发，停手后再写一次。 */
-let widthPending: number | null = null
-const writeWidth = () => { window.clearTimeout(widthTimer); if (widthPending !== null) localStorage.setItem(SIDEBAR_KEY, String(widthPending)); widthPending = null }
-const saveWidth = (px: number) => {
-  widthPending = px
-  window.clearTimeout(widthTimer)
-  widthTimer = window.setTimeout(writeWidth, 80)
-}
-window.addEventListener('pagehide', writeWidth)
+const SIDEBAR_OPEN_KEY = 'yi.sidebar.open'
 
 export default function App() {
-  const { docs, folders, progress, refresh } = useLibrary()
+  const { docs, folders, order, progress, refresh, edit } = useLibrary()
   const [activeId, setActiveId] = useState<string | null>(null)
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [locationRequest, setLocationRequest] = useState(0)
@@ -56,6 +50,44 @@ export default function App() {
   useEffect(() => localStorage.setItem('yi.chat', String(chat)), [chat])
   const [chatSlot, setChatSlot] = useState<HTMLElement | null>(null)
   const chatPanel = usePanelRef()
+  // 这一栏一直在，收起时宽 0；里面的对话滑出窗口后才卸载
+  const [chatMounted, setChatMounted] = useState(chat)
+  const chatBox = useRef<HTMLDivElement>(null)
+  const chatRun = useRef<Animation | null>(null)
+  const showChat = (open: boolean) => {
+    const box = chatBox.current
+    const panel = chatPanel.current
+    if (!box || !panel) return
+    // 滑到一半又点：从眼下的位置接着滑
+    const seen = box.getBoundingClientRect().left
+    chatRun.current?.cancel()
+    if (!open) box.style.width = `${box.offsetWidth}px`
+    flushSync(() => { setChat(open); if (open) setChatMounted(true) })
+    const width = open ? savedChatWidth() : 0
+    if (open) { panel.resize(width); box.style.width = '' } else panel.collapse()
+    // 新宽度要等这次点击处理完才落到版面上，这里量不到，直接算停稳后的位置
+    const run = chatRun.current = slide(box, seen - (window.innerWidth - width))
+    if (open) return
+    if (run) run.onfinish = () => setChatMounted(false)
+    else setChatMounted(false)
+  }
+  const [sidebarOpen, setSidebarOpen] = useState(() => localStorage.getItem(SIDEBAR_OPEN_KEY) !== 'false')
+  useEffect(() => localStorage.setItem(SIDEBAR_OPEN_KEY, String(sidebarOpen)), [sidebarOpen])
+  const [sidebarStart] = useState(() => (sidebarOpen ? savedWidth() : 0))
+  const sidebarPanel = usePanelRef()
+  const mainPanel = useRef<HTMLDivElement>(null)
+  /** 排版变好以后，让正文整块滑过去盖住（或让出）侧边栏。开合状态由面板的 onResize 回报，拖到底收起也走那里。 */
+  const showSidebar = useCallback((open: boolean) => {
+    const panel = sidebarPanel.current
+    if (!panel || open !== panel.isCollapsed()) return
+    const width = open ? savedWidth() : panel.getSize().inPixels
+    if (open) panel.resize(width)
+    else {
+      flushSync(() => setSidebarOpen(false)) // 先把侧边栏内容定在原宽，否则条目的布局动画会从 0 宽算起、被压扁
+      panel.collapse()
+    }
+    slide(mainPanel.current, open ? -width : width)
+  }, [sidebarPanel])
   // 复核时拿不准的处数；在对话里处理掉后先用本地的数，库列表刷新后再以它为准
   const [asked, setAsked] = useState<number | undefined>()
   useReadingKeys(useCallback(() => setSettingsOpen(true), []))
@@ -74,7 +106,7 @@ export default function App() {
   useEffect(() => {
     void window.yi.settings.get().then(async (s) => {
       const extractor = s.extractEngine === 'marker' ? (await window.yi.marker.status({ version: false })).installed : !!(s.datalabKey && s.pipelineId)
-      setConfigured(extractor && !!s.apiKey)
+      setConfigured(extractor && !!s.agentKey)
     })
   }, [settingsOpen])
   // 转换完成时若用户正停留在该文档，则刷新为可阅读状态；不抢走用户当前所在文档。
@@ -94,8 +126,8 @@ export default function App() {
       setSettingsOpen(true)
       return
     }
-    if (!s.apiKey) {
-      toast.error('请先在设置中填写模型密钥')
+    if (!s.agentKey) {
+      toast.error('请先在设置中填写 Agent 模型的密钥')
       setSettingsOpen(true)
       return
     }
@@ -107,8 +139,18 @@ export default function App() {
   }, [refresh])
 
   const fail = (e: unknown) => toast.error('操作失败', { description: String(e instanceof Error ? e.message : e).replace(/^Error invoking remote method '[^']+': Error: /, '') })
-  const moveDocs = async (list: DocRecord[], folder: string | null) => { try { for (const d of list) await window.yi.library.moveDoc(d.id, folder) } catch (e) { fail(e) } void refresh() }
-  const moveFolder = async (f: FolderRecord, parent: string | null) => { try { await window.yi.library.moveFolder(f.id, parent); void refresh() } catch (e) { fail(e) } }
+  const moveDocs = (list: DocRecord[], folder: string | null, level?: string[]) => {
+    const ids = list.map((d) => d.id)
+    return edit(
+      (s) => ({ ...s, docs: s.docs.map((d) => (ids.includes(d.id) ? { ...d, folder: folder ?? undefined } : d)), order: reorder(s.order, ids, level) }),
+      () => window.yi.library.moveDoc(ids, folder, level)
+    ).catch(fail)
+  }
+  const moveFolder = (f: FolderRecord, parent: string | null, level?: string[]) =>
+    edit(
+      (s) => ({ ...s, folders: s.folders.map((x) => (x.id === f.id ? { ...x, parent: parent ?? undefined } : x)), order: reorder(s.order, [f.id], level) }),
+      () => window.yi.library.moveFolder(f.id, parent, level)
+    ).catch(fail)
   const reviewDocs = async (list: DocRecord[]) => {
     // 正开着这篇时先收起编辑器，让没落盘的修改写完再开始复核。
     const open = list.some((d) => d.id === activeId) ? activeId : null
@@ -119,8 +161,8 @@ export default function App() {
   }
   const translateDocs = async (list: DocRecord[]) => {
     const s = await window.yi.settings.get()
-    if (!s.apiKey) {
-      toast.error('请先在设置中填写模型密钥')
+    if (!s.agentKey) {
+      toast.error('请先在设置中填写 Agent 模型的密钥')
       setSettingsOpen(true)
       return
     }
@@ -141,7 +183,7 @@ export default function App() {
       onSubmit: async (name) => {
         try {
           const id = await window.yi.library.createFolder(name, parent)
-          for (const d of forDocs ?? []) await window.yi.library.moveDoc(d.id, id)
+          if (forDocs?.length) await window.yi.library.moveDoc(forDocs.map((d) => d.id), id)
           setNameRequest(null); void refresh()
         } catch (e) { fail(e) }
       }
@@ -168,22 +210,29 @@ export default function App() {
   })
 
   return (
-    <SidebarProvider className="h-svh">
-      <ResizablePanelGroup orientation="horizontal">
-      <ResizablePanel id="sidebar" defaultSize={savedWidth()} minSize={SIDEBAR_MIN} maxSize={SIDEBAR_MAX} groupResizeBehavior="preserve-pixel-size" onResize={(size) => saveWidth(Math.round(size.inPixels))}>
+    <SidebarProvider className="h-svh" open={sidebarOpen} onOpenChange={showSidebar}>
+      <ResizablePanelGroup orientation="horizontal" onLayoutChanged={(_layout, { isUserInteraction }) => {
+        const width = Math.round(sidebarPanel.current?.getSize().inPixels ?? 0)
+        if (isUserInteraction && width) localStorage.setItem(SIDEBAR_KEY, String(width))
+      }}>
+      <ResizablePanel id="sidebar" panelRef={sidebarPanel} defaultSize={sidebarStart} minSize={SIDEBAR_MIN} maxSize={SIDEBAR_MAX} collapsible collapsedSize={0} groupResizeBehavior="preserve-pixel-size" onResize={(size) => setSidebarOpen(size.inPixels > 0)} style={{ overflow: sidebarOpen ? 'hidden' : 'visible' }}>
+      {/* 收起后保持原宽留在正文底下，等正文盖过来再隐藏 */}
+      <div inert={!sidebarOpen} className={cn('isolate h-full', !sidebarOpen && 'invisible [transition:visibility_0s_200ms]')} style={{ minWidth: SIDEBAR_MIN, width: sidebarOpen ? undefined : savedWidth() }}>
       <AppSidebar
-        docs={docs} folders={folders} activeId={activeId} onSelect={setActiveId} onImportPdf={importPdf} onImportMarkdown={importMarkdown}
+        docs={docs} folders={folders} order={order} activeId={activeId} onSelect={setActiveId} onImportPdf={importPdf} onImportMarkdown={importMarkdown}
         onOpenSettings={() => setSettingsOpen(true)} onRename={renameDoc} onDelete={setDeleting} onReview={reviewDocs} onTranslate={translateDocs} onStopTranslate={stopTranslate} onDismissReview={dismissReview}
         onMoveDocs={moveDocs} onMoveFolder={moveFolder} onCreateFolder={createFolder} onRenameFolder={renameFolder} onDeleteFolder={setDeletingFolder}
       />
+      </div>
       </ResizablePanel>
-      <ResizableHandle />
-      <ResizablePanel id="main" minSize={480}>
+      <ResizableHandle aria-label="调整侧边栏宽度" className={cn(!sidebarOpen && 'bg-transparent')} />
+      <ResizablePanel id="main" elementRef={mainPanel} minSize={480}>
       <div {...getRootProps()} className="bg-background relative flex h-full min-w-0 flex-col overflow-hidden">
-        <header className="flex h-11 shrink-0 items-center gap-2 border-b px-3 select-none [-webkit-app-region:drag]">
+        <header className={cn('flex h-11 shrink-0 items-center gap-2 border-b px-3 select-none [-webkit-app-region:drag]', !sidebarOpen && 'pl-20')}>
+          {!sidebarOpen && <SidebarToggle />}
           <h1 className="truncate text-sm font-medium">{active?.title ?? 'Yi'}</h1>
           {viewing && (
-            <Button size="icon" variant="ghost" className={cn('relative ml-auto size-8 [-webkit-app-region:no-drag]', chat && 'bg-accent')} aria-label="Agent 对话" aria-pressed={chat} onClick={() => setChat((c) => !c)}>
+            <Button size="icon" variant="ghost" className={cn('relative ml-auto size-8 [-webkit-app-region:no-drag]', chat && 'bg-accent')} aria-label="Agent 对话" aria-pressed={chat} onClick={() => showChat(!chat)}>
               <MessageSquare />
               {questions > 0 && !chat && <span className="bg-primary absolute top-1 right-1 size-2 rounded-full" />}
             </Button>
@@ -191,9 +240,10 @@ export default function App() {
         </header>
         <div className="flex min-h-0 flex-1">
         <ResizablePanelGroup orientation="horizontal" onLayoutChanged={(_layout, { isUserInteraction }) => {
-          if (isUserInteraction && chatPanel.current) {
-            localStorage.setItem(CHAT_WIDTH_KEY, String(Math.round(chatPanel.current.getSize().inPixels)))
-          }
+          if (!isUserInteraction || !chatPanel.current) return
+          const width = Math.round(chatPanel.current.getSize().inPixels)
+          if (width) localStorage.setItem(CHAT_WIDTH_KEY, String(width))
+          else { setChat(false); setChatMounted(false) } // 一直拖到右边：收起
         }}>
         <ResizablePanel id="document" minSize={230} className="min-h-0 min-w-0">
           {/* 不等旧页淡出：点击即换，新页淡入 */}
@@ -219,7 +269,7 @@ export default function App() {
               ) : active.stage === 'converting' || active.stage === 'queued' || active.stage === 'failed' ? (
                 <ConvertStatus doc={active} event={progress[active.id]} />
               ) : active.files.length ? (
-                <DocumentView key={active.id} doc={active} chat={chat} chatSlot={chatSlot} onQuestions={setAsked} onLocationSettings={openLocationSettings} ocrReady={ocrReady} />
+                <DocumentView key={active.id} doc={active} chat={chatMounted} chatSlot={chatSlot} onQuestions={setAsked} onLocationSettings={openLocationSettings} ocrReady={ocrReady} />
               ) : (
                 <p className="text-muted-foreground p-8 text-sm">该文档没有 Markdown 文件。</p>
               )}
@@ -227,10 +277,11 @@ export default function App() {
           </>
         </ResizablePanel>
         {/* 对话面板由当前文档页传送到这里 */}
-        {chat && viewing && <ResizableHandle id="agent-resize" aria-label="调整 Agent 侧栏宽度" className="hover:bg-muted-foreground data-[separator=active]:bg-muted-foreground" />}
-        {chat && viewing && (
-          <ResizablePanel id="agent" panelRef={chatPanel} defaultSize={savedChatWidth()} minSize={CHAT_MIN} maxSize={CHAT_MAX} groupResizeBehavior="preserve-pixel-size">
-            <div ref={setChatSlot} className="h-full min-w-0" />
+        {viewing && <ResizableHandle id="agent-resize" disabled={!chat} aria-label="调整 Agent 侧栏宽度" className={cn('hover:bg-muted-foreground data-[separator=active]:bg-muted-foreground', !chat && 'invisible w-0')} />}
+        {viewing && (
+          <ResizablePanel id="agent" panelRef={chatPanel} defaultSize={chat ? savedChatWidth() : 0} minSize={CHAT_MIN} maxSize={CHAT_MAX} collapsible collapsedSize={0} groupResizeBehavior="preserve-pixel-size" style={{ overflow: chat ? 'hidden' : 'visible' }}>
+            {/* 左边那条影子是滑动时的边线，停稳后被裁掉，由分隔线接替 */}
+            <div ref={chatBox} inert={!chat} className={cn('relative isolate h-full min-w-0', chatMounted && 'shadow-[-1px_0_0_var(--border)]')}><div ref={setChatSlot} className="h-full min-w-0" /></div>
           </ResizablePanel>
         )}
         </ResizablePanelGroup>

@@ -1,4 +1,4 @@
-import { _electron as electron } from 'playwright-core'
+import { launch as launchApp } from './launch.mjs'
 import { createServer } from 'node:http'
 import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -33,7 +33,7 @@ try {
     await writeFile(join(folder, 'document.json'), JSON.stringify({ title: id, stage: 'ready' }))
   }
   const launch = async () => {
-    app = await electron.launch({ args: ['.', '--user-data-dir=' + data], env: { ...process.env, LIBRARY_DIR: library, LLM_API_KEY: 'fake', LLM_MODEL: 'mock', LLM_BASE_URL: 'http://127.0.0.1:' + server.address().port + '/v1', AGENT_API_KEY: 'fake', AGENT_MODEL: 'mock', AGENT_BASE_URL: 'http://127.0.0.1:' + server.address().port + '/v1' } })
+    app = await launchApp(data, { LIBRARY_DIR: library, LLM_API_KEY: 'fake', LLM_MODEL: 'mock', LLM_BASE_URL: 'http://127.0.0.1:' + server.address().port + '/v1', AGENT_API_KEY: 'fake', AGENT_MODEL: 'mock', AGENT_BASE_URL: 'http://127.0.0.1:' + server.address().port + '/v1' })
     const page = await app.firstWindow()
     await page.waitForFunction(() => !!window.yi?.chat)
     return page

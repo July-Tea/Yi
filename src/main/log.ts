@@ -11,7 +11,9 @@ import { scrub } from './redact'
 export { registerSecrets, scrub, summarize, ms } from './redact'
 
 log.initialize()
-log.transports.file.resolvePathFn = () => join(app.getPath('logs'), 'main.log')
+/** 端到端测试把日志写进各自的临时目录，不混进真实日志；打包后的应用不认这个变量。 */
+const logDir = () => (!app.isPackaged && process.env.YI_LOG_DIR) || app.getPath('logs')
+log.transports.file.resolvePathFn = () => join(logDir(), 'main.log')
 log.transports.file.level = 'debug'
 log.transports.file.maxSize = 5 * 1024 * 1024
 log.transports.file.format = '[{y}-{m}-{d} {h}:{i}:{s}.{ms}] [{level}]{scope} {text}'
@@ -31,5 +33,5 @@ log.hooks.push((message) => {
 })
 
 export const logger = (scope: string) => log.scope(scope)
-export const logPath = () => join(app.getPath('logs'), 'main.log')
+export const logPath = () => join(logDir(), 'main.log')
 

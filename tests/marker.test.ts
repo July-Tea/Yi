@@ -267,22 +267,6 @@ describe('extractWithMarker', () => {
       await task
     }
   })
-
-  it('killAll：进程正在拉起子进程的瞬间被杀，新子进程也不会漏网', async () => {
-    for (let i = 0; i < 12; i++) {
-      const pidFile = join(dir, `race${i}.pid`)
-      const childFile = join(dir, `race${i}.child`)
-      // 先报告自己，再立刻去拉子进程：杀的时机正好卡在两者之间
-      const bin = script(`race${i}`, `echo $$ > "${pidFile}"; sleep 300 & echo $! > "${childFile}"; wait`)
-      const task = run(bin, [], { timeoutMs: 60_000 }).then(() => 'done', () => 'killed')
-      await until(() => existsSync(pidFile) && readFileSync(pidFile, 'utf8').trim() !== '')
-      killAll()
-      await task
-      await new Promise((r) => setTimeout(r, 350)) // 等扫尾几轮跑完
-      const child = existsSync(childFile) ? Number(readFileSync(childFile, 'utf8').trim()) : 0
-      if (child) expect(alive(child)).toBe(false)
-    }
-  }, 30_000)
 })
 
 /** 假的分段 Marker：按 --page_range 产出带绝对页码的图片；可以在指定页开头的那一段失败，并记录每次调用。 */

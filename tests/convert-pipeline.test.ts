@@ -51,8 +51,7 @@ const h = vi.hoisted(() => {
 
 vi.mock('../src/main/doclog', () => ({ docLogger: () => ({ debug() {}, info() {}, warn() {}, error() {} }) }))
 vi.mock('../src/main/settings', () => ({
-  getSettings: async () => ({ baseUrl: 'http://x', model: 'm', apiKey: 'k', datalabKey: 'd', pipelineId: 'p', chunkParagraphs: 10, ...h.state.settings }),
-  agentOf: () => ({ baseUrl: 'http://x', model: 'agent', apiKey: 'k' }),
+  getSettings: async () => ({ baseUrl: 'http://x', model: 'm', apiKey: 'k', agentBaseUrl: 'http://x', agentModel: 'agent', agentKey: 'k', datalabKey: 'd', pipelineId: 'p', chunkParagraphs: 10, ...h.state.settings }),
   markerHome: () => '/tmp/yi-marker-home'
 }))
 vi.mock('../src/main/library', async () => {
