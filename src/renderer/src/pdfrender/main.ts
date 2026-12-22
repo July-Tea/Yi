@@ -5,6 +5,8 @@
 import * as pdfjs from 'pdfjs-dist'
 import workerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url'
 import { pdfOptions } from '@/lib/pdf-options'
+import { readTextPage } from '@/lib/pdf-text'
+import type { PdfRect, PdfTextPage } from '@shared/pdf-location'
 
 pdfjs.GlobalWorkerOptions.workerSrc = workerUrl
 
@@ -23,6 +25,43 @@ const api = {
     const page = await doc!.getPage(n)
     const content = await page.getTextContent()
     return content.items.map((i) => ('str' in i ? i.str + (i.hasEOL ? '\n' : ' ') : '')).join('').trim()
+  },
+  /** 该页文字与坐标（0–1） */
+  layout: (n: number): Promise<PdfTextPage> => readTextPage(doc!, n),
+  /** 截取页面的一块，裁掉四周白边，返回 PNG（data URL）；整块空白时返回空串 */
+  async crop(n: number, rect: PdfRect): Promise<string> {
+    const page = await doc!.getPage(n)
+    const base = page.getViewport({ scale: 1 })
+    const scale = Math.min(3, 2400 / (rect.w * base.width))
+    const [w, h] = [Math.ceil(rect.w * base.width * scale), Math.ceil(rect.h * base.height * scale)]
+    const canvas = document.createElement('canvas')
+    canvas.width = w
+    canvas.height = h
+    const viewport = page.getViewport({ scale, offsetX: -rect.x * base.width * scale, offsetY: -rect.y * base.height * scale })
+    await page.render({ canvas, viewport, background: '#fff' }).promise
+    const { data } = canvas.getContext('2d')!.getImageData(0, 0, w, h)
+    let [x0, y0, x1, y1] = [w, h, -1, -1]
+    for (let y = 0, i = 0; y < h; y++)
+      for (let x = 0; x < w; x++, i += 4)
+        if (data[i] < 245 || data[i + 1] < 245 || data[i + 2] < 245) {
+          if (x < x0) x0 = x
+          if (x > x1) x1 = x
+          if (y < y0) y0 = y
+          y1 = y
+        }
+    if (x1 < 0) return ''
+    const pad = 12
+    ;[x0, y0, x1, y1] = [Math.max(0, x0 - pad), Math.max(0, y0 - pad), Math.min(w, x1 + pad), Math.min(h, y1 + pad)]
+    const out = document.createElement('canvas')
+    out.width = x1 - x0
+    out.height = y1 - y0
+    const ctx = out.getContext('2d')!
+    ctx.fillStyle = '#fff'
+    ctx.fillRect(0, 0, out.width, out.height)
+    ctx.drawImage(canvas, -x0, -y0)
+    const url = out.toDataURL('image/png')
+    canvas.width = canvas.height = out.width = out.height = 0
+    return url
   },
   /** 渲染成指定宽度的 JPEG（data URL） */
   async image(n: number, width: number): Promise<string> {

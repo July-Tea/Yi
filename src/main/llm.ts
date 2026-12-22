@@ -62,6 +62,8 @@ export class Llm {
   private client: OpenAI
   /** 接口拒绝过的可选参数，之后的请求不再带 */
   private dropped = new Set<string>()
+  /** 最近一次成功回复实际用掉的输出 token（含思考）；接口没给就是 undefined */
+  outputTokens?: number
 
   constructor(
     readonly conf: ModelConf,
@@ -92,6 +94,8 @@ export class Llm {
       await mkdir(cacheDir, { recursive: true })
       try {
         const hit = await readFile(cachePath, 'utf8') // 复用已完成请求
+        // 用量也要还原：分块大小依赖它，断点续跑时才能切出同样的块、继续命中缓存
+        this.outputTokens = await readFile(cachePath.replace(/\.md$/, '.response.json'), 'utf8').then((t) => JSON.parse(t).usage?.completion_tokens, () => undefined)
         log.debug(`缓存命中 ${key.slice(0, 8)}${input.tag ? ' ' + input.tag : ''}（${hit.length} 字符）`)
         return hit
       } catch {
@@ -169,6 +173,7 @@ export class Llm {
     }
     const result = choice.message.content?.trim()
     if (!result) throw new LlmError('模型返回空内容', 'empty')
+    this.outputTokens = response.usage?.completion_tokens
     if (cachePath) {
       await writeFile(cachePath + '.tmp', result, 'utf8')
       await rename(cachePath + '.tmp', cachePath)

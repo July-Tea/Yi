@@ -22,7 +22,7 @@ import { HoverPreview } from '@/components/hover-preview'
 import { Lightbox } from '@/components/lightbox'
 import { Outline } from '@/components/outline'
 import { usePairs } from '@/hooks/use-pairs'
-import type { DocRecord } from '@shared/types'
+import type { DocRecord, ReviewQuestion } from '@shared/types'
 import { cn } from '@/lib/utils'
 import { useDefaultLayout } from 'react-resizable-panels'
 import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from '@/components/ui/resizable'
@@ -138,6 +138,26 @@ export function DocumentView({ doc, chat, chatSlot, onOpenChat, onQuestions, onL
   useEffect(() => { const t = window.setTimeout(() => void loadChat(), 1000); return () => window.clearTimeout(t) }, []) // 先备好，第一次滑出来时就有内容
   const { clickLocation } = useReading()
   const location = usePdfLocation(doc.id, text ?? '', clickLocation && mode === 'source')
+  const { showPdf, showText } = location
+  // 离开后再回来不重跳一次
+  useEffect(() => {
+    if (mode !== 'source') showPdf(null)
+    if (mode !== 'source' && mode !== 'edit') showText(null)
+  }, [mode, showPdf, showText])
+  /** 跳到稿子里需要确认的那一处；预览和翻译页改不了原稿，换到编辑页。 */
+  const locateQuestion = (q: ReviewQuestion) => {
+    const row = splitParagraphs(text ?? '').findIndex((p) => p.includes(q.where))
+    if (row < 0) { toast.info('这一处已经改动过，找不到原来的位置'); return }
+    if (mode !== 'source') setMode('edit')
+    showText({ row, screenY: window.innerHeight * 0.35 })
+  }
+  const openPage = (q: ReviewQuestion) => {
+    const screenY = window.innerHeight * 0.35
+    const row = splitParagraphs(text ?? '').findIndex((p) => p.includes(q.where))
+    setMode('source')
+    showPdf({ page: q.page!, rect: q.rect ?? { x: 0, y: 0, w: 1, h: 0.02 }, screenY })
+    if (row >= 0) showText({ row, screenY })
+  }
   const lastOcrReady = useRef(ocrReady)
   useEffect(() => {
     if (lastOcrReady.current === ocrReady) return
@@ -409,7 +429,7 @@ export function DocumentView({ doc, chat, chatSlot, onOpenChat, onQuestions, onL
             </ResizablePanel>
           </ResizablePanelGroup>
         ) : mode === 'edit' ? (
-          <RowEditor actions={rowActions} open={openBlock} onOpened={() => setOpenBlock(null)} docId={doc.id} text={text} onChange={onChange} linked={linked} history={history.current} reveal={reveal} />
+          <RowEditor actions={rowActions} destination={location.toText} open={openBlock} onOpened={() => setOpenBlock(null)} docId={doc.id} text={text} onChange={onChange} linked={linked} history={history.current} reveal={reveal} />
         ) : (
           preview
         )}
@@ -418,7 +438,7 @@ export function DocumentView({ doc, chat, chatSlot, onOpenChat, onQuestions, onL
       </div>
         {text !== null && <Outline key={rawSource ? 'raw-source' : mode} root={content} pinned={outlineMounted} source={rawSource ? text : undefined} />}
         {/* 面板在 App 里右侧独立的一栏；翻译页改的是译文，不开对话 */}
-        {chat && chatSlot && createPortal(<Suspense fallback={null}><ChatPanel quote={quote} onQuoted={() => setQuote(null)} docId={doc.id} file={file} text={text} inputPlaceholder={mode === 'pair' ? '询问或修改原稿…' : undefined} questionCount={doc.reviewQuestions} onQuestions={onQuestions} onApply={applyProposal} /></Suspense>, chatSlot)}
+        {chat && chatSlot && createPortal(<Suspense fallback={null}><ChatPanel quote={quote} onQuoted={() => setQuote(null)} docId={doc.id} file={file} text={text} inputPlaceholder={mode === 'pair' ? '询问或修改原稿…' : undefined} questionCount={doc.reviewQuestions} onLocate={locateQuestion} onPage={doc.hasPdf ? openPage : undefined} onQuestions={onQuestions} onApply={applyProposal} /></Suspense>, chatSlot)}
       </div>
       <HoverPreview root={content} docId={doc.id} blocks={blocksFor} references={mode === 'pair' ? pairSourceBlocks : sourceBlocks} />
       <Lightbox root={content} enabled={readingMode} view={viewing} />

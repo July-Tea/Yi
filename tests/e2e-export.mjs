@@ -97,7 +97,7 @@ try {
   await page.getByRole('menuitem', { name: '导出原文 2 篇…' }).click(); await page.getByText('已导出 2 篇').waitFor()
   assert.deepEqual(readdirSync(batch).sort(), ['Growth Model 2.assets', 'Growth Model 2.md', 'Growth Model 3.assets', 'Growth Model 3.md', 'Growth Model.md'])
   assert.equal(readFileSync(join(batch, 'Growth Model.md'), 'utf8'), 'mine', '不覆盖已有文件')
-  await wait(300); await dialogs(join(batch, 'Growth Model（译文）.md')); await select(); await page.getByRole('menuitem', { name: '导出译文 1 篇…' }).click(); await wait(500) // 只有一篇有译文：弹的是存为框
+  await wait(300); await dialogs(join(batch, 'Growth Model（译文）.md')); await select(); await wait(200); await page.getByRole('menuitem', { name: '导出译文 1 篇…' }).click(); await wait(500) // 只有一篇有译文：弹的是存为框
   assert(existsSync(join(batch, 'Growth Model（译文）.md')))
   // ── 越界的图片路径不复制 ──
   writeFileSync(join(lib, 'd2', 'in.md'), '![x](assets/../document.json)\n')

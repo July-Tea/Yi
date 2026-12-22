@@ -47,7 +47,11 @@ export function useLibrary() {
       const what = event.reviewOnly ? '复核' : '转换'
       if (event.stage === 'complete') {
         if (event.incomplete) toast.warning('复核未完成', { description: '右键点左侧文档可补跑没完成的部分' })
-        else toast.success(what + '完成')
+        else {
+          const s = event.summary
+          const did = [s?.figures && `截回 ${s.figures} 张图`, s?.rescued && `对照原页修好 ${s.rescued} 处`, s?.questions && `还有 ${s.questions} 处需要你确认`].filter(Boolean)
+          toast.success(what + '完成', did.length ? { description: did.join('，') } : undefined)
+        }
       }
       if (event.stage === 'error') toast.error(what + '失败', { description: event.message })
     })

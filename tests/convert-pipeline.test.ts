@@ -14,6 +14,7 @@ const h = vi.hoisted(() => {
     settings: { extractEngine: 'datalab', markerMode: 'auto', markerPath: '', extractConcurrency: 1, concurrency: 1, agentReview: true, autoFile: false, autoTranslate: false } as Record<string, unknown>,
     counter: 0,
     failExtract: new Set<string>(),
+    unresolved: [] as { where: string; question: string; from: 'clean' }[],
     llama: true,
     pages: 12,
     pagesFail: false,
@@ -51,7 +52,7 @@ const h = vi.hoisted(() => {
 
 vi.mock('../src/main/doclog', () => ({ docLogger: () => ({ debug() {}, info() {}, warn() {}, error() {} }) }))
 vi.mock('../src/main/settings', () => ({
-  getSettings: async () => ({ baseUrl: 'http://x', model: 'm', apiKey: 'k', agentBaseUrl: 'http://x', agentModel: 'agent', agentKey: 'k', datalabKey: 'd', pipelineId: 'p', chunkParagraphs: 10, ...h.state.settings }),
+  getSettings: async () => ({ baseUrl: 'http://x', model: 'm', apiKey: 'k', agentBaseUrl: 'http://x', agentModel: 'agent', agentKey: 'k', datalabKey: 'd', pipelineId: 'p', ...h.state.settings }),
   markerHome: () => '/tmp/yi-marker-home'
 }))
 vi.mock('../src/main/library', async () => {
@@ -101,7 +102,8 @@ vi.mock('../src/main/marker', () => ({
 }))
 vi.mock('../src/main/cleaner', () => ({
   MarkdownCleaner: class {
-    stats = { chunks: 1 }
+    stats = { chunks: 1, rescued: 0 }
+    unresolved = h.state.unresolved
     constructor(private o: { cacheDir: string; signal: AbortSignal }) {}
     async organize(raw: string, onPartial: (t: string) => Promise<void>) {
       const id = basename(dirname(this.o.cacheDir))
@@ -115,7 +117,7 @@ vi.mock('../src/main/agent/review', () => ({
   reviewWithAgents: async (markdown: string, o: { workdir: string; signal: AbortSignal }) => {
     const id = basename(dirname(o.workdir))
     await h.hold('review:' + id, o.signal)
-    return { markdown, agents: [], pending: null }
+    return { markdown, agents: [], pending: null, questions: [] }
   }
 }))
 vi.mock('../src/main/agent/workflow', () => ({ runReviewWorkflow: async () => ({}) }))
@@ -176,6 +178,7 @@ beforeEach(() => {
   h.state.failExtract.clear()
   h.state.markerCalls.length = 0
   h.state.llama = true
+  h.state.unresolved = []
   h.state.pages = 12
   h.state.pagesFail = false
   h.state.cleared.length = 0
@@ -248,6 +251,32 @@ describe('convert：三段流水线', () => {
     await aCleaningBWaiting(a, b)
     expect(convert.isActive(b)).toBe(true) // B 在等整理名额
     expect(stageOf(b)).toBe('converting')
+  })
+})
+
+describe('convert：整理留下的待确认', () => {
+  const file = (id: string) => join(h.state.root, id, 'review-questions.json')
+  const saved = (id: string) => JSON.parse(readFileSync(file(id), 'utf8')) as { where: string }[]
+  it('关闭复核也会留下；稿子里已经没有的不留；完成时带上数量', async () => {
+    h.state.manual = false
+    h.state.settings.agentReview = false
+    h.state.unresolved = [{ where: 'body of', question: '?', from: 'clean' }, { where: '早就没有的', question: '?', from: 'clean' }]
+    const [a] = await importDocs('a')
+    await until(() => eventsOf(a).at(-1)?.stage === 'complete')
+    expect(saved(a).map((q) => q.where)).toEqual(['body of'])
+    expect(h.state.metas.get(a)?.reviewQuestions).toBe(1)
+    expect(eventsOf(a).at(-1)?.summary).toEqual({ figures: 0, rescued: 0, questions: 1 })
+  })
+  it('复核、重新复核之后仍在的继续保留', async () => {
+    h.state.manual = false
+    h.state.unresolved = [{ where: 'body of', question: '?', from: 'clean' }]
+    const [a] = await importDocs('a')
+    await until(() => stageOf(a) === 'ready' && !convert.isActive(a))
+    expect(saved(a)).toHaveLength(1)
+    await convert.review(a, emit)
+    await until(() => eventsOf(a).some((e) => e.stage === 'complete' && e.reviewOnly) && !convert.isActive(a))
+    expect(saved(a)).toHaveLength(1)
+    expect(h.state.metas.get(a)?.reviewQuestions).toBe(1)
   })
 })
 

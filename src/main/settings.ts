@@ -22,7 +22,6 @@ const KEYS: Record<keyof Settings, string> = {
   baseUrl: 'LLM_BASE_URL',
   model: 'LLM_MODEL',
   apiKey: 'LLM_API_KEY',
-  chunkParagraphs: 'LLM_CHUNK_PARAGRAPHS',
   targetLanguage: 'TARGET_LANGUAGE',
   libraryDir: 'LIBRARY_DIR',
   agentBaseUrl: 'AGENT_BASE_URL',
@@ -58,7 +57,6 @@ const defaults = (): Settings => ({
   baseUrl: '',
   model: '',
   apiKey: '',
-  chunkParagraphs: 10,
   targetLanguage: '简体中文',
   libraryDir: join(app.getPath('documents'), 'Yi 文档库'),
   agentBaseUrl: '',
@@ -97,8 +95,7 @@ export async function getSettings(): Promise<Settings> {
   for (const field of Object.keys(KEYS) as (keyof Settings)[]) {
     const value = pick(KEYS[field])
     if (!value) continue
-    if (field === 'chunkParagraphs') out.chunkParagraphs = Math.max(1, parseInt(value, 10) || 10)
-    else if (field === 'extractEngine') out.extractEngine = parseEngine(value)
+    if (field === 'extractEngine') out.extractEngine = parseEngine(value)
     else if (field === 'markerMode') out.markerMode = parseMode(value)
     else if (field === 'concurrency' || field === 'extractConcurrency') out[field] = clampConcurrency(parseInt(value, 10))
     else if (field === 'agentReview' || field === 'autoTranslate' || field === 'autoFile') out[field] = truthy(value)
@@ -114,7 +111,7 @@ const quote = (v: string | number) => '"' + String(v).replace(/\\/g, '\\\\').rep
 
 /** 应用内「设置」保存：写入用户目录的 .env。 */
 export async function setSettings(value: Settings): Promise<Settings> {
-  const next: Settings = { ...defaults(), ...value, agentBaseUrl: value.agentBaseUrl.trim() || DEFAULT_BASE_URL, chunkParagraphs: Math.max(1, Math.floor(value.chunkParagraphs) || 10), extractEngine: parseEngine(value.extractEngine), markerMode: parseMode(value.markerMode), markerPath: (value.markerPath ?? '').trim(), concurrency: clampConcurrency(value.concurrency), extractConcurrency: clampConcurrency(value.extractConcurrency) }
+  const next: Settings = { ...defaults(), ...value, agentBaseUrl: value.agentBaseUrl.trim() || DEFAULT_BASE_URL, extractEngine: parseEngine(value.extractEngine), markerMode: parseMode(value.markerMode), markerPath: (value.markerPath ?? '').trim(), concurrency: clampConcurrency(value.concurrency), extractConcurrency: clampConcurrency(value.extractConcurrency) }
   registerSecrets(next.apiKey, next.datalabKey, next.agentKey)
   const before = await getSettings()
   const changed = (Object.keys(next) as (keyof Settings)[]).filter((k) => next[k] !== before[k])

@@ -1,5 +1,5 @@
 import { useLayoutEffect } from 'react'
-import { flash } from '@/lib/flash'
+import { flash, jumpTo } from '@/lib/flash'
 import { scrollToLocation } from '@/lib/location-scroll'
 import { useLocationClick } from '@/hooks/use-location-click'
 import { useReading } from '@/lib/reading'
@@ -364,6 +364,11 @@ export function RowEditor({ docId, text, onChange, linked, history, inline, reve
   useEffect(() => { if (reveal) { selection.clear(); close() } }, [reveal])
   useLayoutEffect(() => {
     const col = wrap.current
+    if (destination && col && !inline) {
+      // 左右两栏各自滚到这一段；逐段对齐时一行就是一个整体
+      for (const el of col.querySelectorAll<HTMLElement>(`[data-row="${destination.row}"]${aligned ? '' : `, [data-src="${destination.row}"]`}`)) jumpTo(el)
+      return
+    }
     const target = destination && col?.querySelector<HTMLElement>('[data-block="' + destination.row + '"]')
     if (!destination || !col || !target) return
     return scrollToLocation(col, () => {

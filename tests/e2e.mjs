@@ -71,7 +71,7 @@ const data = mkdtempSync(join(tmpdir(), 'yi-e2e-'))
 const lib = join(data, 'lib')
 writeFileSync(join(data, '.env'), Object.entries({
   APP_VERSION: '9.9.9', DATALAB_API_KEY: 'dl-secret-abcdef', DATALAB_PIPELINE_ID: 'pl_x', LLM_BASE_URL: base + '/v1', LLM_MODEL: 'm',
-  LLM_API_KEY: 'sk-test-secret-123456', LLM_CHUNK_PARAGRAPHS: '10', TARGET_LANGUAGE: '简体中文', LIBRARY_DIR: lib
+  LLM_API_KEY: 'sk-test-secret-123456', TARGET_LANGUAGE: '简体中文', LIBRARY_DIR: lib
 }).map(([k, v]) => `${k}="${v}"`).join('\n'))
 copyFileSync(new URL('./fixtures/sample.pdf', import.meta.url), join(data, 'in.pdf'))
 

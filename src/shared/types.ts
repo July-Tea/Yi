@@ -1,4 +1,4 @@
-import type { OcrLanguage, OcrOptions, OcrStatus, PdfTextPage } from './pdf-location'
+import type { OcrLanguage, OcrOptions, OcrStatus, PdfRect, PdfTextPage } from './pdf-location'
 /** PDF 提取引擎：云端 Datalab，或本机运行的 Marker */
 export type ExtractEngine = 'datalab' | 'marker'
 export type MarkerMode = 'auto' | 'fast' | 'balanced' | 'vllm' | 'no_ocr'
@@ -38,7 +38,6 @@ export interface Settings {
   apiKey: string
   datalabKey: string
   pipelineId: string
-  chunkParagraphs: number
   libraryDir: string
   targetLanguage: string
   /** Agent 模型（主配置）：复核与对话用，需支持工具调用和图片输入 */
@@ -121,12 +120,14 @@ export interface ConvertEvent {
   total?: number
   /** 这一段做完了，在等名额（stage 是即将进入的那一段） */
   waiting?: boolean
-  /** 复核阶段各 Agent 此刻在做什么（只含页码、次数，不含正文） */
+  /** 整理与复核阶段正在做什么（只含页码、次数，不含正文） */
   agents?: AgentActivity[]
   /** 只重新复核（不重新提取、整理） */
   reviewOnly?: boolean
   /** 结束时：有 Agent 没能完成复核 */
   incomplete?: boolean
+  /** 结束时：整理阶段做了什么（只有数量） */
+  summary?: { figures: number; rescued: number; questions: number }
 }
 
 export interface AgentActivity {
@@ -194,6 +195,11 @@ export interface ReviewQuestion {
   /** 稿子里的一小段原文，用来定位 */
   where: string
   question: string
+  /** 在原 PDF 的哪一页、哪个位置；找不到就没有 */
+  page?: number
+  rect?: PdfRect
+  /** 整理阶段留下的；没有就是复核留下的 */
+  from?: 'clean'
 }
 
 /** 落盘的对话记录（界面状态的精简版：提议只留状态，不留整篇稿子） */

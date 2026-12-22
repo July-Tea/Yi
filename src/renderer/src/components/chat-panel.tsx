@@ -236,22 +236,26 @@ function ProposalCard({ docId, p, onApply, onDiscard }: { docId: string; p: Prop
   )
 }
 
-/** 复核时 Agent 拿不准、保持原样的地方：点一条就把它带进输入框，由用户拿主意。 */
-function Questions({ list, onPick, onDismiss }: { list: ReviewQuestion[]; onPick(q: ReviewQuestion): void; onDismiss(index?: number): void }) {
+/** 整理和复核都拿不准、保持原样的地方：点一条就跳到稿子里那一处，并带进输入框；点页码看原 PDF。 */
+function Questions({ list, onPick, onPage, onDismiss }: { list: ReviewQuestion[]; onPick(q: ReviewQuestion): void; onPage?(q: ReviewQuestion): void; onDismiss(index?: number): void }) {
+  const [picked, setPicked] = useState<string>()
   return (
     <div className="bg-muted/40 mb-3 rounded-lg border p-2.5 text-xs">
       <div className="mb-1.5 flex items-center justify-between">
-        <span className="font-medium">复核时有 {list.length} 处拿不准，已保持原样</span>
+        <span className="font-medium">有 {list.length} 处需要你确认</span>
         <button className="text-muted-foreground hover:text-foreground" onClick={() => onDismiss()}>全部忽略</button>
       </div>
-      <ul className="grid gap-1">
+      <ul className="-mx-1 flex max-h-72 flex-col gap-0.5 overflow-x-hidden overflow-y-auto overscroll-contain" aria-label="需要确认的地方">
         {list.map((q, i) => (
-          <li key={q.where} className="hover:bg-accent group flex items-start gap-1.5 rounded px-1.5 py-1">
-            <button className="min-w-0 flex-1 text-left" onClick={() => onPick(q)}>
-              <span className="text-muted-foreground block truncate">「{q.where}」</span>
-              <span className="break-words">{q.question}</span>
+          <li key={q.where} className={cn('hover:bg-accent group flex items-start gap-1.5 rounded px-1.5 py-1.5', picked === q.where && 'bg-accent')}>
+            <button className="min-w-0 flex-1 text-left" onClick={() => { setPicked(q.where); onPick(q) }}>
+              <span className="block break-words">{q.question}</span>
+              <span className="text-muted-foreground mt-0.5 block truncate">「{q.where}」</span>
             </button>
-            <button aria-label="忽略这一条" className="text-muted-foreground hover:text-foreground shrink-0 opacity-0 group-hover:opacity-100" onClick={() => onDismiss(i)}><X className="size-3" /></button>
+            {q.page && onPage && (
+              <button className="text-muted-foreground hover:text-foreground bg-background shrink-0 rounded border px-1.5 leading-5 tabular-nums" onClick={() => { setPicked(q.where); onPage(q) }}>第 {q.page} 页</button>
+            )}
+            <button aria-label="忽略这一条" className="text-muted-foreground hover:text-foreground mt-1 shrink-0 opacity-0 group-hover:opacity-100" onClick={() => onDismiss(i)}><X className="size-3" /></button>
           </li>
         ))}
       </ul>
@@ -259,7 +263,7 @@ function Questions({ list, onPick, onDismiss }: { list: ReviewQuestion[]; onPick
   )
 }
 
-export function ChatPanel({ docId, file, text, questionCount, onApply, onQuestions, inputPlaceholder, quote, onQuoted }: { /** 右键「引用到 Agent 对话」送来的文字；收下后调 onQuoted */ quote?: string | null; onQuoted?(): void; docId: string; file: string; text: string | null; questionCount?: number; inputPlaceholder?: string; onApply(base: string, after: string): boolean; onQuestions(n: number): void }) {
+export function ChatPanel({ docId, file, text, questionCount, onLocate, onPage, onApply, onQuestions, inputPlaceholder, quote, onQuoted }: { /** 右键「引用到 Agent 对话」送来的文字；收下后调 onQuoted */ quote?: string | null; onQuoted?(): void; /** 在稿子里找到这一处 */ onLocate?(q: ReviewQuestion): void; /** 打开原 PDF 的那一页 */ onPage?(q: ReviewQuestion): void; docId: string; file: string; text: string | null; questionCount?: number; inputPlaceholder?: string; onApply(base: string, after: string): boolean; onQuestions(n: number): void }) {
   const state = useSyncExternalStore(subscribe, () => read(docId))
   const [input, setInput] = useState('')
   const [picked, setPicked] = useState('')
@@ -357,7 +361,7 @@ export function ChatPanel({ docId, file, text, questionCount, onApply, onQuestio
           </div>
         )}
         {questions.length > 0 && (
-          <Questions list={questions} onDismiss={dismiss} onPick={(q) => { setInput(`关于「${q.where}」（${q.question}）：`); input$.current?.focus() }} />
+          <Questions list={questions} onDismiss={dismiss} onPage={onPage} onPick={(q) => { setInput(`关于「${q.where}」（${q.question}）：`); input$.current?.focus({ preventScroll: true }); onLocate?.(q) }} />
         )}
         {!state.msgs.length && !questions.length && !edits && (
           <p className="text-muted-foreground pt-6 text-center text-sm">告诉我怎么改这篇稿子</p>

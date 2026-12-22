@@ -48,8 +48,8 @@ export function ConvertStatus({ doc, event }: { doc: DocRecord; event?: ConvertE
                 <p className="text-muted-foreground text-xs">
                   {queued || waiting ? '前面的文档处理完后会自动开始' : event?.stage === 'extracting' ? (total ? `已提取 ${event.current}/${total} 页` : '通常需要一到两分钟，可以先做别的事') : event?.stage === 'reviewing' ? (total ? `已完成 ${event?.current}/${total} 个 Agent` : '正在准备页面') : total ? `整理段落 ${event?.current}/${total}` : '正在准备'}
                 </p>
-                {event?.stage === 'reviewing' && !!event.agents?.length && (
-                  <ul className="yi-agents max-h-40 space-y-1 overflow-auto border-t pt-2 text-xs" aria-label="Agent 动态">
+                {!queued && !waiting && !!event?.agents?.length && (
+                  <ul className="yi-agents max-h-40 space-y-1 overflow-auto border-t pt-2 text-xs" aria-label="进展">
                     {event.agents.map((a) => (
                       <li key={a.name} className="flex items-center gap-2">
                         {a.done ? <Check className="text-signal size-3 shrink-0" /> : <Loader2 className="size-3 shrink-0 animate-spin" />}

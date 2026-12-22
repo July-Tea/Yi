@@ -78,11 +78,11 @@ await panel().getByText('改动已过期（重启后无法再采纳）').waitFor
 assert.equal(await panel().getByRole('button', { name: '采纳' }).count(), 0, '恢复的提议不能再采纳')
 
 // ── 复核疑问 ──
-await panel().getByText('复核时有 2 处拿不准').waitFor()
+await panel().getByText('有 2 处需要你确认').waitFor()
 await panel().getByText('这句是摘要还是引言？').click()
 assert.match(await panel().locator('textarea').inputValue(), /^关于「We model growth」（这句是摘要还是引言？）：/, '点疑问把它带进输入框')
 await panel().getByRole('button', { name: '忽略这一条' }).first().click({ force: true }); await wait(300)
-await panel().getByText('复核时有 1 处拿不准').waitFor()
+await panel().getByText('有 1 处需要你确认').waitFor()
 assert.equal(JSON.parse(readFileSync(join(folder, 'review-questions.json'), 'utf8')).length, 1)
 await panel().getByText('全部忽略').click(); await wait(300)
 assert.equal(existsSync(join(folder, 'review-questions.json')), false, '全部忽略后文件删掉')

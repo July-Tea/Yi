@@ -159,6 +159,8 @@ export function usePdfLocation(id: string, text: string, enabled: boolean) {
     retry: () => { if (request.current) void locate(request.current, true) },
     dismiss: () => { cancel(); setNotice(null) },
     later: () => { cancel(); setReading({ hideOcrHint: true }); setNotice(null) },
+    /** 直接跳到已知的位置，不必再找 */
+    showPdf: setToPdf, showText: setToText,
     notice, toPdf, toText
   }
 }

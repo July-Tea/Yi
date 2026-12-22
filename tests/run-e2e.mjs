@@ -10,6 +10,7 @@ const jobs = [
   ['e2e-2', 'tests/e2e.mjs', { PART: '2' }],
   ...['1', '2', '3'].map((n) => [`reading-${n}`, 'tests/e2e-reading.mjs', { PART: n }]),
   ['chat', 'tests/e2e-chat.mjs'],
+  ['clean', 'tests/e2e-clean.mjs'],
   ['sidebar', 'tests/e2e-sidebar.mjs'],
   ['export', 'tests/e2e-export.mjs'],
   ['pdf-location', 'tests/e2e-pdf-location.mjs'],

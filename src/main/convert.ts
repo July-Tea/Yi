@@ -7,15 +7,17 @@
 import { createHash } from 'node:crypto'
 import { copyFile, mkdir, readdir, readFile, rm, writeFile, appendFile } from 'node:fs/promises'
 import { basename, extname, join } from 'node:path'
-import type { ConvertEvent, ReviewQuestion } from '@shared/types'
+import type { AgentActivity, ConvertEvent, ReviewQuestion } from '@shared/types'
 import { mergeQuestions } from '@shared/questions'
-import { MarkdownCleaner } from './cleaner'
+import { MarkdownCleaner, type CleanStats } from './cleaner'
 import { extractPdf } from './datalab'
 import { atomicWrite, docPath, findDocByPdfHash, findDuplicate, libraryDir, listFolders, newFolderName, readMeta, sha256File, writeMeta } from './library'
 import { chooseFolder } from './filing'
 import { Llm, configured } from './llm'
 import { localizeImageLinks } from './markup'
 import { PdfPages } from './pdfpages'
+import { PageFinder, needsRestore, residueLines, restoreFigures } from './figures'
+import { locate, stillThere } from './unresolved'
 import type { AgentStat, Pending } from './agent/review'
 import { agentOf, workerOf } from './models'
 import { getSettings, markerHome } from './settings'
@@ -41,8 +43,9 @@ interface Ctx {
   raw?: string
   result?: string
   partial?: string
-  cleanerStats?: unknown
+  cleanerStats?: CleanStats
   stitched?: number
+  figures?: number
 }
 type Emit = (event: ConvertEvent) => void
 type ReadyHook = (id: string, file: string) => void
@@ -50,6 +53,23 @@ type ConvertJob = Job<Ctx>
 
 const STAGE_LABEL: Record<Stage, string> = { extract: '提取', clean: '整理', review: '复核' }
 const WAIT_MESSAGE: Record<Stage, string> = { extract: '排队中', clean: '等待整理', review: '等待复核' }
+
+/** 把假表格换回原图之后的原稿：清洗、终检与复核都以它为准；_source.md 保持提取时的样子。 */
+const RESTORED = '.restored-source'
+const readRaw = (folder: string, source: string) => readFile(join(folder, RESTORED), 'utf8').catch(() => readFile(join(folder, source), 'utf8'))
+
+/** 用到时才打开原 PDF；打不开就当没有，整理照常进行。 */
+function lazyOriginal(id: string) {
+  let opening: Promise<{ pages: PdfPages; finder: PageFinder } | null> | undefined
+  return {
+    get: () =>
+      (opening ??= PdfPages.open(id).then(
+        (pages) => ({ pages, finder: new PageFinder({ pages: pages.pages, layout: (n) => pages.layout(n).catch(() => ({ width: 0, height: 0, runs: [] })) }) }),
+        () => (docLogger(id, 'convert').warn('打不开原 PDF，跳过与原页的对照'), null)
+      )),
+    close: async () => void (await (await opening)?.pages.close().catch(() => {}))
+  }
+}
 
 const pipeline = new Pipeline<Ctx>({
   limits: async (): Promise<Limits> => {
@@ -114,7 +134,7 @@ export async function recover(emit: Emit) {
       const stem = meta.stem ?? meta.title ?? 'document'
       const partial = join(folder, stem + '_cleaned.partial.md')
       const [result, raw] = await Promise.all([
-        readFile(partial, 'utf8'), readFile(join(folder, stem + '_source.md'), 'utf8')
+        readFile(partial, 'utf8'), readRaw(folder, stem + '_source.md')
       ]).catch(() => [])
       if (result !== undefined && raw !== undefined && reviewVersion(result) === saved.version) {
         pipeline.add(id, { emit, t0: performance.now(), settings, folder, stem, raw, result, partial }, 'review')
@@ -230,7 +250,7 @@ async function runExtract(job: ConvertJob): Promise<boolean> {
     const pdf = join(folder, '00_original.pdf')
     const reviewer = agentOf(settings)
 
-    dlog.info(`开始 | 模型=${workerOf(settings).model} 复核=${settings.agentReview ? reviewer.model : '关'} 分块=${settings.chunkParagraphs} 引擎=${settings.extractEngine}${settings.extractEngine === 'marker' ? '/' + settings.markerMode : ''} pipeline=${!!settings.pipelineId} keys(datalab=${!!settings.datalabKey},model=${!!workerOf(settings).apiKey})`)
+    dlog.info(`开始 | 模型=${workerOf(settings).model} 复核=${settings.agentReview ? reviewer.model : '关'} 引擎=${settings.extractEngine}${settings.extractEngine === 'marker' ? '/' + settings.markerMode : ''} pipeline=${!!settings.pipelineId} keys(datalab=${!!settings.datalabKey},model=${!!workerOf(settings).apiKey})`)
     const local = settings.extractEngine === 'marker'
     // 均衡/高精度要靠 llama.cpp；没装时 Marker 会悄悄退回快速模式（不提取插图），这里明确说出来
     const noLlama = local && needsLlama(settings.markerMode) && !(await hasLlama())
@@ -288,19 +308,35 @@ async function runClean(job: ConvertJob): Promise<boolean> {
   const { id, ctx } = job
   const { signal } = job.controller
   const dlog = docLogger(id, 'convert')
+  const original = lazyOriginal(id)
   try {
-    const { folder, stem, raw, settings } = ctx
-    if (!folder || stem === undefined || raw === undefined || !settings) throw new Error('缺少提取结果，无法整理')
+    const { folder, stem, settings } = ctx
+    if (!folder || stem === undefined || ctx.raw === undefined || !settings) throw new Error('缺少提取结果，无法整理')
     await logEvent(job, { id, stage: 'cleaning', message: '正在整理 Markdown', current: 0, total: 0 })
+    let at = { current: 0, total: 0 }
+    const doing = new Map<string, AgentActivity>()
+    const show = (row?: AgentActivity) => {
+      if (row) doing.set(row.name, row)
+      ctx.emit({ id, stage: 'cleaning', message: '正在整理 Markdown', ...at, agents: [...doing.values()] })
+    }
+
+    const raw = (ctx.raw = await restore(id, folder, ctx, original, show, signal))
     const tClean = performance.now()
     const partial = (ctx.partial = join(folder, `${stem}_cleaned.partial.md`))
     const cleaner = new MarkdownCleaner({
       worker: workerOf(settings),
-      chunkParagraphs: settings.chunkParagraphs,
       preferences: await preferencePrompt(),
+      residue: residueLines(raw),
+      original: {
+        agent: agentOf(settings),
+        find: async (text) => (await original.get())?.finder.pagesOf(text) ?? [],
+        image: async (n) => (await original.get())!.pages.image(n, 1300),
+        text: async (n) => (await original.get())!.pages.text(n)
+      },
+      onRescue: (page, fixed) => show({ name: '对照原页', doing: [page ? `正在看第 ${page} 页` : '', fixed ? `修好 ${fixed} 处` : ''].filter(Boolean).join('，') || '没有改动', done: !page }),
       cacheDir: join(folder, '.ai-cache'),
       signal,
-      onProgress: (current, total) => ctx.emit({ id, stage: 'cleaning', message: '正在整理 Markdown', current, total })
+      onProgress: (current, total) => { at = { current, total }; show() }
     })
     let result = await cleaner.organize(raw, (text) => atomicWrite(partial, text))
     ctx.cleanerStats = cleaner.stats
@@ -313,9 +349,58 @@ async function runClean(job: ConvertJob): Promise<boolean> {
     dlog.info(`断段缝合：合并 ${stitched.merged} 处`)
     ctx.result = tidy(result).markdown
     signal.throwIfAborted()
+
+    // 没能确认的地方先存下来；复核会接着处理，处理完仍在的留给用户
+    let questions = stillThere(ctx.result, cleaner.unresolved)
+    if (questions.length) {
+      const pdf = await original.get()
+      if (pdf) questions = await locate(ctx.result, questions, pdf.finder).catch(() => questions)
+    }
+    await saveQuestions(id, questions)
+    dlog.info(`整理留下 ${questions.length} 处待确认`)
+    signal.throwIfAborted()
     return true
   } catch (e) {
     return failStage(job, e)
+  } finally {
+    await original.close()
+  }
+}
+
+/** 把抽成假表格的图换回原页截图。找不准的保持原样；出错不影响整理。 */
+async function restore(id: string, folder: string, ctx: Ctx, original: ReturnType<typeof lazyOriginal>, show: (row: AgentActivity) => void, signal: AbortSignal): Promise<string> {
+  const raw = ctx.raw!
+  const dlog = docLogger(id, 'convert')
+  await rm(join(folder, RESTORED), { force: true })
+  if (!needsRestore(raw)) return raw
+  const t = performance.now()
+  const name = '还原图表'
+  show({ name, doing: '在原页上找图' })
+  try {
+    const pdf = await original.get()
+    if (!pdf) return show({ name, doing: '打不开原 PDF，已跳过', done: true }), raw
+    const taken = new Map<number, number>()
+    await mkdir(join(folder, 'assets'), { recursive: true })
+    const { markdown, restored, missed } = await restoreFigures(raw, pdf.finder, async ({ page, rect }) => {
+      signal.throwIfAborted()
+      const png = await pdf.pages.crop(page, rect)
+      if (!png) return null
+      const n = (taken.get(page) ?? 0) + 1
+      taken.set(page, n)
+      const file = `chart-p${page}-${n}.png`
+      await writeFile(join(folder, 'assets', file), png)
+      return 'assets/' + file
+    }, (done, total) => show({ name, doing: `第 ${Math.min(done + 1, total)}/${total} 张` }))
+    ctx.figures = restored
+    show({ name, doing: restored ? `从原页截回 ${restored} 张图` : '没有需要截回的图', done: true })
+    dlog.info(`还原图表 ${ms(t)}ms：截回 ${restored} 张，没找准 ${missed} 处`)
+    if (restored) await writeFile(join(folder, RESTORED), markdown, 'utf8')
+    return markdown
+  } catch (e) {
+    if (signal.aborted) throw e
+    show({ name, doing: '没有成功，已跳过', done: true })
+    dlog.warn('还原图表出错，保留提取原样')
+    return raw
   }
 }
 
@@ -332,6 +417,7 @@ async function runFinish(job: ConvertJob): Promise<boolean> {
     const reviewer = agentOf(settings)
 
     // Agent 复核：并行分段处理，再终审全篇；出任何问题都不影响文档。
+    const left = await readQuestions(id)
     let review: AgentStat[] | { skipped: string } | undefined
     let checked: Awaited<ReturnType<typeof agentReview>> | undefined
     if (settings.agentReview && configured(reviewer)) {
@@ -347,7 +433,7 @@ async function runFinish(job: ConvertJob): Promise<boolean> {
     if (tidied.removed) dlog.info(`收尾整理：合并重复的标题或图片 ${tidied.removed} 处`)
 
     // 终检：整篇与原文对照一次，只记录数量（不记内容）。
-    const final = verify(raw, result)
+    const final = verify(raw, result, { optional: residueLines(raw) })
     dlog.info(`终检：${final.ok ? '通过' : final.issues.map((i) => i.kind + ' ' + i.detail).join('；')}，疑似缺失段落 ${final.lost.length}`)
 
     // 文献卡片（原题、作者、年份、期刊、DOI）→ 命名；查重；归档到已有的合适文件夹。都是锦上添花，出错不影响文档。
@@ -373,13 +459,14 @@ async function runFinish(job: ConvertJob): Promise<boolean> {
     await rm(partial, { force: true })
     await writeFile(
       join(folder, 'review.json'),
-      JSON.stringify({ at: new Date().toISOString(), durationMs: Math.round(performance.now() - ctx.t0), cleaner: ctx.cleanerStats, stitched: ctx.stitched, review, final: { ok: final.ok, issues: final.issues.map((i) => i.kind), lostParagraphs: final.lost.length } }, null, 2),
+      JSON.stringify({ at: new Date().toISOString(), durationMs: Math.round(performance.now() - ctx.t0), figures: ctx.figures, cleaner: ctx.cleanerStats, stitched: ctx.stitched, review, final: { ok: final.ok, issues: final.issues.map((i) => i.kind), lostParagraphs: final.lost.length } }, null, 2),
       'utf8'
     )
     await rm(await recoveryFile(id), { force: true })
-    await writeMeta(id, { stage: 'ready', title, error: undefined, paper: card.paper, duplicateOf, ...(await reviewState(id, checked)), ...(filed ? { folder: filed } : {}) })
+    const questions = mergeQuestions(stillThere(result, left), checked?.questions ?? [])
+    await writeMeta(id, { stage: 'ready', title, error: undefined, paper: card.paper, duplicateOf, ...(await reviewState(id, { incomplete: false, pending: null, ...checked, questions })), ...(filed ? { folder: filed } : {}) })
     dlog.info(`全部完成，标题长度 ${title.length}，总耗时 ${ms(ctx.t0)}ms`)
-    await logEvent(job, { id, stage: 'complete', incomplete: !!checked?.incomplete })
+    await logEvent(job, { id, stage: 'complete', incomplete: !!checked?.incomplete, summary: { figures: ctx.figures ?? 0, rescued: ctx.cleanerStats?.rescued ?? 0, questions: questions.length } })
     if (settings.autoTranslate) readyHook?.(id, cleanedFile)
     return true
   } catch (e) {
@@ -400,10 +487,14 @@ async function reviewState(id: string, done?: { incomplete: boolean; pending?: P
   // 复核拿不准的地方：整篇重跑时换成新的，补跑时在旧的上累加；没跑起来则保持原样
   const questions = done?.questions
   if (questions) {
-    if (questions.length) await writeFile(await questionsFile(id), JSON.stringify(questions), 'utf8')
-    else await rm(await questionsFile(id), { force: true })
+    await saveQuestions(id, questions)
   }
   return { reviewIncomplete: !!done?.incomplete, reviewCount, ...(questions ? { reviewQuestions: questions.length || undefined } : {}) }
+}
+
+async function saveQuestions(id: string, list: ReviewQuestion[]) {
+  if (list.length) await writeFile(await questionsFile(id), JSON.stringify(list), 'utf8')
+  else await rm(await questionsFile(id), { force: true })
 }
 
 const questionsFile = async (id: string) => join(await docPath(id), 'review-questions.json')
@@ -420,8 +511,7 @@ export async function readQuestions(id: string): Promise<ReviewQuestion[]> {
 /** 处理掉一条（或全部）疑问。 */
 export async function dismissQuestion(id: string, index?: number): Promise<ReviewQuestion[]> {
   const left = index === undefined ? [] : (await readQuestions(id)).filter((_, i) => i !== index)
-  if (left.length) await writeFile(await questionsFile(id), JSON.stringify(left), 'utf8')
-  else await rm(await questionsFile(id), { force: true })
+  await saveQuestions(id, left)
   await writeMeta(id, { reviewQuestions: left.length || undefined }, false)
   return left
 }
@@ -457,7 +547,11 @@ async function agentReview(id: string, markdown: string, raw: string, conf: Retu
     })
     const failed = reviewed.agents.filter((x) => x.failed).length
     dlog.info(`Agent 复核 ${ms(t)}ms：${reviewed.agents.length} 个，采纳 ${reviewed.agents.filter((x) => x.accepted).length} 个，失败 ${failed} 个`)
-    const questions = mergeQuestions(...(resume ? [await readQuestions(id)] : []), reviewed.questions)
+    // 重新复核时，整理阶段留下的只要还在稿子里就保留；补跑时上次复核的也保留
+    const before = (await readQuestions(id)).filter((q) => q.from === 'clean' ? reviewed.markdown.includes(q.where) : resume)
+    const all = mergeQuestions(before, reviewed.questions)
+    const finder = new PageFinder({ pages: pages.pages, layout: (n) => pages!.layout(n).catch(() => ({ width: 0, height: 0, runs: [] })) })
+    const questions = await locate(reviewed.markdown, all, finder).catch(() => all)
     dlog.info(`复核留下 ${questions.length} 处疑问`)
     return { markdown: reviewed.markdown, review: reviewed.agents as AgentStat[] | { skipped: string }, incomplete: failed > 0, pending: reviewed.pending as Pending | null | undefined, questions: questions as ReviewQuestion[] | undefined }
   } catch (e) {
@@ -485,7 +579,7 @@ async function runReview(job: ConvertJob): Promise<boolean> {
     const file = join(folder, cleaned)
     const before = await readFile(file, 'utf8')
     const source = names.find((n) => n.endsWith('_source.md'))
-    const raw = source ? await readFile(join(folder, source), 'utf8') : before
+    const raw = source ? await readRaw(folder, source) : before
     const resume: Pending | undefined = await readFile(await pendingFile(id), 'utf8').then(JSON.parse).catch(() => undefined)
     await atomicWrite(await recoveryFile(id), JSON.stringify({ reviewOnly: true, version: reviewVersion(before) }))
     const done = await agentReview(id, before, raw, agentOf(await getSettings()), signal, emit, true, resume)
@@ -499,6 +593,7 @@ async function runReview(job: ConvertJob): Promise<boolean> {
     }
     await writeBaseline(folder, after)
     await rm(await recoveryFile(id), { force: true })
+    if (done.questions) done.questions = done.questions.filter((q) => q.from !== 'clean' || after.includes(q.where))
     await writeMeta(id, { stage: 'ready', reviewing: false, ...(await reviewState(id, done)) })
     emit({ id, stage: 'complete', reviewOnly: true, incomplete: done.incomplete })
     return true

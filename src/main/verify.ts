@@ -104,18 +104,29 @@ export interface VerifyOptions {
   paragraphFloor?: number
   /** 全局缺词比例上限（默认 0.04） */
   missingRatio?: number
+  /** 图表残留的行：删掉、留着都对，不算丢内容，留着也不算新增 */
+  optional?: ReadonlySet<string>
+  /** 原页文字层里的内容：对照原页补回来的词不算凭空新增 */
+  known?: string
 }
+
+/** 从原页截回来的图：没有别的地方留着它的内容，一张都不能丢。 */
+export const SHOT_IMAGE = /!\[[^\]]*\]\((assets\/chart-p\d+-\d+\.png)\)/g
 
 export function verify(source: string, cleaned: string, opt: VerifyOptions = {}): Verdict {
   const issues: Issue[] = []
   const lost: string[] = []
   source = stripDirectory(source)
   cleaned = stripDirectory(cleaned)
+  const full = source
+  if (opt.optional?.size) source = source.split('\n').filter((l) => !opt.optional!.has(l.trim())).join('\n')
   const src = tokens(source)
   const out = tokens(cleaned)
   const srcCount = counts(src)
   const outCount = counts(out)
   const outSet = new Set(out)
+  const allowed = new Set([...(full === source ? [] : tokens(full)), ...(opt.known ? tokens(opt.known) : [])])
+  const fullLength = full === source ? src.length : tokens(full).length
 
   // 1) 逐段：原文里「像句子」的段落，大部分词都不在输出里 → 被丢。
   const floor = opt.paragraphFloor ?? 0.55
@@ -155,11 +166,11 @@ export function verify(source: string, cleaned: string, opt: VerifyOptions = {})
 
   // 3) 输出里出现原文没有的词（补写、解释、幻觉）；汉字标签（单位、邮箱…）不计。
   const latinOut = out.filter((t) => !isCjk(t))
-  const added = latinOut.filter((t) => !srcCount.has(t)).length
+  const added = latinOut.filter((t) => !srcCount.has(t) && !allowed.has(t)).length
   if (added >= 10 && added / Math.max(1, latinOut.length) > 0.06) issues.push({ kind: 'added', detail: `新增 ${added} 个原文没有的词` })
 
   // 4) 输出明显比原文长：多半把上文又输出了一遍。
-  if (src.length >= 30 && out.length > src.length * 1.35 + 20) issues.push({ kind: 'duplicated', detail: `输出词数 ${out.length} 远多于原文 ${src.length}` })
+  if (src.length >= 30 && out.length > fullLength * 1.35 + 20) issues.push({ kind: 'duplicated', detail: `输出词数 ${out.length} 远多于原文 ${src.length}` })
 
   // 5) 表格行数。
   const sr = tableRows(source)
@@ -170,7 +181,7 @@ export function verify(source: string, cleaned: string, opt: VerifyOptions = {})
   const blocks = source.split(/\n[ \t]*\n/).map((b) => b.trim())
   const imgOf = (b: string) => [...b.matchAll(/!\[[^\]]*\]\(([^)\s]+)\)/g)].map((m) => m[1])
   const isCaption = (b: string) => /^(?:>\s*)?(?:\*\*|#{1,6}\s*)?\s*(?:Figure|Fig\.?|图)\s*\d/i.test(b)
-  const wanted = new Set<string>()
+  const wanted = new Set<string>([...source.matchAll(SHOT_IMAGE)].map((m) => m[1]))
   blocks.forEach((b, i) => {
     if (!isCaption(b)) return
     for (let j = Math.max(0, i - 4); j <= Math.min(blocks.length - 1, i + 4); j++) imgOf(blocks[j]).forEach((u) => wanted.add(u))
