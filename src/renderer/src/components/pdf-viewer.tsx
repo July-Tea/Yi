@@ -65,7 +65,7 @@ export function PdfViewer({ docId, onPdf, onLocation, destination }: {
   docId: string
   onPdf?(pdf: PDFDocumentProxy): void
   onLocation?(page: number, x: number, y: number, screenY: number): void
-  destination?: (PdfDestination & { screenY: number }) | null
+  destination?: (PdfDestination & { screenY: number; follow?: boolean; mark?: boolean }) | null
 }) {
   const scroller = useRef<HTMLDivElement>(null)
   const [data, setData] = useState<Uint8Array | null>(null)
@@ -89,7 +89,7 @@ export function PdfViewer({ docId, onPdf, onLocation, destination }: {
   const zoomRef = useRef(1)
   zoomRef.current = zoom
   const [current, setCurrent] = useState(1)
-  useReadingPosition(scroller, `${docId}/pdf`)
+  const haltRestore = useReadingPosition(scroller, `${docId}/pdf`)
 
   useEffect(() => {
     let alive = true
@@ -200,6 +200,7 @@ export function PdfViewer({ docId, onPdf, onLocation, destination }: {
     const page = col?.querySelector<HTMLElement>('[data-page="' + destination.page + '"]')
     if (!col || !page) return
     appliedDestination.current = destination
+    haltRestore.current()
     setFlash(null)
     let timer = 0
     const stop = scrollToLocation(col, () => {
@@ -211,9 +212,10 @@ export function PdfViewer({ docId, onPdf, onLocation, destination }: {
       const right = left + r.w * p.width
       return { top, left: left < box.left + 12 || right > box.right - 12 ? col.scrollLeft + (left + right - box.left - box.right) / 2 : undefined }
     }, () => {
+      if (destination.follow && !destination.mark) return
       setFlash(destination)
       timer = window.setTimeout(() => setFlash(null), 1400)
-    })
+    }, destination.follow)
     return () => { stop(); window.clearTimeout(timer) }
   }, [destination, geometryReady, pages])
 

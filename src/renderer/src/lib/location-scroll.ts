@@ -1,9 +1,9 @@
 type Position = { top: number; left?: number }
 
 /** Read the target again as lazy content lays out during the jump. */
-export function scrollToLocation(el: HTMLElement, target: () => Position, arrived: () => void) {
+export function scrollToLocation(el: HTMLElement, target: () => Position, arrived: () => void, instant = false) {
   const start = { top: el.scrollTop, left: el.scrollLeft }
-  const duration = matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 330
+  const duration = instant || matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 330
   const inputs = ['wheel', 'pointerdown', 'touchstart'] as const
   let frame = 0
   let started: number | undefined

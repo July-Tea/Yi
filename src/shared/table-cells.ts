@@ -83,3 +83,19 @@ export function replaceCell(text: string, cell: TableCell, value: string): strin
   }
   return text.slice(0, cell.from) + (cell.head ?? '') + next + (cell.tail ?? '') + text.slice(cell.to)
 }
+
+/** 编辑时看到的第几个字 → 源码偏移。 */
+export function cellOffset(text: string, cell: TableCell, caret: number): number {
+  const whole = cellText(text, cell)
+  for (let at = cell.from; at < cell.to; at++) {
+    const part = cellText(text, { ...cell, to: at })
+    if (part.length >= caret && whole.startsWith(part)) return at // 停在 <br> 中间时对不上，继续往后
+  }
+  return cell.to
+}
+
+/** 源码偏移落在哪一格、那一格里的第几个字。 */
+export function cellAt(text: string, cells: TableCell[], off: number): { n: number; caret: number } {
+  const n = Math.max(0, cells.reduce((last, c, i) => (!c.tail && c.from <= off ? i : last), 0))
+  return { n, caret: cellText(text, { ...cells[n], to: Math.max(cells[n].from, Math.min(off, cells[n].to)) }).length }
+}

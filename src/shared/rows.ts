@@ -73,3 +73,17 @@ export function joinBlocks(blocks: string[]): string {
   const kept = blocks.filter((b) => b.trim())
   return kept.length ? kept.join('\n\n') + '\n' : ''
 }
+
+/** 每一段从第几行开始（从 1 数）。 */
+export function lineStarts(pieces: string[], text: string): number[] {
+  const source = text.replace(/\r\n/g, '\n')
+  let at = 0
+  let line = 1
+  return pieces.map((piece) => {
+    const from = source.indexOf(piece, at)
+    if (from < 0) return line
+    for (let i = source.indexOf('\n', at); i >= 0 && i < from; i = source.indexOf('\n', i + 1)) line++
+    at = from
+    return line
+  })
+}

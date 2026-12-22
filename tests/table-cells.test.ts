@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { cellText, replaceCell, tableCells } from '../src/shared/table-cells'
+import { cellAt, cellOffset, cellText, replaceCell, tableCells } from '../src/shared/table-cells'
 
 const texts = (t: string) => tableCells(t)?.map((c) => cellText(t, c))
 const put = (t: string, i: number, v: string) => replaceCell(t, tableCells(t)![i], v)
@@ -45,4 +45,12 @@ describe('HTML 表格', () => {
 
 it('不是表格', () => {
   for (const t of ['a | b', 'text', '```\n| a |\n|---|\n```', '$$\n|x|\n$$']) expect(tableCells(t)).toBeNull()
+})
+
+it('格内光标与源码偏移互换', () => {
+  const t = '| Name | N |\n|---|---|\n| ab<br>cd | 1 |\n|  | x |'
+  const cells = tableCells(t)!
+  for (const [n, caret] of [[0, 0], [0, 4], [2, 1], [2, 3], [2, 5], [3, 1], [4, 0], [5, 1]]) expect(cellAt(t, cells, cellOffset(t, cells[n], caret))).toEqual({ n, caret })
+  expect(t.slice(0, cellOffset(t, cells[2], 3)).endsWith('ab<br>')).toBe(true)
+  expect(cellAt(t, cells, 0)).toEqual({ n: 0, caret: 0 })
 })

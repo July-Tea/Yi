@@ -26,6 +26,11 @@ import type { DocRecord, ReviewQuestion } from '@shared/types'
 import { cn } from '@/lib/utils'
 import { useDefaultLayout } from 'react-resizable-panels'
 import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from '@/components/ui/resizable'
+import { caretAt, hold, inView, placeElement, screenY, topPlace, type Arrival, type Caret, type Place } from '@/lib/place'
+import { savedPlace, savePlace } from '@/hooks/use-reading-position'
+import type { SourceHandle } from '@/components/source-editor'
+import { flash } from '@/lib/flash'
+import { lineStarts } from '@shared/rows'
 import { TextMenu } from '@/components/text-menu'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Skeleton } from '@/components/ui/skeleton'
@@ -97,7 +102,7 @@ export function DocumentView({ doc, chat, chatSlot, onOpenChat, onQuestions, onL
       setFind((f) => ({ n: (f?.n ?? 0) + 1, seed: picked.includes('\n') || picked.length > 200 ? '' : picked }))
       if (e.altKey) {
         setReplaceOpen(true)
-        setMode((m) => (m === 'preview' ? 'edit' : m)) // 预览只读，替换在编辑页做
+        if (modeRef.current === 'preview') go.current('edit') // 预览只读，替换在编辑页做
       }
     }
     window.addEventListener('keydown', onKey, true)
@@ -135,6 +140,8 @@ export function DocumentView({ doc, chat, chatSlot, onOpenChat, onQuestions, onL
   const modesRef = useRef(modes)
   modesRef.current = modes
   const mode: Mode = modes.includes(pickedMode) ? pickedMode : 'edit'
+  const modeRef = useRef(mode)
+  modeRef.current = mode
   useEffect(() => { const t = window.setTimeout(() => void loadChat(), 1000); return () => window.clearTimeout(t) }, []) // 先备好，第一次滑出来时就有内容
   const { clickLocation } = useReading()
   const location = usePdfLocation(doc.id, text ?? '', clickLocation && mode === 'source')
@@ -148,13 +155,13 @@ export function DocumentView({ doc, chat, chatSlot, onOpenChat, onQuestions, onL
   const locateQuestion = (q: ReviewQuestion) => {
     const row = splitParagraphs(text ?? '').findIndex((p) => p.includes(q.where))
     if (row < 0) { toast.info('这一处已经改动过，找不到原来的位置'); return }
-    if (mode !== 'source') setMode('edit')
+    if (mode !== 'source') go.current('edit', true)
     showText({ row, screenY: window.innerHeight * 0.35 })
   }
   const openPage = (q: ReviewQuestion) => {
     const screenY = window.innerHeight * 0.35
     const row = splitParagraphs(text ?? '').findIndex((p) => p.includes(q.where))
-    setMode('source')
+    go.current('source', true)
     showPdf({ page: q.page!, rect: q.rect ?? { x: 0, y: 0, w: 1, h: 0.02 }, screenY })
     if (row >= 0) showText({ row, screenY })
   }
@@ -198,18 +205,7 @@ export function DocumentView({ doc, chat, chatSlot, onOpenChat, onQuestions, onL
     () => (showTranslated ? pairs.rows!.map((r) => (r.status !== 'pending' && r.translation) || r.source).join('\n\n') : ''),
     [showTranslated, pairs.rows]
   )
-  // 两种语言长度不同，切换时按比例保住阅读位置
-  const scrollRatio = useRef<number | null>(null)
-  const toggleTranslated = () => {
-    const el = previewRef.current
-    if (el) scrollRatio.current = el.scrollTop / el.scrollHeight
-    setWantTranslated(!showTranslated)
-  }
-  useLayoutEffect(() => {
-    const el = previewRef.current
-    if (el && scrollRatio.current !== null) el.scrollTop = scrollRatio.current * el.scrollHeight
-    scrollRatio.current = null
-  }, [showTranslated])
+  const toggleTranslated = () => { stay(); setWantTranslated(!showTranslated) }
   const pending = useRef<{ id: string; file: string; text: string } | null>(null)
   const timer = useRef<number>(undefined)
   const writing = useRef<Promise<unknown>>(Promise.resolve())
@@ -251,8 +247,8 @@ export function DocumentView({ doc, chat, chatSlot, onOpenChat, onQuestions, onL
     const onKey = (e: KeyboardEvent) => {
       if (!(e.metaKey || e.ctrlKey)) return
       const n = Number(e.key)
-      if (n >= 1 && n <= 4 && modesRef.current[n - 1]) { e.preventDefault(); setMode(modesRef.current[n - 1]) }
-      else if (e.key === 'e') { e.preventDefault(); setSourceMode((r) => !r) }
+      if (n >= 1 && n <= 4 && modesRef.current[n - 1]) { e.preventDefault(); go.current(modesRef.current[n - 1]) }
+      else if (e.key === 'e') { e.preventDefault(); toggleSource.current() }
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
@@ -349,12 +345,115 @@ export function DocumentView({ doc, chat, chatSlot, onOpenChat, onQuestions, onL
   const pairBlocks = useMemo(() => (pairs.rows ?? []).map((r) => r.translation || r.source), [pairs.rows])
   const pairSourceBlocks = useMemo(() => (pairs.rows ?? []).map((r) => r.source), [pairs.rows])
   const blocksFor = (el: Element) => (mode === 'pair' ? (el.closest('[data-col="b"]') ? pairBlocks : pairSourceBlocks) : mode === 'preview' ? previewBlocks : sourceBlocks)
+
+  // ── 各视图共用的位置（lib/place.ts） ──
+  const [arrival, setArrival] = useState<Arrival | null>(() => {
+    const saved = savedPlace(doc.id)
+    return saved && { place: { ...saved, cursor: false }, rest: new Map(), text: '' }
+  })
+  const caret = useRef<Caret | null>(null) // 预览、翻译页没有光标：带过来的，或在预览里点到的
+  const sourceHandle = useRef<SourceHandle | null>(null)
+  const lastScrolled = useRef<HTMLElement | null>(null)
+  const leftSource = useRef<Place | null>(null)
+  const shownPieces = () => (showTranslated ? pairs.rows!.map((r) => (r.status !== 'pending' && r.translation) || r.source) : sourceBlocks)
+  const starts = () => (mode === 'preview' ? lineStarts(shownPieces(), showTranslated ? translated : (text ?? '')) : [])
+  /** 现在的位置。没动过就还是来时的那个，来回切换才不会漂移。 */
+  const take = (): Place | null => {
+    const root = content.current
+    if (!root || text === null) return arrival?.place ?? null
+    const still = (at: Caret | null, scrollers: HTMLElement[]) => !!arrival && (!arrival.text || arrival.text === text) &&
+      scrollers.every((s) => Math.abs((arrival.rest.get(s) ?? -9) - s.scrollTop) < 2) &&
+      (at ? arrival.place.cursor && at.row === arrival.place.row && at.off === arrival.place.off : !arrival.place.cursor)
+    if (rawSource) return sourceHandle.current?.take((at, scroller) => !still(at, [scroller])) ?? arrival?.place ?? null
+    const scrollers = [...root.querySelectorAll<HTMLElement>('[data-place]')]
+    if (!scrollers.length) return arrival?.place ?? null
+    const lines = starts()
+    const editing = mode === 'source' || mode === 'edit'
+    const own = editing ? rowActions.current?.caret() ?? null : null
+    const at: Caret | null = editing ? own && { row: own.row, off: own.off } : caret.current
+    const y = editing ? own?.y ?? null : at && screenY(scrollers[0], { ...at, d: 0, cursor: true }, mode === 'preview' && !showTranslated ? sourceBlocks : shownPieces(), lines)
+    const seen = at && y !== null && inView(scrollers[0], y) ? at : null
+    if (still(seen, scrollers)) return arrival!.place
+    if (seen) return { ...seen, d: 0, y: y! - scrollers[0].getBoundingClientRect().top, cursor: true }
+    return topPlace(scrollers.find((s) => s === lastScrolled.current) ?? scrollers[0], lines)
+  }
+  /** 版面要变（换视图、换语言、切联动）之前调用。 */
+  const stay = (jump = false): Place | null => {
+    const place = jump ? null : take()
+    lastScrolled.current = null
+    caret.current = place?.cursor ? { row: place.row, off: place.off } : null
+    setArrival(place && { place, rest: new Map(), text: text ?? '' })
+    return place
+  }
+  /** jump：接下来有明确要去的地方，不必保持位置。 */
+  const changeMode = (next: Mode, jump = false) => {
+    if (next === mode) return
+    const place = stay(jump)
+    if (mode === 'source') leftSource.current = place
+    // 稿子这边动过位置，PDF 才跟过去
+    location.follow(next === 'source' && place && place !== leftSource.current
+      ? { row: place.row, fraction: place.cursor ? (place.off ?? 0) / Math.max(1, sourceBlocks[place.row]?.length ?? 1) : place.d, screenY: (content.current?.getBoundingClientRect().top ?? 0) + place.y, mark: place.cursor }
+      : null)
+    setMode(next)
+  }
+  const go = useRef(changeMode)
+  go.current = changeMode
+  const toggleSource = useRef(() => {})
+  toggleSource.current = () => { if (mode === 'source') stay(); setSourceMode((r) => !r) }
+
+  const ready = mode === 'pair' ? !!pairs.rows : text !== null
+  useLayoutEffect(() => {
+    const root = content.current
+    if (!arrival || !ready || !root || rawSource) return // 纯源码由编辑器自己对齐
+    const { place, rest } = arrival
+    const lines = starts()
+    const blocks = mode === 'preview' && !showTranslated ? sourceBlocks : shownPieces()
+    const scrollers = [...root.querySelectorAll<HTMLElement>('[data-place]')]
+    const editing = mode === 'source' || mode === 'edit'
+    // 译文的字和原文对不上，只到段
+    const target = mode === 'preview' && showTranslated ? { ...place, off: undefined } : place
+    const stops = scrollers.map((s) => hold(s, () => {
+      if (place.cursor && editing && s.dataset.place === 'src') { const y = rowActions.current?.caret()?.y; if (y != null) return y }
+      return screenY(s, target, blocks, lines)
+    }, place.y, rest, { once: !!find }))
+    if (place.cursor && !editing) for (const s of scrollers) { const el = placeElement(s, place.row, lines); if (el) flash(el) }
+    const frame = place.cursor && editing ? requestAnimationFrame(() => rowActions.current?.focus()) : 0
+    return () => { stops.forEach((stop) => stop()); cancelAnimationFrame(frame) }
+  }, [arrival, ready])
+
+  // 滚动停下后存盘；重新打开文档时回到这里
+  const store = useRef({ timer: 0, run: () => {} })
+  store.current.run = () => { window.clearTimeout(store.current.timer); store.current.timer = 0; const place = take(); if (place) savePlace(doc.id, place) }
+  useLayoutEffect(() => {
+    const el = content.current!
+    const onScroll = (e: Event) => {
+      const target = e.target as HTMLElement
+      if (!target.dataset?.place && !target.classList?.contains('cm-scroller')) return
+      lastScrolled.current = target
+      window.clearTimeout(store.current.timer)
+      store.current.timer = window.setTimeout(() => store.current.run(), 400)
+    }
+    el.addEventListener('scroll', onScroll, { capture: true, passive: true })
+    return () => { el.removeEventListener('scroll', onScroll, true); if (store.current.timer) store.current.run() }
+  }, [])
+
+  /** 预览里点一下：记为当前位置，切回编辑时光标落在这个字上。 */
+  const markPlace = (e: React.MouseEvent) => {
+    const el = e.target as Element
+    if (e.detail !== 1 || e.shiftKey || e.metaKey || e.ctrlKey || el.closest('a, button, input, img, summary') || window.getSelection()?.isCollapsed === false || !previewRef.current) return
+    const lines = starts()
+    const at = caretAt(previewRef.current, el, e.clientX, e.clientY, sourceBlocks, lines, !showTranslated)
+    if (!at) return
+    caret.current = at
+    const target = el.closest('.reading > [data-line]')
+    if (target) flash(target)
+  }
   const readingMode = mode === 'preview' || mode === 'pair'
-  const editor = <Suspense fallback={null}><SourceEditor value={text ?? ''} onChange={onChange} onLocation={clickLocation ? location.fromText : undefined} destination={location.toText} /></Suspense>
+  const editor = <Suspense fallback={null}><SourceEditor value={text ?? ''} onChange={onChange} onLocation={clickLocation ? location.fromText : undefined} destination={location.toText} arrival={arrival} hold={!find} handle={sourceHandle} /></Suspense>
   const preview = (
     <div className="relative h-full">
       <ZoomBadge zoom={zoom} />
-      <Zoomable ref={previewRef} zoom={zoom} memory={`${doc.id}/preview`} className="h-full">
+      <Zoomable ref={previewRef} zoom={zoom} data-place="line" className="h-full" onClick={markPlace}>
         <div className="reading-column px-12 py-8"><Markdown docId={doc.id}>{showTranslated ? translated : (text ?? '')}</Markdown></div>
       </Zoomable>
     </div>
@@ -363,7 +462,7 @@ export function DocumentView({ doc, chat, chatSlot, onOpenChat, onQuestions, onL
   return (
     <div className="flex h-full flex-col">
       <div className="flex h-10 shrink-0 items-center gap-3 border-b px-4 select-none">
-        <Tabs value={mode} onValueChange={(v) => setMode(v as Mode)}>
+        <Tabs value={mode} onValueChange={(v) => changeMode(v as Mode)}>
           <TabsList className="group-data-[orientation=horizontal]/tabs:h-7">
             {doc.hasPdf && <TabsTrigger value="source">原文</TabsTrigger>}
             <TabsTrigger value="edit">编辑</TabsTrigger>
@@ -380,14 +479,14 @@ export function DocumentView({ doc, chat, chatSlot, onOpenChat, onQuestions, onL
           {mode === 'source' ? (
             <Tooltip>
               <TooltipTrigger asChild>
-                <Button size="icon" variant="outline" className="size-7 [&_svg:not([class*=size-])]:size-3.5" aria-label={sourceMode ? '切换到阅读版式' : '切换到源码模式'} onClick={() => setSourceMode((r) => !r)}>
+                <Button size="icon" variant="outline" className="size-7 [&_svg:not([class*=size-])]:size-3.5" aria-label={sourceMode ? '切换到阅读版式' : '切换到源码模式'} onClick={() => toggleSource.current()}>
                   {sourceMode ? <PencilLine /> : <FileCode2 />}
                 </Button>
               </TooltipTrigger>
               <TooltipContent>{sourceMode ? '阅读版式（⌘E）' : '源码模式（⌘E）'}</TooltipContent>
             </Tooltip>
           ) : (
-          <PairControls pairs={pairsView} mode={mode} linked={linked} onLinkedChange={setLinked} onStarted={() => setMode('pair')} translated={showTranslated} onToggleTranslated={hasTranslation ? toggleTranslated : undefined} />
+          <PairControls pairs={pairsView} mode={mode} linked={linked} onLinkedChange={(v) => { stay(); setLinked(v) }} onStarted={() => changeMode('pair')} translated={showTranslated} onToggleTranslated={hasTranslation ? toggleTranslated : undefined} />
           )}
           <ExportMenu doc={doc} translated={hasTranslation} before={flush} />
           <Button size="icon" variant="outline" className={cn('size-7 [&_svg:not([class*=size-])]:size-3.5', outline && 'bg-accent')} aria-label="目录" aria-pressed={outline} onClick={() => showOutline(!outline)}><List /></Button>
@@ -400,7 +499,7 @@ export function DocumentView({ doc, chat, chatSlot, onOpenChat, onQuestions, onL
             root={content} request={find} units={byRow && pairs.running ? null : units} replacing={replacing} canReplace note={note}
             onToggleReplace={() => {
               setReplaceOpen(!replacing)
-              if (mode === 'preview') setMode('edit')
+              if (mode === 'preview') changeMode('edit')
             }}
             onReplace={async (changes) => (mode === 'pair' ? replaceRows(changes) : replaceBlocks(changes))}
             onReveal={onReveal} onClose={closeFind}
@@ -410,7 +509,7 @@ export function DocumentView({ doc, chat, chatSlot, onOpenChat, onQuestions, onL
           root={content} rows={rowActions} pairs={pairActions} pairRows={pairs.rows} running={pairs.running}
           onQuote={(t) => { setQuote(t); onOpenChat() }} onFind={(seed) => setFind((f) => ({ n: (f?.n ?? 0) + 1, seed }))}
           docId={doc.id} onViewImage={(src) => setViewing({ src })}
-          onEditSource={(row) => { setOpenBlock(row.source); setMode('edit') }}
+          onEditSource={(row) => { setOpenBlock(row.source); changeMode('edit', true) }}
           translated={showTranslated} onToggleTranslated={mode === 'preview' && hasTranslation ? toggleTranslated : undefined}
         >
         <div ref={content} className="yi-paper h-full">
@@ -425,11 +524,11 @@ export function DocumentView({ doc, chat, chatSlot, onOpenChat, onQuestions, onL
             </ResizablePanel>
             <ResizableHandle withHandle />
             <ResizablePanel id="text" defaultSize="50%" minSize="25%">
-              {sourceMode ? <div className="h-full overflow-auto">{editor}</div> : <RowEditor actions={rowActions} inline onLocation={clickLocation ? location.fromText : undefined} destination={location.toText} docId={doc.id} text={text} onChange={onChange} linked={linked} history={history.current} reveal={reveal} />}
+              {sourceMode ? <div className="h-full overflow-auto">{editor}</div> : <RowEditor actions={rowActions} place={find ? null : arrival?.place} inline onLocation={clickLocation ? location.fromText : undefined} destination={location.toText} docId={doc.id} text={text} onChange={onChange} linked={linked} history={history.current} reveal={reveal} />}
             </ResizablePanel>
           </ResizablePanelGroup>
         ) : mode === 'edit' ? (
-          <RowEditor actions={rowActions} destination={location.toText} open={openBlock} onOpened={() => setOpenBlock(null)} docId={doc.id} text={text} onChange={onChange} linked={linked} history={history.current} reveal={reveal} />
+          <RowEditor actions={rowActions} place={find ? null : arrival?.place} destination={location.toText} open={openBlock} onOpened={() => setOpenBlock(null)} docId={doc.id} text={text} onChange={onChange} linked={linked} history={history.current} reveal={reveal} />
         ) : (
           preview
         )}

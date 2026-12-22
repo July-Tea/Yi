@@ -13,8 +13,9 @@ import { caretRect, renderedCaretY, renderedOffset } from '@/lib/caret'
 import { documentOwnsKeys, isSelectAll } from '@/lib/keys'
 import { Markdown, readingLang } from '@/components/markdown'
 import { sourceKind } from '@shared/source-kind'
-import { cellText, replaceCell, tableCells, type TableCell } from '@shared/table-cells'
-import { CellEditor, type CellMove } from '@/components/cell-editor'
+import type { Caret, Place } from '@/lib/place'
+import { cellAt, cellOffset, cellText, replaceCell, tableCells, type TableCell } from '@shared/table-cells'
+import { CellEditor, caretIn, type CellMove } from '@/components/cell-editor'
 import { cn } from '@/lib/utils'
 import { columnSelect, SplitHandle, useSplit } from '@/components/split'
 import { useZoom, Zoomable, ZoomBadge } from '@/components/zoomable'
@@ -84,6 +85,17 @@ function alignAtY(column: HTMLElement, row: HTMLElement, y: number, anchorY: () 
   }
   align()
 }
+/** 从别的视图带着光标过来：落在同一个字上；阅读版式里落在表格就回到那一格。 */
+function placed(blocks: string[], place: Place | null | undefined, inline: boolean | undefined): Active | null {
+  const block = place?.cursor ? blocks[place.row] : undefined
+  if (!place || block === undefined) return null
+  const off = Math.min(place.off ?? 0, block.length)
+  const cells = inline ? tableCells(block) : null
+  if (!cells) return { index: place.row, caret: off }
+  const { n, caret } = cellAt(block, cells, off)
+  return { index: place.row, caret, cell: { n, base: block, cells } }
+}
+
 /** 整篇文档的撤销历史（跨段落）；text 是历史对应的最新内容，对不上说明被别处改过。 */
 export type History = { undo: Step[]; redo: Step[]; text: string | null; typing: { row: number; at: number } | null }
 export const newHistory = (): History => ({ undo: [], redo: [], text: null, typing: null })
@@ -91,6 +103,10 @@ export const newHistory = (): History => ({ undo: [], redo: [], text: null, typi
 /** 右键菜单对段落的操作；段号按 blocks 算。 */
 export interface RowActions {
   blocks: string[]
+  /** 光标在哪一段的哪个字，以及它现在在屏幕上的高度 */
+  caret(): (Caret & { off: number; y: number | null }) | null
+  /** 切换视图时点的是页签，焦点会被它拿走：还给光标所在处 */
+  focus(): void
   editing: number | null
   canMerge(i: number): boolean
   edit(i: number): void
@@ -101,11 +117,15 @@ export interface RowActions {
 }
 
 /** inline：单栏阅读版式（原文页用），渲染结果即正文，点哪段哪段变成源码。 */
-export function RowEditor({ docId, text, onChange, linked, history, inline, reveal, onLocation, destination, actions, open, onOpened }: { actions?: React.RefObject<RowActions | null>; open?: string | null; onOpened?(): void; docId: string; text: string; onChange(v: string): void; linked: boolean; history: History; inline?: boolean; reveal?: { row: number } | null; onLocation?(row: number, fraction: number, y: number): void; destination?: { row: number; screenY: number } | null }) {
+export function RowEditor({ place, docId, text, onChange, linked, history, inline, reveal, onLocation, destination, actions, open, onOpened }: { place?: Place | null; actions?: React.RefObject<RowActions | null>; open?: string | null; onOpened?(): void; docId: string; text: string; onChange(v: string): void; linked: boolean; history: History; inline?: boolean; reveal?: { row: number } | null; onLocation?(row: number, fraction: number, y: number): void; destination?: { row: number; screenY: number } | null }) {
   const { clickLocation } = useReading()
   const locationClick = useLocationClick()
   const [blocks, setBlocks] = useState<string[]>(() => splitParagraphs(text))
-  const [active, setActive] = useState<Active | null>(null)
+  const [active, setActive] = useState<Active | null>(() => placed(blocks, place, inline))
+  // 渲染出来的格子和源码对不上时，改为编辑整段源码
+  useLayoutEffect(() => {
+    if (active?.cell && cellEls(active.index).length !== active.cell.cells.length) setActive({ index: active.index, caret: cellOffset(blocks[active.index], active.cell.cells[active.cell.n], active.caret) })
+  }, [])
   const cursor: Cursor = active && { index: active.index, caret: active.caret, cell: active.cell?.n }
   const emitted = useRef(text)
   const wrap = useRef<HTMLDivElement>(null)
@@ -353,6 +373,31 @@ export function RowEditor({ docId, text, onChange, linked, history, inline, reve
   }
   useImperativeHandle(actions, () => ({
     blocks,
+    caret() {
+      if (!active) return null
+      const { index, cell } = active
+      const map = settleRow(blocks, index).map
+      const el = cell && wrap.current?.querySelector<HTMLElement>('.yi-cell')
+      if (cell) {
+        const now = tableCells(blocks[index])?.[cell.n]
+        if (!now) return null
+        const box = el?.getBoundingClientRect()
+        const native = window.getSelection()
+        const line = el && native?.rangeCount && el.contains(native.focusNode) ? native.getRangeAt(0).getClientRects()[0] : undefined
+        return { row: index, off: cellOffset(blocks[index], now, el ? caretIn(el) : active.caret), y: line ? line.top + line.height / 2 : box ? box.top + Math.min(box.height / 2, 14) : null }
+      }
+      const off = view.current?.dom.isConnected ? view.current.state.selection.main.head : Math.min(Math.max(0, active.caret), blocks[index].length)
+      const at = view.current?.dom.isConnected ? view.current.coordsAtPos(off) : null
+      const pre = at ? null : wrap.current?.querySelector<HTMLElement>(`pre[data-pre="${index}"]`)
+      const rect = at ?? (pre ? caretRect(pre, off) : null)
+      const to = map({ row: index, off })
+      return { ...to, y: rect && (rect.top + rect.bottom) / 2 }
+    },
+    focus() {
+      const el = wrap.current?.querySelector<HTMLElement>('.yi-cell')
+      if (el) { if (document.activeElement !== el) el.focus({ preventScroll: true }) }
+      else if (view.current?.dom.isConnected && !view.current.hasFocus) view.current.focus()
+    },
     editing: active && !active.cell ? active.index : null,
     canMerge: (i) => !!merged(blocks, order, i),
     edit(i) { activate(i, -1); scrollToRow(i) },
@@ -480,7 +525,7 @@ export function RowEditor({ docId, text, onChange, linked, history, inline, reve
         {/* 代理框是 fixed 定位，放在缩放层外面 */}
         {selection.element}
         <ZoomBadge zoom={zoom} />
-        <Zoomable expandable onPointerDownCapture={locationClick.onPointerDownCapture} onDoubleClickCapture={locationClick.onDoubleClickCapture} ref={attach} zoom={zoom} memory={`${docId}/source`} className="yi-inline h-full" onClick={(e) => { if ((e.target === e.currentTarget || (e.target as Element).hasAttribute('data-stage')) && !selection.justDragged()) close() }}>
+        <Zoomable expandable onPointerDownCapture={locationClick.onPointerDownCapture} onDoubleClickCapture={locationClick.onDoubleClickCapture} ref={attach} zoom={zoom} data-place="src" className="yi-inline h-full" onClick={(e) => { if ((e.target === e.currentTarget || (e.target as Element).hasAttribute('data-stage')) && !selection.justDragged()) close() }}>
         <div className="reading-column px-6 py-6">
           {order.map((i) => (
             <div
@@ -528,7 +573,7 @@ export function RowEditor({ docId, text, onChange, linked, history, inline, reve
       {zoom.zoom === 1 && <SplitHandle split={split} />}
       <ZoomBadge zoom={zoom} />
       {aligned ? (
-        <Zoomable zoom={zoom} className="h-full">
+        <Zoomable zoom={zoom} data-place="src" className="h-full">
           {blocks.map((b, i) => (
             <section key={i} data-row={i} style={split.rows} className={cn(rowCls, 'grid')}>
               <Gutter index={i} active={active?.index === i} />
@@ -542,7 +587,7 @@ export function RowEditor({ docId, text, onChange, linked, history, inline, reve
         </Zoomable>
       ) : (
         <div className="grid h-full" style={split.columns}>
-          <div ref={sourceCol} data-col="a" className="min-h-0 overflow-auto">
+          <div ref={sourceCol} data-place="src" data-col="a" className="min-h-0 overflow-auto">
             {blocks.map((b, i) => (
               <div key={i} data-src={i} className={cn('flex pr-6', lazy)}>
                 <Gutter index={i} active={active?.index === i} />
@@ -556,7 +601,7 @@ export function RowEditor({ docId, text, onChange, linked, history, inline, reve
             ))}
             <div className="h-24" />
           </div>
-          <Zoomable ref={previewCol} zoom={zoom} expandable data-col="b" className="min-h-0 border-l">
+          <Zoomable ref={previewCol} zoom={zoom} expandable data-place="row" data-col="b" className="min-h-0 border-l">
             {blocks.map((b, i) => (
               <div key={i} data-row={i} className={cn('cursor-text px-6 py-4', lazy)} onClick={(e) => jumpSource(i, e)}>
                 <Preview docId={docId} text={b} />

@@ -1,0 +1,133 @@
+/**
+ * 各视图共用的「当前位置」：第几段、段内哪个字、在屏幕上多高。
+ * 只在切换视图那一刻（和滚动停下后存盘时）量一次；找段落用二分，不逐段读版面。
+ *
+ * 滚动容器用 data-place 标明自己的段落怎么认：src / row / pair 是带段号的元素，line 是预览页（按源码行号）。
+ */
+import { cellOffset, cellText, tableCells } from '@shared/table-cells'
+import { renderedCaretY, renderedOffset } from '@/lib/caret'
+
+/** off 是这一段源码里的偏移；没有就只到段。 */
+export type Caret = { row: number; off?: number }
+/** cursor 为假时按 d（露出到这一段的几分之几）对齐，不放光标。y 从滚动容器顶上量起。 */
+export type Place = Caret & { d: number; y: number; cursor: boolean }
+/** 一次切换。rest 记下各栏对齐后停在哪：回头没动过，就沿用原来的位置，来回切换不漂移。 */
+export type Arrival = { place: Place; rest: Map<HTMLElement, number>; text: string }
+
+const LINES = ':scope .reading > [data-line]'
+const ATTR = { src: 'data-src', row: 'data-row', pair: 'data-pair' } as const
+type Kind = keyof typeof ATTR | 'line'
+const kindOf = (scroller: HTMLElement) => scroller.dataset.place as Kind
+
+/** 有序列表里最后一个满足条件的下标；没有为 -1。 */
+function lastIndex(length: number, ok: (i: number) => boolean): number {
+  let lo = -1
+  let hi = length - 1
+  while (lo < hi) {
+    const mid = (lo + hi + 1) >> 1
+    if (ok(mid)) lo = mid
+    else hi = mid - 1
+  }
+  return lo
+}
+
+const lineOf = (el: Element) => Number(el.getAttribute('data-line'))
+const rowAtLine = (starts: number[], line: number) => Math.max(0, lastIndex(starts.length, (i) => starts[i] <= line))
+
+function elementOf(scroller: HTMLElement, row: number, starts: number[]): HTMLElement | null {
+  const kind = kindOf(scroller)
+  if (kind !== 'line') return scroller.querySelector<HTMLElement>(`[${ATTR[kind]}="${row}"]`)
+  const list = scroller.querySelectorAll<HTMLElement>(LINES)
+  const line = starts[row]
+  // 这一段的第一个元素；注释之类挪到文末的，落在它前面那一段
+  const i = lastIndex(list.length, (n) => lineOf(list[n]) < line) + 1
+  return (list[i] && (row + 1 >= starts.length || lineOf(list[i]) < starts[row + 1]) ? list[i] : list[i - 1]) ?? null
+}
+
+/** 视口顶上那一段。 */
+export function topPlace(scroller: HTMLElement, starts: number[]): Place | null {
+  const kind = kindOf(scroller)
+  const list = scroller.querySelectorAll<HTMLElement>(kind === 'line' ? LINES : `[${ATTR[kind]}]`)
+  if (!list.length) return null
+  const top = scroller.getBoundingClientRect().top
+  const i = Math.min(list.length - 1, lastIndex(list.length, (n) => list[n].getBoundingClientRect().bottom <= top + 1) + 1)
+  const box = list[i].getBoundingClientRect()
+  const row = kind === 'line' ? rowAtLine(starts, lineOf(list[i])) : Number(list[i].getAttribute(ATTR[kind]))
+  const y = box.top - top
+  return { row, y: Math.max(0, y), d: y < 0 && box.height ? Math.min(1, -y / box.height) : 0, cursor: false }
+}
+
+/** 这个位置现在在屏幕上的高度（量的是光标那一行的中线）；元素还没出来时为 null。 */
+export function screenY(scroller: HTMLElement, place: Pick<Place, 'row' | 'off' | 'd' | 'cursor'>, blocks: string[], starts: number[]): number | null {
+  const el = elementOf(scroller, place.row, starts)
+  if (!el) return null
+  const box = el.getBoundingClientRect()
+  if (!place.cursor) return box.top + place.d * box.height
+  const block = blocks[place.row] ?? ''
+  if (place.off === undefined) return box.top + Math.min(box.height / 2, 28)
+  const reading = kindOf(scroller) === 'line' ? el : el.querySelector<HTMLElement>('.reading')
+  return reading && kindOf(scroller) !== 'pair' ? renderedCaretY(reading, block, place.off) : box.top + (place.off / Math.max(1, block.length)) * box.height
+}
+
+export const placeElement = elementOf
+
+/** 预览里点到的地方 → 稿子里的位置。exact 为假（显示的是译文）时只到段。 */
+export function caretAt(scroller: HTMLElement, target: Element, x: number, y: number, blocks: string[], starts: number[], exact: boolean): Caret | null {
+  const el = target.closest<HTMLElement>('.reading > [data-line]')
+  if (!el || !scroller.contains(el)) return null
+  const row = rowAtLine(starts, lineOf(el))
+  const block = blocks[row]
+  if (block === undefined) return null
+  if (!exact) return { row }
+  const td = target.closest<HTMLElement>('td, th')
+  const cells = td && tableCells(block)
+  const all = td ? [...el.querySelectorAll('td, th')] : []
+  if (td && cells?.length === all.length) {
+    const cell = cells[all.indexOf(td)]
+    return { row, off: cellOffset(block, cell, renderedOffset(td, cellText(block, cell), x, y)) }
+  }
+  return { row, off: renderedOffset(el, block, x, y) }
+}
+
+/** 让某处停在离顶 y 的地方；内容陆续排出来时再对几次；人一动手、或别处（目录、查找）滚动了它，就停。
+ * selfScrolling：容器自己会调整滚动位置（CodeMirror），分不清是谁动的，只看人的操作。 */
+export function hold(scroller: HTMLElement, measure: () => number | null, y: number, rest: Map<HTMLElement, number>, { once = false, selfScrolling = false } = {}): () => void {
+  const inputs = ['wheel', 'pointerdown', 'keydown'] as const
+  const started = performance.now()
+  let found = 0
+  let frame = 0
+  let frames = 0
+  let last = -1
+  const anchoring = scroller.style.overflowAnchor
+  scroller.style.overflowAnchor = 'none' // 浏览器自己的滚动补偿会和这里打架
+  const stop = () => {
+    cancelAnimationFrame(frame)
+    scroller.style.overflowAnchor = anchoring
+    inputs.forEach((name) => window.removeEventListener(name, stop, true))
+  }
+  const align = () => {
+    if (!scroller.isConnected) return stop()
+    // 头两帧里缩放复位也会动它，不算
+    if (!selfScrolling && last >= 0 && ++frames > 2 && Math.abs(scroller.scrollTop - last) > 2 && scroller.scrollTop < scroller.scrollHeight - scroller.clientHeight - 2) return stop()
+    const at = measure()
+    const now = performance.now()
+    if (at !== null) {
+      found ||= now
+      const delta = at - scroller.getBoundingClientRect().top - Math.max(0, Math.min(y, scroller.clientHeight - 32))
+      if (Math.abs(delta) > 1) scroller.scrollTop += delta
+      last = scroller.scrollTop
+      rest.set(scroller, last)
+      if (once || now - found > 500) return stop()
+    }
+    if (now - started > 4000) return stop()
+    frame = requestAnimationFrame(align)
+  }
+  inputs.forEach((name) => window.addEventListener(name, stop, { capture: true, passive: true }))
+  align()
+  return stop
+}
+
+export const inView = (scroller: HTMLElement, at: number) => {
+  const box = scroller.getBoundingClientRect()
+  return at >= box.top && at <= box.bottom
+}

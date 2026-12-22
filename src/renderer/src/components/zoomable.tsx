@@ -1,10 +1,9 @@
 /**
- * 阅读区的滚动容器：触控板双指放大（像看图一样整体放大，不重新换行，放大后可左右平移），并记住阅读位置。
+ * 阅读区的滚动容器：触控板双指放大（像看图一样整体放大，不重新换行，放大后可左右平移）。
  * 手势过程中只做 transform，停手后才提交为 CSS zoom，长文档也跟手。
  */
 import { useCallback, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, type HTMLAttributes, type Ref } from 'react'
 import { flushSync } from 'react-dom'
-import { useReadingPosition } from '@/hooks/use-reading-position'
 import { documentOwnsKeys } from '@/lib/keys'
 import { SMART_ZOOM } from '@/lib/smart-zoom'
 import { cn } from '@/lib/utils'
@@ -82,7 +81,7 @@ export function ZoomBadge({ zoom }: { zoom: Zoom }) {
 }
 
 /** expandable：分栏里的一栏。放大时铺满整页（盖住另一栏），复原回到原位；父级格子不能有别的定位内容。 */
-export function Zoomable({ zoom: { zoom, setZoom }, memory, ref, className, expandable, children, ...rest }: HTMLAttributes<HTMLDivElement> & { zoom: Zoom; memory?: string; ref?: Ref<HTMLDivElement>; expandable?: boolean }) {
+export function Zoomable({ zoom: { zoom, setZoom }, ref, className, expandable, children, ...rest }: HTMLAttributes<HTMLDivElement> & { zoom: Zoom; ref?: Ref<HTMLDivElement>; expandable?: boolean }) {
   const scroller = useRef<HTMLDivElement>(null)
   const stage = useRef<HTMLDivElement>(null)
   useImperativeHandle(ref, () => scroller.current!, [])
@@ -102,7 +101,6 @@ export function Zoomable({ zoom: { zoom, setZoom }, memory, ref, className, expa
   const focus = useRef<Span | null>(null)
   // 挂载时就可能带着倍率（切页签、切联动），宽度要在第一帧之前量好
   useLayoutEffect(() => { setWidth(scroller.current!.clientWidth); setView(scroller.current!.clientWidth) }, [])
-  useReadingPosition(scroller, memory)
 
   useEffect(() => {
     const el = scroller.current!

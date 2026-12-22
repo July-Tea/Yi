@@ -18,11 +18,17 @@ export function usePdfLocation(id: string, text: string, enabled: boolean) {
   const cached = useRef<Promise<void> | null>(null)
   const request = useRef<Request | null>(null)
   const revision = useRef(0)
+  const fingerprint = useRef<string | null>(null)
+  const followTimer = useRef(0)
   const activeOcr = useRef(false)
   const currentText = useRef(text)
   currentText.current = text
+  // 建好的对照索引：稿子没变就接着用，不必每次从头来
+  const built = useRef<{ source: string; index: PdfLocationIndex; pages: Map<number, PdfTextPage> } | null>(null)
+  // 切到原文页时要跟过去的位置，等 PDF 打开后再找
+  const following = useRef<{ row: number; fraction: number; screenY: number; mark: boolean } | null>(null)
   const [notice, setNotice] = useState<Notice | null>(null)
-  const [toPdf, setToPdf] = useState<(PdfDestination & { screenY: number }) | null>(null)
+  const [toPdf, setToPdf] = useState<(PdfDestination & { screenY: number; follow?: boolean; mark?: boolean }) | null>(null)
   const [toText, setToText] = useState<{ row: number; screenY: number } | null>(null)
   const cancel = () => {
     revision.current++
@@ -41,17 +47,18 @@ export function usePdfLocation(id: string, text: string, enabled: boolean) {
     return () => window.clearTimeout(timer)
   }, [notice])
 
-  const locate = async (target: Request, allowOcr = false) => {
+  /** follow：切换视图时顺带跟过去，找不到就算了，不提示也不识别。 */
+  const locate = async (target: Request, allowOcr = false, follow?: { mark: boolean }) => {
     const document = pdf.current
     if (!enabled || !document || activeOcr.current) return
-    request.current = target
+    if (!follow) request.current = target
     const sequence = ++revision.current
     const stillCurrent = () => sequence === revision.current && document === pdf.current
     const source = currentText.current
     const options = currentReading().ocr
     let showTimer: number | undefined
     try {
-      if (!notice || notice.kind === 'working') showTimer = window.setTimeout(() => { if (stillCurrent()) setNotice({ kind: 'working', message: '正在查找对应位置…' }) }, 500)
+      if (!follow && (!notice || notice.kind === 'working')) showTimer = window.setTimeout(() => { if (stillCurrent()) setNotice({ kind: 'working', message: '正在查找对应位置…' }) }, 500)
       if (!cached.current) {
         const loading = window.yi.locationOcr.cached(id, options.language).then((value) => {
           if (cached.current === loading) recognized.current = value.pages
@@ -60,11 +67,17 @@ export function usePdfLocation(id: string, text: string, enabled: boolean) {
       }
       await cached.current
       if (!stillCurrent()) return
-      const index = new PdfLocationIndex(splitParagraphs(source))
+      if (built.current?.source !== source) built.current = { source, index: new PdfLocationIndex(splitParagraphs(source)), pages: new Map() }
+      const { index, pages: indexed } = built.current
+      const addPage = (n: number, value: PdfTextPage) => {
+        if (indexed.get(n) === value) return
+        index.add(n, value)
+        indexed.set(n, value)
+      }
       const pageText = (n: number) => {
         let pending = original.current.get(n)
         if (!pending) {
-          pending = readTextPage(document, n).catch(() => ({ width: 0, height: 0, runs: [] }))
+          pending = readTextPage(document, n).catch(() => { original.current.delete(n); return { width: 0, height: 0, runs: [] } })
           original.current.set(n, pending)
         }
         return pending
@@ -78,7 +91,7 @@ export function usePdfLocation(id: string, text: string, enabled: boolean) {
         results.forEach((value, j) => {
           const n = batch[j]
           const recognizedPage = recognized.current[n]
-          index.add(n, recognizedPage ?? value)
+          addPage(n, recognizedPage ?? value)
           if (!recognizedPage && value.width && value.runs.reduce((length, run) => length + run.text.trim().length, 0) < 16) scan.push(n)
         })
         if (i + 6 < pages.length) await pause()
@@ -92,13 +105,14 @@ export function usePdfLocation(id: string, text: string, enabled: boolean) {
         } else {
           const destination = index.fromMarkdown(target.row, target.fraction)
           if (!destination) return false
-          setToPdf({ ...destination, screenY: target.screenY })
+          setToPdf({ ...destination, screenY: target.screenY, ...(follow && { follow: true, mark: follow.mark }) })
         }
         setNotice(null)
         return true
       }
       if (jump()) return
       window.clearTimeout(showTimer)
+      if (follow) return
       if (!scan.length) { setNotice({ kind: 'result', message: '暂未找到可靠的对应位置' }); return }
       if (!allowOcr) {
         if (notice?.kind === 'ocr' || notice?.kind === 'settings') return
@@ -140,19 +154,45 @@ export function usePdfLocation(id: string, text: string, enabled: boolean) {
           } finally { await task.destroy() }
           if (!stillCurrent()) return
           Object.assign(recognized.current, recognizedBatch)
-          for (const [page, value] of Object.entries(recognizedBatch)) index.add(Number(page), value)
+          for (const [page, value] of Object.entries(recognizedBatch)) addPage(Number(page), value)
           await window.yi.locationOcr.save(id, options.language, result.stamp, recognizedBatch).catch(() => {})
         }
         if (stillCurrent() && !jump()) setNotice({ kind: 'result', message: '已识别扫描页，暂未找到可靠的对应位置' })
       } finally { activeOcr.current = false }
     } catch {
-      if (stillCurrent()) setNotice({ kind: 'result', message: '暂时无法定位这份文档' })
+      if (stillCurrent() && !follow) setNotice({ kind: 'result', message: '暂时无法定位这份文档' })
     } finally { window.clearTimeout(showTimer) }
   }
 
+  const latest = useRef(locate)
+  latest.current = locate
+  // 人已经动手翻了，就不再把 PDF 带走
+  useEffect(() => {
+    const drop = (e: Event) => {
+      if (e.type === 'pointerdown' && (e.target as Element | null)?.closest?.('[role="tab"]')) return
+      following.current = null
+      window.clearTimeout(followTimer.current)
+      if (followTimer.current) revision.current++
+      followTimer.current = 0
+    }
+    window.addEventListener('wheel', drop, { capture: true, passive: true })
+    window.addEventListener('pointerdown', drop, true)
+    return () => { drop(new Event('end')); window.removeEventListener('wheel', drop, true); window.removeEventListener('pointerdown', drop, true) }
+  }, [id])
+
   return {
+    follow: (target: { row: number; fraction: number; screenY: number; mark: boolean } | null) => { window.clearTimeout(followTimer.current); followTimer.current = 0; following.current = target },
     onPdf: (value: PDFDocumentProxy) => {
-      if (value !== pdf.current) { cancel(); original.current.clear(); pdf.current = value }
+      if (value === pdf.current) return
+      cancel()
+      // 切换视图会重新打开同一份 PDF：读过的文字接着用
+      if (value.fingerprints[0] !== fingerprint.current) { original.current.clear(); built.current = null }
+      fingerprint.current = value.fingerprints[0]
+      pdf.current = value
+      const target = following.current
+      following.current = null
+      // 先让两栏显示出来，再去找
+      if (target) followTimer.current = window.setTimeout(() => void latest.current({ side: 'text', row: target.row, fraction: target.fraction, screenY: target.screenY }, false, { mark: target.mark }), 200)
     },
     fromPdf: (page: number, x: number, y: number, screenY: number) => void locate({ side: 'pdf', page, x, y, screenY }),
     fromText: (row: number, fraction: number, screenY: number) => void locate({ side: 'text', row, fraction, screenY }),

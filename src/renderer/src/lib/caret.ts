@@ -44,9 +44,13 @@ export function renderedOffset(el: HTMLElement, source: string, x: number, y: nu
     set(r)
     const part = r.cloneContents()
     part.querySelectorAll('.katex').forEach((k) => k.remove())
+    part.querySelectorAll('br').forEach((br) => br.replaceWith('\n'))
     return part.textContent ?? ''
   }
-  return sourceOffset(source, visible((r) => r.setEnd(hit.startContainer, hit.startOffset)), visible((r) => r.setStart(hit.startContainer, hit.startOffset)), 'end')
+  const before = visible((r) => r.setEnd(hit.startContainer, hit.startOffset))
+  const at = sourceOffset(source, before, visible((r) => r.setStart(hit.startContainer, hit.startOffset)), 'end')
+  // 点在词首、行首：光标落在空白后面
+  return before.trim() && /\s$/.test(before) ? at + /^\s*/.exec(source.slice(at))![0].length : at
 }
 
 /** 源码光标对应的预览文字高度，按视觉换行取坐标。 */

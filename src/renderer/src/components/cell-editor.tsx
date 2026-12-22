@@ -5,7 +5,7 @@ export type CellMove = 'next' | 'prev' | 'up' | 'down'
 /** 输入框里的文字；浏览器补的 <br> 也算换行，末尾占位的那个不算。 */
 const read = (el: HTMLElement) => [...el.childNodes].map((n) => (n.nodeName === 'BR' ? '\n' : n.textContent ?? '')).join('').replace(/\n+$/, '')
 
-function caretIn(el: HTMLElement): number {
+export function caretIn(el: HTMLElement): number {
   const s = window.getSelection()
   if (!s?.rangeCount || !el.contains(s.focusNode)) return 0
   const r = document.createRange()

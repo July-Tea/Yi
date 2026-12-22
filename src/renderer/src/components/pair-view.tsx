@@ -163,7 +163,7 @@ export function PairView({ doc, pairs, linked, reveal, zoom, actions }: { action
 
       {linked ? (
         // 联动：同一个滚动容器，段落逐行对齐，每段以虚线分隔
-        <Zoomable zoom={zoom} memory={`${doc.id}/pair`} className="min-h-0 flex-1">
+        <Zoomable zoom={zoom} data-place="pair" className="min-h-0 flex-1">
           {ordered.map((row) => (
             <section key={row.index} data-pos="" data-pair={row.index} style={split.rows} className="grid border-b border-dashed last:border-0">
               <Gutter row={row} />
@@ -178,7 +178,7 @@ export function PairView({ doc, pairs, linked, reveal, zoom, actions }: { action
         <div className="relative grid min-h-0 flex-1" style={split.columns}>
           <div className="min-h-0 min-w-0">
             <ZoomBadge zoom={zoomA} />
-            <Zoomable expandable zoom={zoomA} memory={`${doc.id}/pair-a`} data-col="a" className="h-full">
+            <Zoomable expandable zoom={zoomA} data-place="pair" data-col="a" className="h-full">
               {ordered.map((row) => (
                 <div key={row.index} data-pos="" data-pair={row.index} className="flex pr-6">
                   <Gutter row={row} />
@@ -190,7 +190,7 @@ export function PairView({ doc, pairs, linked, reveal, zoom, actions }: { action
           </div>
           <div className="min-h-0 min-w-0 border-l">
             <ZoomBadge zoom={zoomB} />
-            <Zoomable expandable zoom={zoomB} memory={`${doc.id}/pair-b`} data-col="b" className="h-full">
+            <Zoomable expandable zoom={zoomB} data-place="pair" data-col="b" className="h-full">
               {ordered.map((row) => <div key={row.index} data-pos="" data-pair={row.index} className="py-4 pr-10 pl-6">{translation(row)}</div>)}
               <div className="h-24" />
             </Zoomable>

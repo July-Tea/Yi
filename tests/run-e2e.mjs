@@ -12,6 +12,7 @@ const jobs = [
   ['chat', 'tests/e2e-chat.mjs'],
   ['clean', 'tests/e2e-clean.mjs'],
   ['inline', 'tests/e2e-inline.mjs'],
+  ['place', 'tests/e2e-place.mjs'],
   ['sidebar', 'tests/e2e-sidebar.mjs'],
   ['export', 'tests/e2e-export.mjs'],
   ['pdf-location', 'tests/e2e-pdf-location.mjs'],
