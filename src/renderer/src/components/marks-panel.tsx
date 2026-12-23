@@ -4,7 +4,7 @@ import { MessageSquareText, NotebookPen, Trash2 } from 'lucide-react'
 import { COLORS, plainQuote, type Mark, type MarkColor } from '@shared/marks'
 import { COLOR_NAME, Thread, NoColor } from '@/components/thread'
 import { Button } from '@/components/ui/button'
-import { clearColor, removeMark, useLost, useMarks } from '@/lib/marks'
+import { clearColor, removeMark, useLost, useMarks, type Draft } from '@/lib/marks'
 import { cn } from '@/lib/utils'
 
 type Filter = 'all' | 'talk' | MarkColor
@@ -13,7 +13,7 @@ export function marksMarkdown(marks: Mark[]): string {
   return [...marks].sort((a, b) => a.pos - b.pos).map((m) => ['> ' + m.quote.replace(/\s*\n\s*/g, ' '), ...m.comments.map((c) => `${c.by === 'ai' ? 'AI：' : ''}${c.text}`)].join('\n\n')).join('\n\n')
 }
 
-export function MarksPanel({ docId, text, onOpen, onQuote, onNote }: { onNote(mark: Mark): void; docId: string; text: string; onOpen(mark: Mark): void; onQuote(quote: string): void }) {
+export function MarksPanel({ docId, draftOf, onOpen, onQuote, onNote }: { onNote(mark: Mark): void; docId: string; draftOf(side: Mark['side']): Draft; onOpen(mark: Mark): void; onQuote(quote: string): void }) {
   const marks = useMarks(docId)
   const lostSource = useLost(docId, 'source')
   const lostTranslated = useLost(docId, 'translated')
@@ -57,7 +57,7 @@ export function MarksPanel({ docId, text, onOpen, onQuote, onNote }: { onNote(ma
               </div>
               {open === m.id && (
                 <div className="px-2 pb-2 pl-[21px]">
-                  <Thread docId={docId} mark={m} text={text} onQuote={onQuote} />
+                  <Thread docId={docId} mark={m} draft={() => draftOf(m.side)} onQuote={onQuote} />
                 </div>
               )}
             </li>

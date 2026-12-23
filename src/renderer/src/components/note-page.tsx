@@ -1,8 +1,8 @@
 /** 笔记页：和论文并排的一篇文档。你直接写，AI 也直接写在同一页上；底下一行说要它做什么。 */
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { ArrowUp, Check, Copy, Download, History, Loader2, Maximize2, Minimize2, Square, X } from 'lucide-react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { ArrowUp, Check, Copy, Download, History, List, Loader2, Maximize2, Minimize2, Square, X } from 'lucide-react'
 import { toast } from 'sonner'
-import type { EditorView } from '@codemirror/view'
+import { EditorView } from '@codemirror/view'
 import { Markdown, readingLang } from '@/components/markdown'
 import { NoteEditor } from '@/components/note-editor'
 import { Button } from '@/components/ui/button'
@@ -10,9 +10,11 @@ import { NoteHistory } from '@/components/note-history'
 import { askFrom, useChatState } from '@/components/chat-panel'
 import { cleanNotes, flushNotes, hasCursor, keepAi, undoAi, useNote } from '@/lib/notes'
 import { useMarks } from '@/lib/marks'
+import { copyText } from '@/lib/copy'
+import { sourceHeadings } from '@/components/outline'
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { cn } from '@/lib/utils'
 
-const OUTLINE = '读完这篇论文，在笔记里写一份阅读笔记：研究问题、方法、主要发现、局限，以及可以借鉴的地方。关键处附上原文出处。'
 const COLLECT = '看我的高亮和评论，把它们按主题整理进笔记，写成一篇连贯的初稿，每个论点附上原文出处；我评论里的疑问，能从论文里找到答案的一并写上。'
 /** 选中笔记里的一段之后能让 AI 做的事 */
 const REWORK = [
@@ -27,6 +29,8 @@ export interface NotePageProps {
   title: string
   file: string
   text: string | null
+  /** 旁边的论文正显示译文时才有 */
+  translated?: string
   /** 铺满整个阅读区；auto 是窗口太窄自动铺满的，没得选 */
   full: boolean
   auto: boolean
@@ -37,7 +41,7 @@ export interface NotePageProps {
   onTrouble(): void
 }
 
-export function NotePage({ docId, title, file, text, full, auto, onFull, onLink, onTrouble }: NotePageProps) {
+export function NotePage({ docId, title, file, text, translated, full, auto, onFull, onLink, onTrouble }: NotePageProps) {
   const note = useNote(docId)
   const marks = useMarks(docId)
   const chat = useChatState(docId, 'ask')
@@ -70,7 +74,7 @@ export function NotePage({ docId, title, file, text, full, auto, onFull, onLink,
     keepAi(docId)
     flushNotes(docId) // AI 读到的要是眼前这份
     setWriting(true)
-    const ok = await askFrom(docId, file, text, message, 'ask', picked?.text, seen)
+    const ok = await askFrom(docId, file, text, message, 'ask', picked?.text, seen, translated)
     if (!ok) onTrouble()
     else if (latest.current.ai === wrote) setSaid(latest.current.reply || null)
     setWriting(false)
@@ -98,9 +102,10 @@ export function NotePage({ docId, title, file, text, full, auto, onFull, onLink,
       <div className="flex h-10 shrink-0 items-center gap-0.5 border-b pr-2 pl-4 select-none">
         <h2 className="text-sm font-medium">笔记</h2>
         <span className="flex-1" />
+        <NoteOutline text={note.text} view={view} scroller={scroller} />
         {!empty && <>
           <Button size="icon" variant="ghost" className="size-7" aria-label="历史版本" onClick={() => { flushNotes(docId); setPicked(null); setPast(true) }}><History className="size-3.5" /></Button>
-          <CopyNote text={() => cleanNotes(note.text)} />
+          <CopyNote docId={docId} text={() => cleanNotes(note.text)} />
           <Button size="icon" variant="ghost" className="size-7" aria-label="导出笔记" onClick={save}><Download className="size-3.5" /></Button>
         </>}
         {!auto && <Button size="icon" variant="ghost" className="size-7" aria-label={full ? '和论文并排' : '铺满'} aria-pressed={full} onClick={() => onFull(!full)}>{full ? <Minimize2 className="size-3.5" /> : <Maximize2 className="size-3.5" />}</Button>}
@@ -119,10 +124,9 @@ export function NotePage({ docId, title, file, text, full, auto, onFull, onLink,
         }}>
           <div data-note-sheet="" className={cn('yi-note-sheet', !empty && 'min-h-full')} lang={readingLang(note.text)}>
             <NoteEditor key={docId} docId={docId} note={note} scroller={scroller} view={view} onLink={follow} onSelect={setPicked} />
-            {empty && !busy && text !== null && (
+            {empty && !busy && text !== null && marks.length > 0 && (
               <div className="mt-6 grid justify-items-start gap-1 text-sm">
-                <Button variant="outline" size="sm" disabled={chat.busy} onClick={() => void write(OUTLINE)}>让 AI 写一份阅读笔记</Button>
-                {marks.length > 0 && <Button variant="outline" size="sm" disabled={chat.busy} onClick={() => void write(COLLECT)}>把我的 {marks.length} 条批注整理成初稿</Button>}
+                <Button variant="outline" size="sm" disabled={chat.busy} onClick={() => void write(COLLECT)}>把我的 {marks.length} 条批注整理成初稿</Button>
               </div>
             )}
           </div>
@@ -179,10 +183,51 @@ export function NotePage({ docId, title, file, text, full, auto, onFull, onLink,
   )
 }
 
-function CopyNote({ text }: { text(): string }) {
+/** 笔记的大纲：写了标题才有。点开列出各节，当前读到的一节标出来。 */
+function NoteOutline({ text, view, scroller }: { text: string; view: React.RefObject<EditorView | null>; scroller: React.RefObject<HTMLElement | null> }) {
+  const items = useMemo(() => sourceHeadings(text), [text])
+  const [active, setActive] = useState(0)
+  const target = useRef<number | null>(null)
+  if (!items.length) return null
+  const top = Math.min(...items.map((h) => h.level))
+  const locate = () => {
+    const v = view.current
+    if (!v || !scroller.current) return
+    const line = scroller.current.getBoundingClientRect().top + 48
+    setActive(Math.max(0, items.filter((h) => v.documentTop + v.lineBlockAt(Math.min(h.offset, v.state.doc.length)).top < line).length - 1))
+  }
+  return (
+    <DropdownMenu onOpenChange={(open) => { if (open) locate() }}>
+      <DropdownMenuTrigger asChild><Button size="icon" variant="ghost" className="data-[state=open]:bg-accent size-7" aria-label="大纲"><List className="size-3.5" /></Button></DropdownMenuTrigger>
+      <DropdownMenuContent
+        align="end" aria-label="大纲" className="max-h-[60vh] w-64"
+        // 关掉以后再跳，光标落在那一节，接着就能写
+        onCloseAutoFocus={(e) => {
+          const at = target.current
+          target.current = null
+          const v = view.current
+          if (at === null || !v) return
+          e.preventDefault()
+          const pos = v.state.doc.lineAt(Math.min(at, v.state.doc.length)).to
+          v.dispatch({ selection: { anchor: pos }, effects: EditorView.scrollIntoView(pos, { y: 'start', yMargin: 24 }) })
+          v.focus()
+        }}
+      >
+        {items.map((h, i) => (
+          <DropdownMenuItem key={i} aria-current={i === active ? 'location' : undefined} onSelect={() => { target.current = h.offset }}
+            style={{ paddingLeft: `${0.5 + (h.level - top) * 0.75}rem` }} className={cn('text-[13px] leading-snug', i === active ? 'text-signal font-medium' : 'text-muted-foreground')}>
+            <span className="line-clamp-2">{h.text}</span>
+          </DropdownMenuItem>
+        ))}
+      </DropdownMenuContent>
+    </DropdownMenu>
+  )
+}
+
+function CopyNote({ docId, text }: { docId: string; text(): string }) {
   const [done, setDone] = useState(false)
   useEffect(() => { if (!done) return; const t = window.setTimeout(() => setDone(false), 1600); return () => window.clearTimeout(t) }, [done])
-  return <Button size="icon" variant="ghost" className="size-7" aria-label="复制笔记" onClick={() => void navigator.clipboard.writeText(text()).then(() => setDone(true), () => toast.error('复制失败'))}>{done ? <Check className="size-3.5" /> : <Copy className="size-3.5" />}</Button>
+  return <Button size="icon" variant="ghost" className="size-7" aria-label="复制笔记" onClick={() => void copyText(docId, text()).then(() => setDone(true), () => toast.error('复制失败'))}>{done ? <Check className="size-3.5" /> : <Copy className="size-3.5" />}</Button>
 }
 
 /** 选中一段后浮在上方的几个动作。 */

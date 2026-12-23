@@ -1,10 +1,10 @@
 /** 一条批注下面的评论：正文旁的浮层和右边的批注页共用。 */
 import { useEffect, useRef, useState } from 'react'
-import { ArrowUp, Loader2, Sparkles, Square, Trash2 } from 'lucide-react'
+import { ArrowUp, Loader2, Pencil, Sparkles, Square, Trash2 } from 'lucide-react'
 import { COLORS, plainQuote, type Mark, type MarkColor } from '@shared/marks'
 import { Markdown } from '@/components/markdown'
 import { Button } from '@/components/ui/button'
-import { askReply, changeMark, newComment, timeText, useTyping } from '@/lib/marks'
+import { askReply, changeMark, newComment, timeText, useTyping, type Draft } from '@/lib/marks'
 import { cn } from '@/lib/utils'
 
 export const COLOR_NAME: Record<MarkColor, string> = { yellow: '黄色', green: '绿色', blue: '蓝色', pink: '粉色' }
@@ -88,11 +88,40 @@ export function Glance({ mark }: { mark: Mark }) {
   )
 }
 
-export function Thread({ docId, mark, text, onQuote, autoFocus, onDraft }: { docId: string; mark: Mark; text: string; onQuote(quote: string): void; autoFocus?: boolean; onDraft?(has: boolean): void }) {
+/** 就地改一条评论。回车存下，Esc 放弃；清空了不算删，删有删的按钮。 */
+function EditComment({ value, onSave, onCancel }: { value: string; onSave(text: string): void; onCancel(): void }) {
+  const [text, setText] = useState(value)
+  const box = useRef<HTMLTextAreaElement>(null)
+  useEffect(() => { const el = box.current; el?.focus({ preventScroll: true }); el?.setSelectionRange(el.value.length, el.value.length) }, [])
+  const save = () => { const next = text.trim(); if (!next) return; if (next === value) onCancel(); else onSave(next) }
+  return (
+    <div className="bg-muted/50 mt-0.5 rounded-lg">
+      <textarea
+        ref={box} rows={1} aria-label="修改评论" value={text} onChange={(e) => setText(e.target.value)}
+        className="field-sizing-content block max-h-60 w-full resize-none bg-transparent px-2.5 pt-2 text-sm leading-relaxed outline-none"
+        onKeyDown={(e) => {
+          if (e.nativeEvent.isComposing) return
+          if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); save() }
+          else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); onCancel() }
+        }}
+      />
+      <div className="flex justify-end gap-1 p-1">
+        <Button size="xs" variant="ghost" className="text-muted-foreground" onClick={onCancel}>取消</Button>
+        <Button size="xs" disabled={!text.trim()} onClick={save}>保存</Button>
+      </div>
+    </div>
+  )
+}
+
+const ACTION = 'hover:text-foreground opacity-0 group-hover/comment:opacity-100 focus-visible:opacity-100'
+
+export function Thread({ docId, mark, draft, onQuote, autoFocus, onDraft }: { docId: string; mark: Mark; draft(): Draft; onQuote(quote: string): void; autoFocus?: boolean; onDraft?(has: boolean): void }) {
   const typing = useTyping(mark.id)
   const last = mark.comments.at(-1)
+  const [editing, setEditing] = useState<string | null>(null)
+  const edit = (id: string | null) => { setEditing(id); onDraft?.(!!id) } // 改到一半，点到别处也不收起卡片
   const send = (value: string, ask: boolean) => {
-    void changeMark(docId, { type: 'comment', id: mark.id, comment: newComment(value) }).then(() => { if (ask) void askReply(docId, mark.id, text) })
+    void changeMark(docId, { type: 'comment', id: mark.id, comment: newComment(value) }).then(() => { if (ask) void askReply(docId, mark.id, draft()) })
   }
   const jump = (e: React.MouseEvent) => {
     const link = (e.target as Element).closest('a[href^="#"]')
@@ -108,9 +137,11 @@ export function Thread({ docId, mark, text, onQuote, autoFocus, onDraft }: { doc
           <div className="text-muted-foreground flex h-5 items-center gap-1.5 text-xs">
             <span className={cn('font-medium', c.by === 'ai' ? 'text-signal' : 'text-foreground')}>{c.by === 'ai' ? 'AI' : '我'}</span>
             <span>{timeText(c.at)}</span>
-            <button type="button" aria-label="删除这条评论" className="hover:text-foreground ml-auto opacity-0 group-hover/comment:opacity-100 focus:opacity-100" onClick={(e) => { e.stopPropagation(); void changeMark(docId, { type: 'uncomment', id: mark.id, comment: c.id }) }}><Trash2 className="size-3.5" /></button>
+            {editing !== c.id && <button type="button" aria-label="修改这条评论" className={cn('ml-auto', ACTION)} onClick={(e) => { e.stopPropagation(); edit(c.id) }}><Pencil className="size-3.5" /></button>}
+            <button type="button" aria-label="删除这条评论" className={cn(editing === c.id && 'ml-auto', ACTION)} onClick={(e) => { e.stopPropagation(); void changeMark(docId, { type: 'uncomment', id: mark.id, comment: c.id }); if (editing === c.id) edit(null) }}><Trash2 className="size-3.5" /></button>
           </div>
-          {c.by === 'ai' ? <Markdown docId={docId} sidebar>{c.text}</Markdown> : <p className="text-sm leading-relaxed break-words whitespace-pre-wrap select-text">{c.text}</p>}
+          {editing === c.id ? <EditComment value={c.text} onCancel={() => edit(null)} onSave={(value) => { void changeMark(docId, { type: 'comment', id: mark.id, comment: { ...c, text: value } }); edit(null) }} />
+            : c.by === 'ai' ? <Markdown docId={docId} sidebar>{c.text}</Markdown> : <p className="text-sm leading-relaxed break-words whitespace-pre-wrap select-text">{c.text}</p>}
         </div>
       ))}
       {typing !== undefined && (
@@ -124,7 +155,7 @@ export function Thread({ docId, mark, text, onQuote, autoFocus, onDraft }: { doc
         </div>
       )}
       {typing === undefined && last?.by === 'me' && (
-        <button type="button" className="text-muted-foreground hover:text-foreground flex w-fit items-center gap-1 text-xs" onClick={() => void askReply(docId, mark.id, text)}><Sparkles className="size-3" /> 请 AI 回复</button>
+        <button type="button" className="text-muted-foreground hover:text-foreground flex w-fit items-center gap-1 text-xs" onClick={() => void askReply(docId, mark.id, draft())}><Sparkles className="size-3" /> 请 AI 回复</button>
       )}
       <Composer draftKey={mark.id} autoFocus={autoFocus} onSend={send} canAsk={typing === undefined} label={mark.comments.length ? '回复' : '写评论'} onDraft={onDraft} />
     </div>

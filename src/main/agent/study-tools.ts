@@ -12,6 +12,8 @@ export interface StudyDeps {
   /** 稿子现在的全文 */
   doc(): Promise<string>
   marks(): Promise<Mark[]>
+  /** doc 是原文还是译文；不给就是原文 */
+  side?(): Mark['side']
   addMark(mark: Mark): Promise<void>
   notes(): Promise<string>
   editNotes(edit: NoteEdit): Promise<void>
@@ -30,11 +32,11 @@ export function describeMarks(marks: Mark[]): string {
 }
 
 /** 在稿子里找到这句原话，做成一条批注；找不到返回 null。 */
-export function markFor(doc: string, quote: string, extra: Pick<Mark, 'id' | 'color' | 'comments'>): Mark | null {
+export function markFor(doc: string, quote: string, extra: Pick<Mark, 'id' | 'color' | 'comments'>, side: Mark['side'] = 'source'): Mark | null {
   const shown = plainQuote(doc)
   const clean = plainQuote(quote)
   const at = clean ? locateMark(haystack(shown), { quote: clean, prefix: '', suffix: '', pos: 0 }) : null
-  return at && { ...anchorOf(shown, at.start, at.end), ...extra, side: 'source', by: 'ai', at: new Date().toISOString() }
+  return at && { ...anchorOf(shown, at.start, at.end), ...extra, side, by: 'ai', at: new Date().toISOString() }
 }
 
 export function studyTools(d: StudyDeps): AgentTool[] {
@@ -56,7 +58,7 @@ export function studyTools(d: StudyDeps): AgentTool[] {
         const comment = str(p.comment)
         const now = new Date().toISOString()
         const color = COLORS.includes(p.color as MarkColor) ? (p.color as MarkColor) : 'yellow'
-        const mark = markFor(await d.doc(), str(p.quote), { id: d.id(), color, comments: comment ? [{ id: d.id(), by: 'ai', text: comment, at: now }] : [] })
+        const mark = markFor(await d.doc(), str(p.quote), { id: d.id(), color, comments: comment ? [{ id: d.id(), by: 'ai', text: comment, at: now }] : [] }, d.side?.())
         if (!mark) throw new Error('在稿子里没有找到这句话，请从 doc.md 原样摘抄一小段再试')
         await d.addMark(mark)
         return text('已标注。')

@@ -24,7 +24,8 @@ import { rememberTool } from './chat-tools'
 import { applyNote, changeMarks, listMarks, readNotes } from '../marks'
 import { PageFinder, figureAbove } from '../figures'
 import { captureTools, describeMarks, studyTools } from './study-tools'
-import { ASK_SYSTEM, CHAT_SYSTEM, LEARN_SYSTEM, REPLY_SYSTEM, createChatAgent, learnPrompt, resumeNote, runTurn, type ChatAgent } from './chat-core'
+import { dropStore } from './durable'
+import { ASK_SYSTEM, CHAT_SYSTEM, LEARN_SYSTEM, OTHER, REPLY_SYSTEM, chatStore, createChatAgent, learnPrompt, resumeNote, runTurn, type ChatAgent } from './chat-core'
 import { runAgent } from './run'
 import { pageTools, type PageSource } from './review'
 import { imageTools } from './image-tools'
@@ -40,7 +41,7 @@ interface Session {
   chat: ChatAgent
   conf: ReturnType<typeof agentOf>
   prefs: string
-  /** 重启后第一条消息前附上的旧对话记录 */
+  /** 以前的对话没存进 Agent 自己的库：第一条消息前附上界面上的记录 */
   resume?: string
   busy: boolean
 }
@@ -71,6 +72,7 @@ export function attach(id: string, deps: Pick<ChatDeps, 'emit'>, mode: ChatMode 
   return !!run
 }
 
+const exists = (file: string) => stat(file).then(() => true, () => false)
 const chatDir = async (id: string, mode: ChatMode = 'edit') => join(await docPath(id), mode === 'edit' ? '.chat' : '.chat-ask')
 
 async function open(id: string, deps: ChatDeps, mode: ChatMode): Promise<Session> {
@@ -81,7 +83,7 @@ async function open(id: string, deps: ChatDeps, mode: ChatMode): Promise<Session
   const dir = await chatDir(id, mode)
   const prefs = mode === 'edit' ? preferenceSection(await listPreferences()) : '' // 偏好管的是怎么整理稿子，研究用不上
   const remember = rememberTool((text) => rememberPreference(text, 'chat'), (preference) => tell(deps, { id, mode, type: 'remembered', preference }))
-  const resume = resumeNote(await history(id, mode))
+  const resume = await exists(chatStore(dir)) ? '' : resumeNote(await history(id, mode))
   const folder = await docPath(id)
   const images = imageTools({
     list: async () => listImages(folder, await readFile(join(dir, 'doc.md'), 'utf8').catch(() => '')),
@@ -101,6 +103,7 @@ async function open(id: string, deps: ChatDeps, mode: ChatMode): Promise<Session
     id: randomUUID,
     doc: () => readFile(join(dir, 'doc.md'), 'utf8'),
     marks: () => listMarks(id),
+    side: () => (mode === 'ask' && lives.get(keyOf(id, mode))?.req.translated ? 'translated' : 'source'),
     addMark: async (mark) => {
       await changeMarks(id, { type: 'add', mark })
       deps.emitMark({ id, type: 'marks', op: { type: 'add', mark } })
@@ -125,7 +128,14 @@ interface Again { draft: boolean; said: string }
 const checkpointFile = async (id: string) => join(await chatDir(id), 'workflow.json')
 const readCheckpoint = async (id: string): Promise<Checkpoint | undefined> => readFile(await checkpointFile(id), 'utf8').then(JSON.parse).catch(() => undefined)
 const STEPS = 'workflow-steps.json' // 步骤的最新进度；突然退出时靠它知道做到哪
+const STORE = 'workflow.sqlite' // 目标和任务自己的库，和随口聊的分开：停着的时候说话不会惊动它
 const DRAFT = 'workflow.md' // 停下时的半成品；之后随便聊几句会改掉 doc.md，所以另存一份
+
+/** 正在答的这一句。答到一半退出了，下次打开能接着答；窗口关着时答完的，打开时补上 */
+type Turn = { req: ChatRequest; version: string; state: 'running' | 'cut' | 'done'; result?: ChatResult }
+const turnFile = async (id: string, mode: ChatMode) => join(await chatDir(id, mode), 'turn.json')
+const readTurn = async (id: string, mode: ChatMode): Promise<Turn | undefined> => readFile(await turnFile(id, mode), 'utf8').then(JSON.parse).catch(() => undefined)
+const saveTurn = async (id: string, mode: ChatMode, turn: Turn | null) => turn ? atomicWrite(await turnFile(id, mode), JSON.stringify(turn)) : rm(await turnFile(id, mode), { force: true })
 
 /** 正在做的目标和任务，键是文档 id */
 const works = new Map<string, WorkView>()
@@ -194,7 +204,7 @@ export function send(id: string, req: ChatRequest, deps: ChatDeps, chatMode: Cha
   if (running.has(key)) return Promise.reject(new Error('上一条还在处理'))
   const controller = new AbortController()
   controllers.set(key, controller)
-  const message = resume?.ask ?? req.message
+  const message = resume?.ask ?? (again ? '继续' : req.message)
   lives.set(key, { req: { ...req, message }, run: { message, quote: req.selection, doing: '思考中', reply: {} } })
   const run = execute(id, req, deps, controller, chatMode, resume, again).finally(() => {
     running.delete(key)
@@ -228,6 +238,7 @@ async function execute(id: string, req: ChatRequest, deps: ChatDeps, controller:
     deps.emitMark({ id, type: 'note-draft', draft })
   }
   let checkpoint = resume
+  let turn: Turn | undefined
   let saving = Promise.resolve() // 步骤按先后存
   /** 目标或任务没做完就停下：存好进度和半成品，等用户继续 */
   const pause = async (out: ChatResult, by: PauseReason): Promise<ChatResult> => {
@@ -246,20 +257,27 @@ async function execute(id: string, req: ChatRequest, deps: ChatDeps, controller:
       showWork(id, deps, null)
       return result
     }
+    const dir = session.chat.dir
+    const version = resume?.version ?? (editing ? await versionOf(id, req.file) : '')
+    if (!resume) {
+      await mkdir(dir, { recursive: true })
+      if (!again?.draft) await atomicWrite(join(dir, 'doc.md'), req.text)
+      turn = { req, version, state: 'running' }
+      await saveTurn(id, chatMode, turn)
+    }
     const prefs = editing ? preferenceSection(await listPreferences()) : ''
     // 用户在设置里改过偏好：告诉 Agent 最新的
-    const note = (session.resume ?? '') + (prefs !== session.prefs ? `（用户当前启用的偏好已更新：${prefs.trim() || '没有偏好'}）\n\n` : '')
+    const note = (session.resume ?? (editing ? await asideWork(id) : '')) + (prefs !== session.prefs ? `（用户当前启用的偏好已更新：${prefs.trim() || '没有偏好'}）\n\n` : '')
     session.resume = undefined
     session.prefs = prefs
     const folder = await docPath(id)
     const source = (await readdir(folder)).find((n) => n.endsWith('_source.md'))
     // 有停着的目标时，随口说的话只当普通消息，不另起一个把它顶掉；明写 /goal 才换
     const paused = editing && !resume && (await readCheckpoint(id))?.state === 'stopped'
-    const mode = resume?.mode ?? (!editing || (paused && !/^\/goal\s/i.test(req.message.trim())) ? 'plain' as const : await routeWorkflow(session.conf, req.message.trim(), resumeNote(await history(id)), !!req.selection, controller.signal).catch(() => 'plain' as const))
+    const mode = resume?.mode ?? (!editing || again || (paused && !/^\/goal\s/i.test(req.message.trim())) ? 'plain' as const : await routeWorkflow(session.conf, req.message.trim(), resumeNote(await history(id)), !!req.selection, controller.signal).catch(() => 'plain' as const))
     controller.signal.throwIfAborted()
-    const dir = session.chat.dir
-    const sessionFile = join(dir, 'workflow.jsonl')
-    const version = resume?.version ?? (editing ? await versionOf(id, req.file) : '')
+    if (mode !== 'plain' && turn) { turn = undefined; await saveTurn(id, chatMode, null) }
+    const store = join(dir, STORE)
     const objective = plainWords(req.message)
     if (resume) {
       const view: WorkView = { ...(resume.view ?? { file: req.file, title: objective, goal: mode !== 'tasks', steps: [], spent: 0 }), state: 'running', pausedBy: undefined, startedAt: Date.now() }
@@ -273,7 +291,8 @@ async function execute(id: string, req: ChatRequest, deps: ChatDeps, controller:
       showWork(id, deps, view)
     } else if (editing && !(paused && mode === 'plain')) {
       await mkdir(dir, { recursive: true })
-      await rm(sessionFile, { force: true })
+      await dropStore(store)
+      await rm(join(dir, 'workflow.jsonl'), { force: true }) // 0.4 之前的进度
       await rm(await checkpointFile(id), { force: true })
       await rm(join(dir, DRAFT), { force: true })
       await rm(join(dir, STEPS), { force: true })
@@ -309,16 +328,17 @@ async function execute(id: string, req: ChatRequest, deps: ChatDeps, controller:
       },
       onCaptured: (capture) => { captured.push(capture) }
     }) : [])]
-    const handover = again && (again.draft ? '' : '\n稿子在暂停期间改过，一切以现在的 doc.md 为准，之前核对过的地方也要按它重看。') + await sincePause(id) + (again.said ? '\n用户现在补充说：\n' + again.said : '')
+    const handover = again && (again.draft ? '' : '\n稿子在暂停期间改过，一切以现在的 doc.md 为准，之前核对过的地方也要按它重看。') + (resume ? await sincePause(id) : '') + (again.said ? '\n用户现在补充说：\n' + again.said : '')
     let result = await runTurn(session.chat, {
       req: checkpoint ? { ...req, message: objective } : req,
       note: mode === 'plain' ? note : resumeNote(await history(id)),
       rawFile: source ? join(folder, source) : undefined,
       tools,
-      preserveDraft: !!checkpoint,
+      preserveDraft: !!checkpoint || (editing && !!again?.draft),
+      again: checkpoint ? undefined : handover,
       run: mode === 'plain' ? undefined : (prompt, onEvent) => runWorkflow({
-        conf: session.conf, cwd: dir, sessionFile, system: CHAT_SYSTEM + prefs,
-        prompt, objective, mode, resume: handover, readable: source ? ['doc.md', 'raw.md'] : ['doc.md'], editable: 'doc.md',
+        conf: session.conf, cwd: dir, store, system: CHAT_SYSTEM + prefs,
+        prompt, objective, mode, resume: handover, readable: ['doc.md', ...(source ? ['raw.md'] : []), ...(req.translated ? [OTHER.edit] : [])], editable: 'doc.md',
         tools: [...session.chat.base.filter((tool) => !['read', 'edit'].includes(tool.name)), ...tools],
         signal: controller.signal, onEvent, onSteps: (steps) => {
           const view = works.get(id)
@@ -341,7 +361,10 @@ async function execute(id: string, req: ChatRequest, deps: ChatDeps, controller:
     for (const capture of used) tell(deps, { id, mode: chatMode, type: 'capture', capture })
     log.info(`${editing ? '修改' : '研究'}对话 ${Math.round(performance.now() - t)}ms：${result.turns} 轮，工具 ${JSON.stringify(result.toolCalls)}，${result.proposal ? '有改动' : '无改动'}${result.stopped ? '，' + result.stopped.split('：')[0] : ''}`) // 接口返回的原因可能带着对话内容，不进日志
     const { turns: _t, toolCalls: _c, ...rest } = result
-    if (!checkpoint) return rest
+    if (!checkpoint) {
+      await saveTurn(id, chatMode, rest.stopped === '已停止' ? null : { ...turn!, state: 'done', result: rest })
+      return rest
+    }
     if (rest.stopped && !rest.stopped.startsWith('文档版本')) return await pause(rest, pauseOf(rest.stopped))
     const view = works.get(id)
     const out: ChatResult = rest.stopped || !view ? rest : { ...rest, finished: { goal: view.goal, tasks: view.steps.length } }
@@ -349,6 +372,7 @@ async function execute(id: string, req: ChatRequest, deps: ChatDeps, controller:
     showWork(id, deps, null)
     return out
   } catch (e) {
+    if (turn) await saveTurn(id, chatMode, controller.signal.aborted ? null : { ...turn, state: 'done', result: { reply: '', stopped: reasonOf(e) } }).catch(() => {})
     if (controller.signal.aborted) return checkpoint?.view ? await pause({ reply: '', stopped: '已停止' }, 'you') : { reply: '', stopped: '已停止' }
     log.warn('对话出错')
     if (checkpoint?.view) return await pause({ reply: '', stopped: reasonOf(e) }, 'error')
@@ -360,6 +384,14 @@ async function execute(id: string, req: ChatRequest, deps: ChatDeps, controller:
     await pages.close()
     session.busy = false
   }
+}
+
+/** 目标和任务另有自己的库，随口聊的这边不知道做过什么：上一条是它们的，就把那几句附上 */
+async function asideWork(id: string) {
+  const all = await history(id)
+  const work = (m: StoredChatMessage) => !!(m.paused || m.finished)
+  if (!all.length || !work(all.at(-1)!)) return ''
+  return resumeNote(all.slice(all.findLastIndex((m) => m.role === 'agent' && !work(m)) + 1))
 }
 
 /** 停下之后又聊过的几句 */
@@ -377,9 +409,18 @@ export async function resumeWork(id: string, req: ChatRequest, keep: boolean, de
   if (!saved?.view || saved.state === 'done') throw new Error('没有可以继续的目标或任务')
   if (saved.req.file !== req.file) throw new Error('这是在另一份稿子上做的，请打开那一份再继续')
   const same = saved.req.text === req.text
-  const next: Checkpoint = { ...saved, version: await versionOf(id, req.file), req: { ...saved.req, text: req.text }, ask: req.message }
+  const next: Checkpoint = { ...saved, version: await versionOf(id, req.file), req: { ...saved.req, text: req.text, translated: req.translated }, ask: req.message }
   const said = parseCommand(req.message) ? '' : req.message.trim()
   return send(id, next.req, deps, 'edit', next, { draft: keep && same, said })
+}
+
+/** 上次没答完就退出了：从断的地方接着答。稿子在这之间改过，就以现在的为准。 */
+export async function resumeTurn(id: string, req: ChatRequest, deps: ChatDeps, mode: ChatMode = 'edit'): Promise<ChatResult> {
+  if (isActive(id, mode)) throw new Error('上一条还在处理')
+  const saved = await readTurn(id, mode)
+  if (!saved || saved.state === 'done') throw new Error('没有可以继续的回答')
+  if (saved.req.file !== req.file) throw new Error('这是在另一份稿子上问的，请打开那一份再继续')
+  return send(id, { ...saved.req, text: req.text, translated: req.translated }, deps, mode, undefined, { draft: saved.req.text === req.text, said: '' })
 }
 
 /** 不做了：停下，进度和半成品一并丢掉。 */
@@ -387,6 +428,7 @@ export async function endWork(id: string, deps: ChatDeps) {
   await cancel(id)
   const dir = await chatDir(id)
   for (const file of ['workflow.json', 'workflow.jsonl', DRAFT, STEPS]) await rm(join(dir, file), { force: true })
+  await dropStore(join(dir, STORE))
   showWork(id, deps, null)
 }
 
@@ -398,7 +440,7 @@ export async function recover(deps: ChatDeps) {
     const saved = await readCheckpoint(id)
     if (saved?.state !== 'running') continue
     const dir = await chatDir(id)
-    const last = await stat(join(dir, 'workflow.jsonl')).then((s) => s.mtimeMs, () => 0) // 没在跑的时间不算进用时
+    const last = Math.max(...await Promise.all(['', '-wal'].map((tail) => stat(join(dir, STORE + tail)).then((s) => s.mtimeMs, () => 0)))) // 没在跑的时间不算进用时
     const old: WorkView = saved.view ?? { file: saved.req.file, title: plainWords(saved.req.message), goal: saved.mode !== 'tasks', steps: [], state: 'running', spent: 0, startedAt: last }
     const steps = await readFile(join(dir, STEPS), 'utf8').then(JSON.parse).catch(() => old.steps)
     const view: WorkView = { ...old, steps, state: 'paused', pausedBy: 'you', spent: old.spent + Math.max(0, last - old.startedAt) }
@@ -414,15 +456,24 @@ export async function recovered(id: string, mode: ChatMode = 'edit'): Promise<{ 
   const active = running.get(key)
   const live = lives.get(key)
   if (active && live) return { request: live.req, result: await active.catch((e): ChatResult => ({ reply: '', stopped: reasonOf(e) })) }
-  if (mode !== 'edit') return null
-  const done = await readCheckpoint(id)
-  if (!done?.result) return null
+  const done = mode === 'edit' ? await readCheckpoint(id) : undefined
+  if (!done?.result) {
+    const turn = await readTurn(id, mode)
+    if (!turn || turn.state === 'cut') return null
+    if (turn.state === 'running') return { request: turn.req, result: { reply: '退出 Yi 时停在这里，点「继续」接着答。', stopped: '已停止', cut: true } }
+    const old = turn.result!.proposal && await versionOf(id, turn.req.file) !== turn.version
+    return { request: turn.req, result: old ? { reply: turn.result!.reply, stopped: '文档版本已变化，改动已过期' } : turn.result! }
+  }
   const result = done.result.proposal && await versionOf(id, done.req.file) !== done.version
     ? { reply: done.result.reply, stopped: '文档版本已变化，改动已过期' } : done.result
   return { request: { ...done.req, message: done.ask ?? done.req.message }, result }
 }
 
-export async function acknowledge(id: string) {
+export async function acknowledge(id: string, mode: ChatMode = 'edit') {
+  const turn = isActive(id, mode) ? undefined : await readTurn(id, mode)
+  if (turn?.state === 'done') await saveTurn(id, mode, null)
+  else if (turn?.state === 'running') await saveTurn(id, mode, { ...turn, state: 'cut' }) // 还能继续，只是不再补一遍
+  if (mode !== 'edit') return
   const saved = await readCheckpoint(id)
   if (saved?.state === 'done') await rm(await checkpointFile(id), { force: true })
   // 停着的还要留着进度，只是那条回复已经在对话里了，不再补一遍
@@ -474,7 +525,7 @@ const thread = (mark: Mark, all: Mark[]) => {
 }
 
 /** 只看稿子和原页，答完把回复接在评论后面；每次都是新的一问，不占用右边的对话。 */
-export async function reply(id: string, markId: string, text: string, deps: ChatDeps): Promise<void> {
+export async function reply(id: string, markId: string, text: string, deps: ChatDeps, translated?: string): Promise<void> {
   const key = id + '/' + markId
   if (replies.has(key)) throw new Error('正在回复，请稍等')
   const controller = new AbortController()
@@ -493,7 +544,7 @@ export async function reply(id: string, markId: string, text: string, deps: Chat
     const chat = createChatAgent(conf, dir, '', hasPdf ? pageTools(pages.source, new Map()) : [], REPLY_SYSTEM)
     let wrote = false
     const r = await runTurn(chat, {
-      req: { text, message: thread(mark, all) }, signal: controller.signal,
+      req: { text, translated, message: thread(mark, all) }, signal: controller.signal,
       onStep: () => { if (wrote) deps.emitMark({ id, type: 'reply', mark: markId, delta: '' }); wrote = false }, // 空的一段：前面是调用工具前的铺垫，界面清掉重来
       onText: (delta) => { wrote = true; deps.emitMark({ id, type: 'reply', mark: markId, delta }) }
     })

@@ -2,7 +2,7 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, expect, test, vi } from 'vitest'
-import { SessionManager } from '@earendil-works/pi-coding-agent'
+import { runDurable } from '../src/main/agent/durable'
 import { createTaskRuntimeStore, snapshotState } from '../src/main/agent/vendor/pi-tasks/src/store.js'
 import { nextItemId } from '../src/main/agent/vendor/pi-tasks/src/ids.js'
 import { extensionFailure, runWorkflow } from '../src/main/agent/workflow'
@@ -96,20 +96,24 @@ test('接着做一份编号重复、对话已经很长的旧任务：真的压�
   const cwd = await mkdtemp(join(tmpdir(), 'yi-log-test-'))
   dirs.push(cwd)
   await writeFile(join(cwd, 'doc.md'), 'Paper')
-  const sessionFile = join(cwd, 'run.jsonl')
-  const manager = SessionManager.open(sessionFile, cwd, cwd)
-  for (const e of [created(), event(1, 'task.evidence_added', { evidence: evidence('E1', 'first'), criterionIds: ['T1-AC1'], stepIds: ['T1-S1'] }), event(2, 'task.evidence_added', { evidence: evidence('E1', 'second'), criterionIds: ['T1-AC1'], stepIds: ['T1-S1'] })]) manager.appendCustomEntry('pi-tasks:event', e)
-  const usage = { input: 5_000_000, output: 1, cacheRead: 0, cacheWrite: 0, totalTokens: 5_000_001, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } }
-  for (let i = 0; i < 6; i++) {
-    manager.appendMessage({ role: 'user', content: 'word '.repeat(40_000), timestamp: Date.now() } as never)
-    manager.appendMessage({ role: 'assistant', content: [{ type: 'text', text: 'ok' }], api: 'openai-completions', provider: 'yi', model: 'mock', usage, stopReason: 'stop', timestamp: Date.now() } as never)
-  }
+  const store = join(cwd, 'run.sqlite')
+  const conf = { baseUrl: 'https://mock.invalid/v1', model: 'mock', apiKey: 'fake' }
+  const signal = new AbortController().signal
+  const old = [created(), event(1, 'task.evidence_added', { evidence: evidence('E1', 'first'), criterionIds: ['T1-AC1'], stepIds: ['T1-S1'] }), event(2, 'task.evidence_added', { evidence: evidence('E1', 'second'), criterionIds: ['T1-AC1'], stepIds: ['T1-S1'] })]
   const reply = (delta: object, reason: string) => { const c = (d: object, f: string | null) => 'data: ' + JSON.stringify({ id: 't', model: 'mock', choices: [{ index: 0, delta: d, finish_reason: f }] }) + '\n\n'; return new Response(c(delta, null) + c({}, reason) + 'data: [DONE]\n\n', { headers: { 'content-type': 'text/event-stream' } }) }
-  vi.stubGlobal('fetch', vi.fn(async (_u: unknown, init?: RequestInit) => JSON.parse(String(init?.body)).tools?.length
-    ? reply({ tool_calls: [{ index: 0, id: 'b', type: 'function', function: { name: 'yi_blocked', arguments: '{}' } }] }, 'tool_calls') : reply({ content: 'Summary' }, 'stop')))
-  const result = await runWorkflow({ conf: { baseUrl: 'https://mock.invalid/v1', model: 'mock', apiKey: 'fake' }, cwd, sessionFile, system: 'Review', prompt: 'Start', objective: 'Check', mode: 'tasks', readable: ['doc.md'], editable: 'doc.md', tools: [], signal: new AbortController().signal })
-  const after = SessionManager.open(sessionFile, cwd, cwd).getBranch()
-  expect(after.some((e) => e.type === 'compaction')).toBe(true)
-  expect(after.filter((e) => e.type === 'custom' && (e.data as any)?.type === 'task.snapshot').length).toBeGreaterThanOrEqual(2)
+  // 先攒出一份很长的旧对话
+  vi.stubGlobal('fetch', vi.fn(async () => reply({ content: 'ok' }, 'stop')))
+  for (let i = 0; i < 2; i++) await runDurable({ conf, store, system: 'Review', prompt: 'word '.repeat(28_000), tools: [], signal, keep: true, ready: async (_branch, append) => { if (!i) for (const e of old) append('pi-tasks:event', e); return true } })
+  let summaries = 0
+  vi.stubGlobal('fetch', vi.fn(async (_u: unknown, init?: RequestInit) => {
+    if (JSON.parse(String(init?.body)).tools?.length) return reply({ tool_calls: [{ index: 0, id: 'b', type: 'function', function: { name: 'yi_blocked', arguments: '{}' } }] }, 'tool_calls')
+    summaries++
+    return reply({ content: 'Summary' }, 'stop')
+  }))
+  const result = await runWorkflow({ conf, cwd, store, system: 'Review', prompt: 'Start', objective: 'Check', mode: 'tasks', resume: 'word '.repeat(100_000), readable: ['doc.md'], editable: 'doc.md', tools: [], signal })
+  expect(summaries).toBeGreaterThan(0)
+  let kinds: string[] = []
+  await runDurable({ conf, store, system: 'Review', prompt: '', tools: [], signal, keep: true, ready: async (branch) => { kinds = branch.map((e) => e.data?.type); return false } })
+  expect(kinds.filter((kind) => kind === 'task.snapshot').length).toBeGreaterThanOrEqual(2)
   expect(result.stopped).toBe('需要补充资料，任务已挂起') // 是模型自己要求停下，不是扩展出错
 }, 20000)

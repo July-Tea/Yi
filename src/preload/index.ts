@@ -24,7 +24,8 @@ const api: YiApi = {
     attach: (id, mode) => invoke('chat:attach', id, mode),
     send: (id, request, mode) => invoke('chat:send', id, request, mode),
     recovered: (id, mode) => invoke('chat:recovered', id, mode),
-    acknowledge: (id) => invoke('chat:acknowledge', id),
+    acknowledge: (id, mode) => invoke('chat:acknowledge', id, mode),
+    again: (id, request, mode) => invoke('chat:again', id, request, mode),
     cancel: (id, mode) => invoke('chat:cancel', id, mode),
     work: (id) => invoke('chat:work', id),
     resume: (id, request, keep) => invoke('chat:resume', id, request, keep),
@@ -47,7 +48,7 @@ const api: YiApi = {
   marks: {
     list: (id) => invoke('marks:list', id),
     change: (id, op) => invoke('marks:change', id, op),
-    ask: (id, mark, text) => invoke('marks:ask', id, mark, text),
+    ask: (id, mark, text, translated) => invoke('marks:ask', id, mark, text, translated),
     stop: (id, mark) => invoke('marks:stop', id, mark),
     onEvent: (listener) => {
       const handler = (_: unknown, event: MarkEvent) => listener(event)
@@ -99,6 +100,7 @@ const api: YiApi = {
     moveDoc: (id, folder, order) => invoke('library:moveDoc', id, folder, order),
     rename: (id, title) => invoke('library:rename', id, title),
     remove: (id) => invoke('library:remove', id),
+    path: (id) => invoke('library:path', id),
     reveal: (id) => invoke('library:reveal', id),
     importMarkdown: () => invoke('library:importMarkdown')
   },

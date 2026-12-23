@@ -3,9 +3,7 @@
  * 它只改工作副本 doc.md；改动由用户在界面上看过之后再采纳，所以没有「丢正文」的护栏，用户自己就是护栏。
  */
 import { describeNote, noteEditOf, type NoteDraft } from '@shared/notes'
-import { modelError } from '../reason'
-import { Agent, type AgentEvent } from '@earendil-works/pi-agent-core'
-import { copyFile, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { copyFile, mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { Change } from '@shared/diff'
 import type { ChatActivity, ChatRequest, ChatResult, StoredChatMessage } from '@shared/types'
@@ -15,7 +13,8 @@ import { describeStep } from './review'
 import { breaksTool } from './breaks-tool'
 import { layoutTools } from './layout-tools'
 import { createReadTool } from 'pi-tools/read.js'
-import { fileTools, modelOf, pathGuard, streamFor, type AgentTool } from './run'
+import { runDurable, type RunEvent } from './durable'
+import { fileTools, guardPaths, type AgentTool } from './run'
 
 export const CHAT_SYSTEM = `你是 Yi 里的编辑助手，陪用户修改一篇论文的 Markdown。
 稿子在工作目录的 doc.md（每次用户发消息时它都是编辑器里的最新内容）；raw.md（如果有）是原始提取稿，只读，丢失的内容可以从那里找回。用 read 查看，用 edit 做精确替换（一次调用可带多处修改）。需要核对版面时用 find_page 查页码、view_page 看原页面。
@@ -77,31 +76,43 @@ export const REPLY_SYSTEM = `你是 Yi 里的论文助读。用户在论文的�
 export interface ChatAgent {
   /** 能不能改 doc.md */
   editable: boolean
-  agent: Agent
+  conf: ModelConf
+  system: string
   /** 不随消息变化的工具（读写、记住偏好） */
   base: AgentTool[]
   dir: string
 }
+/** 这份对话存在哪：说过的、查过的都在里面，重启后接着聊 */
+export const chatStore = (dir: string) => join(dir, 'chat.sqlite')
+
+/** 用户在看译文时，另外给的那一份：研究以译文为准，附上原文；修改动的是原文，附上译文 */
+export const OTHER = { ask: 'original.md', edit: 'translated.md' } as const
+const VIEW = {
+  ask: '（用户正在看译文：doc.md 是译文，original.md 是对应的原文，段落一一对应。出处、批注和引用都从 doc.md 抄译文；在 PDF 里查找时用 original.md 里的原文。）\n\n',
+  edit: '（用户正在看译文 translated.md，它和 doc.md 段落一一对应，用户选中的、说到的可能是译文。你改的仍是原文 doc.md，译文改不了；回复里引给用户看的话从 translated.md 抄。）\n\n',
+  back: '（用户现在看的是原文，doc.md 就是原文，出处和引用从它里面抄。）\n\n'
+}
 
 export function createChatAgent(conf: ModelConf, dir: string, prefs: string, extra: AgentTool[], system: string = CHAT_SYSTEM): ChatAgent {
   const editable = system === CHAT_SYSTEM
-  const base = [...(editable ? [...fileTools(dir), ...layoutTools(join(dir, 'doc.md')), breaksTool(join(dir, 'doc.md'))] : [createReadTool(dir) as AgentTool]), ...extra]
-  const agent = new Agent({ initialState: { systemPrompt: system + prefs, model: modelOf(conf), tools: base }, streamFn: streamFor(conf) })
-  agent.beforeToolCall = pathGuard(dir, ['doc.md', 'raw.md'], editable ? 'doc.md' : '-')
-  return { agent, base, dir, editable }
+  const files = editable ? [...fileTools(dir), ...layoutTools(join(dir, 'doc.md')), breaksTool(join(dir, 'doc.md'))] : [createReadTool(dir) as AgentTool]
+  return { conf, system: system + prefs, base: [...guardPaths(files, dir, ['doc.md', 'raw.md', OTHER[editable ? 'edit' : 'ask']], 'doc.md'), ...extra], dir, editable }
 }
 
 export interface TurnInput {
   req: ChatRequest
   /** 原始提取稿（有就给 Agent 当找回内容的依据） */
   rawFile?: string
-  /** 用户的偏好有变化时，附在这条消息前面 */
+  /** 附在这条消息前面的话，如以前的对话记录 */
   note?: string
   /** 这条消息期间额外可用的工具（看 PDF 页面） */
   tools?: AgentTool[]
   signal: AbortSignal
   preserveDraft?: boolean
-  run?: (prompt: string, onEvent: (event: AgentEvent) => void) => Promise<{ reply: string; stopped?: string }>
+  /** 目标和任务有自己的跑法；不给就是普通的一问一答 */
+  run?: (prompt: string, onEvent: (event: RunEvent) => void) => Promise<{ reply: string; stopped?: string }>
+  /** 上次没答完，从断的地方接着答；是要先告诉它的话，可以是空的 */
+  again?: string
   onText?(delta: string): void
   onStep?(doing: string): void
   onActivity?(activity: ChatActivity): void
@@ -120,13 +131,13 @@ const WORK_TOOLS: Record<string, string> = {
 export interface TurnStats { turns: number; toolCalls: Record<string, number> }
 
 export async function runTurn(chat: ChatAgent, input: TurnInput): Promise<ChatResult & TurnStats> {
-  const { agent, dir } = chat
+  const { dir } = chat
   const { req, signal } = input
   const toolCalls: Record<string, number> = {}
   let reply = ''
   let turns = 0
   let stopped: string | undefined
-  agent.state.tools = [...chat.base, ...(input.tools ?? [])]
+  const tools = [...chat.base, ...(input.tools ?? [])]
   const active = new Map<string, ChatActivity>()
   const start = (key: string, label: string, tool?: string) => {
     const activity: ChatActivity = { key, label, tool, status: 'running', startedAt: Date.now() }
@@ -139,60 +150,58 @@ export async function runTurn(chat: ChatAgent, input: TurnInput): Promise<ChatRe
     active.delete(key)
     input.onActivity?.({ ...activity, status, finishedAt: Date.now() })
   }
-  const onEvent = (event: AgentEvent) => {
+  const onEvent = (event: RunEvent) => {
     if (event.type === 'turn_start') {
       turns++
-      reply = '' // 只留最后一轮的话；前几轮是调用工具前的铺垫
       input.onStep?.(describeStep())
       start('turn:' + turns, '思考与生成回复')
     }
-    if (event.type === 'message_update' && event.assistantMessageEvent.type === 'text_delta') {
+    if (event.type === 'delta' && event.event.type === 'text_delta') {
       finish('turn:' + turns, 'succeeded')
-      reply += event.assistantMessageEvent.delta
-      input.onText?.(event.assistantMessageEvent.delta)
+      input.onText?.(event.event.delta)
     }
-    if (event.type === 'message_update' && event.assistantMessageEvent.type === 'toolcall_delta') {
-      const { partial, contentIndex } = event.assistantMessageEvent
+    if (event.type === 'delta' && event.event.type === 'toolcall_delta') {
+      const { partial, contentIndex } = event.event
       const block = partial.content[contentIndex]
       const args = block?.type === 'toolCall' && block.name === 'write_notes' ? block.arguments as Record<string, unknown> : null
       if (typeof args?.text === 'string' && args.text) input.onNoteDraft?.(noteEditOf(args))
     }
-    if (event.type === 'tool_execution_end' && event.toolName === 'write_notes') input.onNoteDraft?.(null)
-    if (event.type === 'tool_execution_start') {
-      finish('turn:' + turns, 'succeeded')
-      const step = event.toolName === 'view_page' && !Number.isInteger((event.args as { n?: number } | null)?.n)
+    if (event.type === 'turn_end') finish('turn:' + turns, signal.aborted ? 'interrupted' : event.failed ? 'failed' : 'succeeded')
+    if (event.type === 'tool_start') {
+      const step = event.name === 'view_page' && !Number.isInteger((event.args as { n?: number } | null)?.n)
         ? '查看页面'
-        : describeStep(event.toolName, event.args)
-      const label = step === '思考中' ? agent.state.tools.find((tool) => tool.name === event.toolName)?.label ?? WORK_TOOLS[event.toolName] ?? event.toolName : step
+        : describeStep(event.name, event.args)
+      const label = step === '思考中' ? tools.find((tool) => tool.name === event.name)?.label ?? WORK_TOOLS[event.name] ?? event.name : step
       input.onStep?.(label)
-      start('tool:' + event.toolCallId, label, event.toolName)
+      start('tool:' + event.id, label, event.name)
     }
-    if (event.type === 'tool_execution_end') {
-      toolCalls[event.toolName] = (toolCalls[event.toolName] ?? 0) + 1
-      finish('tool:' + event.toolCallId, signal.aborted ? 'interrupted' : event.isError ? 'failed' : 'succeeded')
-    }
-    if (event.type === 'turn_end') {
-      const m = event.message as { stopReason?: string; errorMessage?: string }
-      finish('turn:' + turns, signal.aborted ? 'interrupted' : m.stopReason === 'error' ? 'failed' : 'succeeded')
-      if (m.stopReason === 'error') stopped = modelError(m.errorMessage ?? '')
+    if (event.type === 'tool_end') {
+      if (event.name === 'write_notes') input.onNoteDraft?.(null)
+      toolCalls[event.name] = (toolCalls[event.name] ?? 0) + 1
+      finish('tool:' + event.id, signal.aborted ? 'interrupted' : event.failed ? 'failed' : 'succeeded')
     }
   }
-  const unsubscribe = input.run ? () => {} : agent.subscribe(onEvent)
-  const abort = () => agent.abort()
-  signal.addEventListener('abort', abort)
   try {
     // 复核结束会清掉 .agent，对话目录每次都重建，不依赖上次留下的东西
     await mkdir(dir, { recursive: true })
     const docFile = join(dir, 'doc.md')
-    if (!input.preserveDraft) await writeFile(docFile, req.text, 'utf8')
+    const kind = chat.editable ? 'edit' : 'ask'
+    if (!input.preserveDraft) await writeFile(docFile, (!chat.editable && req.translated) || req.text, 'utf8')
+    const other = join(dir, OTHER[kind])
+    const before = await stat(other).then(() => true, () => false)
+    if (req.translated) await writeFile(other, chat.editable ? req.translated : req.text, 'utf8')
+    else await rm(other, { force: true })
+    const view = req.translated ? VIEW[kind] : before ? VIEW.back : ''
     if (input.rawFile) await copyFile(input.rawFile, join(dir, 'raw.md'))
     else await rm(join(dir, 'raw.md'), { force: true })
     const page = req.note ? `眼前的笔记：\n<note>\n${describeNote(req.note)}\n</note>\n\n` : ''
     const quote = req.selection?.trim() ? `${req.note ? '用户在笔记里选中的这段' : '用户选中的内容'}：\n"""\n${req.selection.trim()}\n"""\n\n` : ''
     signal.throwIfAborted()
-    const prompt = `${input.note ?? ''}${page}${quote}${req.message.trim()}`
-    if (input.run) ({ reply, stopped } = await input.run(prompt, onEvent))
-    else await agent.prompt(prompt)
+    const prompt = `${input.note ?? ''}${view}${page}${quote}${req.message.trim()}`
+    ;({ reply, stopped } = await (input.run?.(prompt, onEvent) ?? runDurable({
+      conf: chat.conf, store: chatStore(dir), system: chat.system, tools, signal, onEvent, prompt,
+      resume: input.again === undefined ? undefined : (before === !!req.translated ? '' : view) + input.again
+    })))
     signal.throwIfAborted()
     const after = await readFile(docFile, 'utf8')
     return { reply: reply.trim(), ...(chat.editable && after !== req.text ? { proposal: after } : {}), ...(stopped ? { stopped } : {}), turns, toolCalls }
@@ -201,12 +210,10 @@ export async function runTurn(chat: ChatAgent, input: TurnInput): Promise<ChatRe
     throw e
   } finally {
     for (const key of active.keys()) finish(key, 'interrupted')
-    signal.removeEventListener('abort', abort)
-    unsubscribe()
   }
 }
 
-/** 重启后接着聊：Agent 的内部历史没有落盘，把对话的文字记录交给它当背景。 */
+/** 把界面上的对话记录交给 Agent 当背景：以前的对话没有存进它自己的库，或要在另一份对话里接着做。 */
 export function resumeNote(messages: StoredChatMessage[]): string {
   const lines = messages
     .filter((m) => m.text.trim())

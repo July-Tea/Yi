@@ -141,9 +141,10 @@ try {
   await cell.scrollIntoViewIfNeeded(); await wait(200); await shot('table')
   await cell.click({ button: 'right' }); await page.getByRole('menuitem', { name: '取消并排' }).click()
   await until('取消并排', () => (text().match(/columns:/g) ?? []).length === 1)
-  // 点一下把手也是这份菜单
+  // 点一下把手出菜单；并排靠拖，菜单里不再有「和下一段并排」
   await para.scrollIntoViewIfNeeded(); await page.mouse.move(...mid(await para.boundingBox())); await wait(100); await grip.click()
-  await page.getByRole('menuitem', { name: '和下一段并排' }).click()
+  await page.getByRole('menuitem', { name: '复制此段' }).waitFor(); assert.equal(await page.getByRole('menuitem', { name: '和下一段并排' }).count(), 0); await page.keyboard.press('Escape'); await wait(100)
+  await pull(para, page.locator(`${reading} > .yi-table`), (r) => [r.x + 30, r.y + r.height / 2])
   await until('文字和表格并排', () => /itself\.\n\n<!-- column -->\n\n> Table 1/.test(text())); await para.or(page.locator('.yi-column p').first()).first().scrollIntoViewIfNeeded(); await wait(300); await shot('text')
 
   // 栏里的文字照样能划重点，标色落在原句上

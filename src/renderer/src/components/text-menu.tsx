@@ -13,6 +13,7 @@ import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuSeparator,
 import type { ArrangeActions } from '@/components/arrange-layer'
 import { layoutItems } from '@/lib/layout-items'
 import type { MarkActions } from '@/components/mark-layer'
+import { copyText as copyFrom, pasted } from '@/lib/copy'
 import { isSecondary } from '@/lib/keys'
 import { removeMark } from '@/lib/marks'
 import { cellIndex } from '@/lib/tables'
@@ -23,12 +24,6 @@ type Item = { label: string; icon: ReactNode; run(): void | Promise<void>; dange
 /** 右键时的焦点与选区。 */
 type Held = { focus: HTMLElement | null; range: Range | null }
 
-const copyText = async (text: string) => {
-  try { await navigator.clipboard.writeText(text) } catch { toast.error('复制失败') }
-}
-const readClipboard = async () => {
-  try { return (await navigator.clipboard.readText()).replace(/\r\n?/g, '\n') } catch { toast.error('无法读取剪贴板'); return '' }
-}
 
 /** 贴进 Excel、Word 时用 HTML（保留合并单元格），贴进纯文本处按制表符分列。 */
 const copyTable = async (table: HTMLTableElement) => {
@@ -81,6 +76,10 @@ export function TextMenu({ marks, arrange, docId, onViewImage, root, rows, pairs
   onToggleTranslated?(): void
   children: ReactElement
 }) {
+  const copyText = async (text: string) => { try { await copyFrom(docId, text) } catch { toast.error('复制失败') } }
+  const readClipboard = async () => {
+    try { return pasted(docId, (await navigator.clipboard.readText()).replace(/\r\n?/g, '\n')) } catch { toast.error('无法读取剪贴板'); return '' }
+  }
   const [groups, setGroups] = useState<Item[][]>([])
   const pressed = useRef<Range | null>(null) // 按下时压着的原生选区
   const held = useRef<Held>({ focus: null, range: null })

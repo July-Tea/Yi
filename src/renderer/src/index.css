@@ -244,6 +244,16 @@
 
 /* 三线表：上下两条粗线、表头下一条细线，行与行之间不画线，和论文里一样 */
 .reading .yi-table { overflow-x: auto; margin: 1.1em 0; }
+/* 横滚的表：还没露出来的那一侧淡出 */
+@property --yi-fade-start { syntax: '<length>'; inherits: false; initial-value: 0px; }
+@property --yi-fade-end { syntax: '<length>'; inherits: false; initial-value: 0px; }
+@keyframes yi-fade { 0% { --yi-fade-start: 0px; --yi-fade-end: 2rem; } 8%, 92% { --yi-fade-start: 2rem; --yi-fade-end: 2rem; } 100% { --yi-fade-start: 2rem; --yi-fade-end: 0px; } }
+.reading .yi-table[data-scrolls] {
+  mask-image: linear-gradient(to right, transparent, #000 var(--yi-fade-start), #000 calc(100% - var(--yi-fade-end)), transparent);
+  animation: yi-fade linear both;
+}
+/* 单独一条：写在一起会被压缩成 Chromium 不认的简写 */
+.reading .yi-table[data-scrolls=""] { animation-timeline: scroll(self inline); }
 .reading .yi-table > table { line-height: 1.5; font-variant-numeric: tabular-nums lining-nums; border-block: 1.5px solid color-mix(in oklch, var(--foreground) 78%, transparent); }
 .reading .yi-table tr { border: 0; }
 .reading .yi-table .yi-break { display: block; height: 0; overflow: hidden; font-size: 0; }

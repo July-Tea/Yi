@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { arrange, besideNext, dissolve, groupsOf, hiddenRows, imageWidth, place, resize, rowOf, setImageWidth, tidyColumns, unitOf, widthsText, withoutMarkers } from '@shared/columns'
+import { arrange, dissolve, groupsOf, hiddenRows, imageWidth, place, resize, rowOf, setImageWidth, tidyColumns, unitOf, widthsText, withoutMarkers } from '@shared/columns'
 import { splitParagraphs } from '@shared/paragraphs'
 import { joinBlocks, mergeUp, selectionText } from '@shared/rows'
 import { buildRows, hashOf } from '../src/main/pairing'
@@ -71,12 +71,10 @@ describe('并排：改动', () => {
     expect(unitOf(['> Table 1. Means', '| a |\n|---|\n| 1 |', '> Notes: robust.'], 1)).toEqual([0, 1, 2])
     expect(place(own, unitOf(own, 2), { at: 0, side: 'right' }, unitOf(own, 0))).toEqual([O, a, cap(1), S, b, cap(2), C])
   })
-  it('下一段是题注时，连它的表一起并排', () => {
+  it('选中的是题注时，连它的表一起并排', () => {
     const list = ['para', '> Table 1. Means', '| a |\n|---|\n| 1 |', 'z']
-    expect(besideNext(list, 0)).toEqual([O, 'para', S, list[1], list[2], C, 'z'])
-    expect(besideNext(list, 1)).toEqual(['para', O, list[1], list[2], S, 'z', C])
+    expect(rowOf(list, [0, 1])).toEqual([O, 'para', S, list[1], list[2], C, 'z'])
     expect(rowOf(['# H', 'x'], [0, 1])).toBeNull()
-    expect(besideNext(['x', '# H'], 0)).toBeNull()
   })
   it('整组排好、解开、调宽度', () => {
     const three = arrange(doc, [[1], [2], [3]])

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { PairRow } from '../src/shared/types'
-import { exportName, missingCount, relinkImages, translatedMarkdown } from '../src/shared/export'
+import { absolutePaths, relativePaths, exportName, missingCount, relinkImages, translatedMarkdown } from '../src/shared/export'
 
 const row = (source: string, translation: string | null, more: Partial<PairRow> = {}): PairRow => ({ index: 0, source, translation, status: translation === null ? 'pending' : 'done', verbatim: false, ...more })
 const rows = [row('# Title', '# 标题'), row('$$x$$', '$$x$$', { verbatim: true }), row('Body[^1].', '正文[^1]。'), row('Later.', null), row('Old.', '旧的。', { status: 'stale' }), row('[^1]: Note.\nMore.', '[^1]: 注释。\n续。')]
@@ -20,4 +20,17 @@ describe('导出 Markdown', () => {
     expect(exportName('A/B: C?', 'translated')).toBe('A B C（译文）')
     expect(exportName('  ', 'source')).toBe('未命名')
   })
+})
+
+describe('复制时的图片路径', () => {
+  const folder = '/Users/me/Yi 文档库/1_a'
+  it('图片、链接和 HTML 图片写成完整路径，贴回来又换成原样', () => {
+    const text = '见 ![图 1](assets/a.png "题") 和 [附件](./assets/b%20c.pdf)\n\n<img src="assets/d.png" width="80">\n\n![网](https://x.org/assets/e.png) `assets/f.png`'
+    const out = absolutePaths(text, folder)
+    expect(out).toBe(`见 ![图 1](<${folder}/assets/a.png> "题") 和 [附件](<${folder}/assets/b c.pdf>)\n\n<img src="${folder}/assets/d.png" width="80">\n\n![网](https://x.org/assets/e.png) \`assets/f.png\``)
+    expect(relativePaths(out, folder)).toBe(text.replace('./', ''))
+    expect(absolutePaths('![](assets/a.png)', '/lib/a')).toBe('![](/lib/a/assets/a.png)')
+    expect(absolutePaths('![](<assets/a.png>)', '/lib/a')).toBe('![](/lib/a/assets/a.png)')
+  })
+  it('别篇的路径不动', () => expect(relativePaths('![](/other/assets/a.png)', folder)).toBe('![](/other/assets/a.png)'))
 })

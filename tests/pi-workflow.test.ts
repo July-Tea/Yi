@@ -1,7 +1,8 @@
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, expect, test, vi } from 'vitest'
+import { runDurable } from '../src/main/agent/durable'
 import { runWorkflow, routeWorkflow } from '../src/main/agent/workflow'
 
 const dirs: string[] = []
@@ -35,7 +36,7 @@ test('headless Goal continues and then accepts the real completion tool', async 
   fetch.mockImplementationOnce(async () => response({ tool_calls: [{ index: 0, id: 'done', type: 'function', function: { name: 'update_goal', arguments: '{"status":"complete"}' } }] }, 'tool_calls'))
   fetch.mockImplementationOnce(async () => response({ content: 'Done' }))
   vi.stubGlobal('fetch', fetch)
-  const result = await runWorkflow({ conf, cwd, sessionFile: join(cwd, 'run.jsonl'), system: 'Review', prompt: 'Start', objective: 'Check the paper', mode: 'goal', readable: ['doc.md'], editable: 'doc.md', tools: [], signal: new AbortController().signal })
+  const result = await runWorkflow({ conf, cwd, store: join(cwd, 'run.sqlite'), system: 'Review', prompt: 'Start', objective: 'Check the paper', mode: 'goal', readable: ['doc.md'], editable: 'doc.md', tools: [], signal: new AbortController().signal })
   expect(names).toEqual(['edit', 'get_goal', 'read', 'update_goal', 'yi_blocked', 'yi_enable_tasks'])
   expect(result.stopped).toBeUndefined()
   expect(result.reply).toBe('Done')
@@ -57,9 +58,13 @@ test('Pi Tasks uses the configured model to assess and persist a plan', async ()
     .mockImplementationOnce(async () => toolCall('submit_plan_semantic_assessment', { steps: [{ index: 0, specific: judgment(true), actionCount: judgment('one'), outputCount: judgment('one'), verificationCount: judgment('one'), hiddenSubtasks: judgment(false) }] }))
     .mockImplementationOnce(async () => toolCall('yi_blocked', {}))
   vi.stubGlobal('fetch', fetch)
-  const sessionFile = join(cwd, 'run.jsonl')
-  const result = await runWorkflow({ conf, cwd, sessionFile, system: 'Review', prompt: 'Start', objective: 'Check the paper', mode: 'tasks', readable: ['doc.md'], editable: 'doc.md', tools: [], signal: new AbortController().signal })
+  const store = join(cwd, 'run.sqlite')
+  const result = await runWorkflow({ conf, cwd, store, system: 'Review', prompt: 'Start', objective: 'Check the paper', mode: 'tasks', readable: ['doc.md'], editable: 'doc.md', tools: [], signal: new AbortController().signal })
   expect(result.toolCalls.task_plan).toBe(1)
-  expect(await readFile(sessionFile, 'utf8')).toMatch(/"type":"task.created"/)
+  const asked = JSON.parse(String((fetch.mock.calls as unknown as [unknown, RequestInit][])[1][1].body))
+  expect(asked.tools.map((tool: { function: { name: string } }) => tool.function.name)).toEqual(['submit_plan_semantic_assessment'])
+  let saved: string[] = []
+  await runDurable({ conf, store, system: 'Review', prompt: '', tools: [], signal: new AbortController().signal, keep: true, ready: async (branch) => { saved = branch.map((entry) => entry.data?.type); return false } })
+  expect(saved).toContain('task.created')
   expect(result.stopped).toBe('需要补充资料，任务已挂起')
 }, 15000)

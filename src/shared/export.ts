@@ -22,6 +22,20 @@ export function relinkImages(text: string, folder: string): { text: string; imag
   return { text: out, images: [...images] }
 }
 
+const REFERENCE = /(!?\[[^\]]*\]\([ \t]*)(<?)(?:\.\/)?assets\/([^)\s"'<>]+)(>?)|(<(?:img|a)\b[^>]*?\b(?:src|href)=["'])(?:\.\/)?assets\/([^"'>]+)/gi
+/** 复制到别处用：assets/x.png 写成完整路径。路径里有空格、括号的按 Markdown 的写法加尖括号。 */
+export const absolutePaths = (text: string, folder: string) => text.replace(REFERENCE, (_all, md: string | undefined, _open, name: string, _close, html: string, other: string) => {
+  const path = `${folder}/assets/${decode(md ? name : other)}`
+  return md ? md + (/[\s()]/.test(path) ? `<${path}>` : path) : html + path
+})
+/** 上面的反过来：贴回这篇稿子时用。 */
+export function relativePaths(text: string, folder: string): string {
+  const at = folder + '/assets/'
+  if (!text.includes(at)) return text
+  const name = (s: string) => 'assets/' + s.replace(/[\s()]/g, (c) => encodeURIComponent(c).replace('(', '%28').replace(')', '%29'))
+  return text.split('<' + at).map((part, i) => { const end = part.indexOf('>'); return i && end >= 0 ? name(part.slice(0, end)) + part.slice(end + 1) : (i ? '<' + at : '') + part }).join('').split(at).join('assets/')
+}
+
 export function exportName(title: string, kind: ExportKind): string {
   const clean = title.replace(/[\\/:*?"<>|\x00-\x1f]/g, ' ').replace(/\s+/g, ' ').trim().replace(/^\.+/, '').slice(0, 80).trim() || '未命名'
   return kind === 'translated' ? clean + '（译文）' : clean

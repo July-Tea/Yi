@@ -5,7 +5,7 @@
 - 主日志：`~/Library/Logs/Yi/main.log`（5MB 轮转为 `main.old.log`；未打包运行时可用 `YI_LOG_DIR` 改目录，端到端测试用它写进各自的临时目录）。记录启动环境、每次 IPC 调用与耗时、Datalab / 模型请求的状态与耗时、转换与翻译的每个阶段、文件夹与文档操作，以及渲染进程的报错、无响应与崩溃。
 - 每篇文档另有 `debug.log`（在该文档文件夹内），只含这篇文档的转换与翻译过程。
 - 开发模式（`npm run dev`）下控制台同步输出 debug 级别。
-- 隐私约定（改日志代码时必须遵守）：密钥在落盘前统一脱敏；不记录文档正文和译文，只记录长度、数量、耗时与状态。对话 Agent 的消息、用户的偏好原文、整理与复核留下的疑问、全局查找的查找词同样不进日志、用户的高亮、评论与笔记（`chat:*`、`memory:*`、`locationOcr:*`、`search:*`、`marks:*`、`notes:*`、`figures:*` 在 IPC 日志里只记通道名、耗时与成败，不记参数和错误内容）。对话记录 `chat.json`（修改）与 `chat-ask.json`（研究）、批注 `annotations.json`、笔记 `yi-notes.md` 与历史版本 `yi-notes.history.json`、整理与复核留下的疑问 `review-questions.json`、复核快照 `review-baseline.txt` 只存在文档文件夹里，不进日志。
+- 隐私约定（改日志代码时必须遵守）：密钥在落盘前统一脱敏；不记录文档正文和译文，只记录长度、数量、耗时与状态。对话 Agent 的消息、用户的偏好原文、整理与复核留下的疑问、全局查找的查找词同样不进日志、用户的高亮、评论与笔记（`chat:*`、`memory:*`、`locationOcr:*`、`search:*`、`marks:*`、`notes:*`、`figures:*` 在 IPC 日志里只记通道名、耗时与成败，不记参数和错误内容）。对话记录 `chat.json`（修改）与 `chat-ask.json`（研究）、Agent 自己的库（`.chat*/` 里的 `*.sqlite`、`turn.json`）、批注 `annotations.json`、笔记 `yi-notes.md` 与历史版本 `yi-notes.history.json`、整理与复核留下的疑问 `review-questions.json`、复核快照 `review-baseline.txt` 只存在文档文件夹里，不进日志。
 - 图片工具（对话 Agent 的 `crop_image` 等）只能改当前文档 `assets/` 下的图片，改前自动备份到 `.image-history/`；`capture_figure` 只从当前文档的 PDF 截图，写成 `assets/pdf-p<页>-<序号>.png` 新文件，不覆盖已有文件，没用上的自动删掉；不要给 Agent 接 `bash`、`write` 之类通用的执行或写入工具——论文正文是不可信输入。
 
 ## 批注、笔记与表格版式
@@ -15,6 +15,11 @@
 - 「研究」只读稿子，能写批注和笔记；「修改」才能改稿子，改动要用户采纳。两份对话互不相干，新工具先想清楚归哪一边。
 - 目标和任务只在「修改」里：目标用 `/goal` 定，要不要拆成步骤由 Agent 自己判断（`routeWorkflow`、`yi_enable_tasks`），不设命令；状态和命令的规则在 `src/shared/work.ts`，状态条是 `work-bar.tsx`，菜单是 `slash-menu.tsx`。没做完就停下的（用户暂停、等补充、没进展、出错）都存成可以继续的 `.chat/workflow.json`，半成品另存 `workflow.md`；停着时随口说的话是普通消息，不能顶掉它。目标和步骤的文字同样不进日志。
 - 关窗口、退出、崩溃都不丢正在做的事：正在处理的这一轮由主进程记着（`src/shared/live.ts`，主进程和界面共用一套规则），窗口重开时 `chat:attach` 补给界面；目标和任务每一轮都落盘，重启后 `recover` 只把它停在「已暂停」，用户按继续才从断处接着做，不自动跑。给界面加新的过程事件时，两边都走 `grow`。
+- 所有 Agent（对话、目标与任务、复核、评论回复、学偏好）都经 `src/main/agent/durable.ts` 跑在 pi-durable 上，不要另起别的运行时。pi-goal、pi-tasks 仍是 Pi 扩展，由里面的 `ExtensionHost` 接上，它只提供这两个扩展用到的接口；升级扩展时先核对。随口聊的存在 `chat.sqlite`，目标和任务存在 `workflow.sqlite`，两个库分开，停着的目标才不会被一句闲话惊动。只看不改的新工具要加进 `READS`，断开后才会重跑；其余的断开后只告诉模型「中断了」，不重做。
+- 普通的一问记在 `turn.json`：答到一半退出的，打开后由用户点「继续」（`chat:again`）；窗口关着时答完的，打开时补上。这些文件都含对话内容，不进日志。
+- 预览显示译文时问 AI：请求里带 `translated`。「研究」和评论回复的 `doc.md` 就是译文（原文另放 `original.md`），批注划在译文上；「修改」改的仍是原文，译文放 `translated.md`。引用跳转（`openSource`）先找眼前这一种文字，再找另一种。
+- 复制出去的 `assets/…` 换成完整路径，贴回本篇再换回来（`src/renderer/src/lib/copy.ts`）；新加复制按钮用里面的 `copyText`。
+- 预览里表格不超出正文宽：先缩小，缩到 `use-wide-tables.ts` 的下限还放不下就在框里横滚。
 - 笔记是和论文并排的一页（`note-page.tsx`，传送到 App 的 `[data-note-box]`），不在右侧面板里；它用「研究」那个 Agent，写笔记不经采纳，靠撤销和历史版本兜底。AI 正在写的只作草稿显示（`note-draft`），写完才落盘。里面的按键、选区不归论文（`documentOwnsKeys`）。在笔记页说话时把眼前的笔记连同光标、选区一起给它（`describeNote`）；改哪一处由 `placeEdit` 算，草稿显示和落盘共用。
 - 会整段换掉文字的操作（重新翻译、采纳改动、复核），动手前先用 `src/shared/covered.ts` 算出划在上面的批注和手动改过的译文，经 `confirmCover` 问一声；新加这类操作时也要接上。
 - 目录在正文左侧（短横线、浮层、固定栏都是），评论卡片在右侧。

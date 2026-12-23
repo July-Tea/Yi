@@ -12,6 +12,7 @@ import { refigure } from './refigure'
 import { searchLibrary, warmSearch } from './search'
 import type { LibraryQuery } from '@shared/library-search'
 import { defaultName, exportAll, exportText, exportTo } from './export'
+import { absolutePaths } from '@shared/export'
 import { atomicWrite, createFolder, docPath, importMarkdownFile, libraryDir, listDocs, moveDoc, moveFolder, removeFolder, renameDoc, renameFolder, trashDoc } from './library'
 import { appVersion, getSettings, markerHome, setSettings } from './settings'
 import { cancelInstall, installMarker, killAll as killMarker, markerStatus, uninstallMarker } from './marker'
@@ -175,7 +176,8 @@ function registerIpc() {
   handle('chat:send', async (_e, id: string, req: ChatRequest, mode?: ChatMode) => (await loadChat()).send(id, req, chatDeps, mode))
   handle('chat:attach', async (_e, id: string, mode?: ChatMode) => { await chatRecovery; return chat?.attach(id, chatDeps, mode) ?? false })
   handle('chat:recovered', async (_e, id: string, mode?: ChatMode) => { await chatRecovery; return (await loadChat()).recovered(id, mode) })
-  handle('chat:acknowledge', async (_e, id: string) => (await loadChat()).acknowledge(id))
+  handle('chat:acknowledge', async (_e, id: string, mode?: ChatMode) => (await loadChat()).acknowledge(id, mode))
+  handle('chat:again', async (_e, id: string, req: ChatRequest, mode?: ChatMode) => (await loadChat()).resumeTurn(id, req, chatDeps, mode))
   handle('chat:cancel', (_e, id: string, mode?: ChatMode) => chat?.cancel(id, mode))
   handle('chat:work', async (_e, id: string) => { await chatRecovery; return (await loadChat()).work(id) })
   handle('chat:resume', async (_e, id: string, req: ChatRequest, keep: boolean) => (await loadChat()).resumeWork(id, req, keep, chatDeps))
@@ -191,7 +193,7 @@ function registerIpc() {
   handle('chat:learn', async (_e, id: string, text: string) => (await loadChat()).learn(id, text, { busy: (d) => convert.isActive(d) || translator.isTranslating(d) }))
   handle('marks:list', (_e, id: string) => listMarks(id))
   handle('marks:change', async (_e, id: string, op: MarkOp) => { await changeMarks(id, op) })
-  handle('marks:ask', async (_e, id: string, mark: string, text: string) => (await loadChat()).reply(id, mark, text, chatDeps))
+  handle('marks:ask', async (_e, id: string, mark: string, text: string, translated?: string) => (await loadChat()).reply(id, mark, text, chatDeps, translated))
   handle('marks:stop', (_e, id: string, mark: string) => chat?.stopReply(id, mark))
   handle('notes:read', (_e, id: string) => readNotes(id))
   handle('notes:write', (_e, id: string, text: string, fresh?: boolean) => writeNotes(id, text, !!fresh))
@@ -214,7 +216,7 @@ function registerIpc() {
 
   // 写到哪里只由保存框决定，不接受界面传来的路径
   let exported = ''
-  handle('export:text', (_e, id: string, file: string, kind: ExportKind) => exportText(id, file, kind))
+  handle('export:text', (_e, id: string, file: string, kind: ExportKind) => exportText(id, file, kind).then(async (r) => ({ ...r, text: absolutePaths(r.text, await docPath(id)) }))) // 只用来复制
   handle('export:save', async (_e, docs: { id: string; file: string }[], kind: ExportKind) => {
     if (docs.length === 1) {
       const r = await dialog.showSaveDialog({ defaultPath: await defaultName(docs[0].id, kind), filters: [{ name: 'Markdown', extensions: ['md'] }] })
@@ -252,6 +254,7 @@ function registerIpc() {
   handle('library:moveDoc', (_e, id: string | string[], folder: string | null, order?: string[]) => moveDoc(id, folder, order))
   handle('library:rename', (_e, id: string, title: string) => renameDoc(id, title))
   handle('library:remove', async (_e, id: string) => { cancelLocationOcr(id); translator.cancelDoc(id, emitTranslate); await chat?.dispose(id); await convert.cancel(id); await trashDoc(id) }) // 在翻译或排队的先停掉，免得往已删的文件夹里写
+  handle('library:path', (_e, id: string) => docPath(id))
   handle('library:reveal', async (_e, id: string) => shell.showItemInFolder(await docPath(id)))
   handle('library:importMarkdown', async () => {
     const r = await dialog.showOpenDialog({ properties: ['openFile'], filters: [{ name: 'Markdown', extensions: ['md', 'markdown'] }] })

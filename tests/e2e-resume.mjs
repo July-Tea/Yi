@@ -58,13 +58,6 @@ try {
   app.process().kill('SIGKILL') // 不给它收尾的机会
   await gone
 
-  // 最坏的情形：稿子已经改了，这一步的结果还没记下来，最后一行也只写了一半
-  const session = join(folder, '.chat', 'workflow.jsonl')
-  const lines = readFileSync(session, 'utf8').trimEnd().split('\n')
-  const at = lines.findLastIndex((line) => JSON.parse(line).message?.role === 'assistant')
-  assert.match(lines[at], /toolCall/)
-  writeFileSync(session, lines.slice(0, at + 1).join('\n') + '\n' + lines[at + 1].slice(0, 30))
-
   let release
   script.push(new Promise((done) => { release = () => done(fix('secnd', 'second')) }), 'hold')
   await launch()
@@ -82,13 +75,43 @@ try {
   const wanted = sent.flatMap((m) => (m.tool_calls ?? []).map((c) => c.id))
   assert.ok(wanted.length > 0, '之前做过的还记得')
   for (const id of wanted) assert.ok(sent.some((m) => m.role === 'tool' && m.tool_call_id === id), '断在半路的那一步也有交代')
-  assert.match(JSON.stringify(sent.at(-1)), /接续上次/)
+  assert.equal(sent.at(-1).role, 'tool', '从断的那一步接着要，不重新交代一遍')
   release()
   await until(() => asked.length === before + 2, '改完第二处')
   await bar.getByRole('button', { name: '暂停目标' }).click()
   await bar.getByText('已暂停').waitFor()
   const draft = readFileSync(join(folder, '.chat', 'workflow.md'), 'utf8')
   assert.ok(draft.includes('The first') && draft.includes('The second'), '断开前后的改动都在')
+
+  // ── 普通的一问：答到一半被杀掉，再打开点「继续」接着答；研究和修改一样 ──
+  await panel().getByRole('tab', { name: '研究' }).click()
+  script.push(tool('read', { path: 'doc.md' }), 'hold')
+  let count = asked.length
+  await panel().getByRole('textbox').fill('讲了什么？')
+  await page.keyboard.press('Enter')
+  await until(() => asked.length === count + 2, '读过稿子')
+  const dead = new Promise((done) => app.process().once('exit', done))
+  app.process().kill('SIGKILL')
+  await dead
+  await launch()
+  await panel().getByRole('tab', { name: '研究' }).click()
+  await panel().getByText('退出 Yi 时停在这里').waitFor()
+  count = asked.length
+  await page.waitForTimeout(600)
+  assert.equal(asked.length, count, '不自己接着答')
+  script.push({ content: '讲了两句话。' })
+  await panel().getByRole('button', { name: '继续', exact: true }).click()
+  await panel().getByText('讲了两句话。').waitFor()
+  const last = asked.at(-1)
+  assert.equal(last.filter((m) => m.role === 'user' && JSON.stringify(m.content).includes('讲了什么')).length, 1, '不重复提问')
+  assert.ok(last.some((m) => m.role === 'tool'), '读过的不用再读')
+  assert.equal(await panel().getByRole('button', { name: '继续', exact: true }).count(), 0)
+  // 之后接着聊，前面说过的都在
+  script.push({ content: '记得。' })
+  await panel().getByRole('textbox').fill('还记得吗')
+  await page.keyboard.press('Enter')
+  await panel().getByText('记得。').waitFor()
+  assert.ok(JSON.stringify(asked.at(-1)).includes('讲了两句话。'))
   console.log('强行退出后接着做通过')
 } finally {
   await app?.close().catch(() => {})

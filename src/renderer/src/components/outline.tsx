@@ -28,7 +28,7 @@ function headings(root: HTMLElement): Item[] {
   })
 }
 
-function sourceHeadings(text: string) {
+export function sourceHeadings(text: string) {
   const headings: { offset: number; level: number; text: string }[] = []
   markdownLanguage.parser.parse(text).iterate({ enter(node) {
     const match = /^(ATX|Setext)Heading([1-3])$/.exec(node.name)

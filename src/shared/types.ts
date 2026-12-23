@@ -233,6 +233,8 @@ export interface StoredChatMessage {
   paused?: PauseReason
   /** 目标或任务在这一条做完了 */
   finished?: WorkDone
+  /** 退出时没答完，还能接着答 */
+  cut?: boolean
 }
 
 export type ChatReplyPart = { type: 'text'; text: string } | { type: 'activity'; steps: ChatActivity[] }
@@ -274,6 +276,8 @@ export interface ChatRequest {
   file?: string
   /** 发送时编辑器里的全文（Agent 在它的副本上改） */
   text: string
+  /** 用户眼前是译文时，译文的全文：研究就看着它答，引用的话才对得上 */
+  translated?: string
   /** 用户选中的内容（可选） */
   selection?: string
   /** 在笔记页说的话：连同眼前的笔记和光标、选区一起给 */
@@ -316,6 +320,8 @@ export interface ChatResult {
   /** 目标或任务没做完，停下了，可以继续 */
   paused?: PauseReason
   finished?: WorkDone
+  /** 普通的一问，退出时没答完，可以继续 */
+  cut?: boolean
 }
 
 export interface YiApi {
@@ -338,7 +344,9 @@ export interface YiApi {
     send(id: string, request: ChatRequest, mode?: ChatMode): Promise<ChatResult>
     /** 正在处理就等到有结果；没在处理时，给出窗口关着期间做完、还没进对话记录的那一轮 */
     recovered(id: string, mode?: ChatMode): Promise<{ request: ChatRequest; result: ChatResult } | null>
-    acknowledge(id: string): Promise<void>
+    acknowledge(id: string, mode?: ChatMode): Promise<void>
+    /** 上次没答完就退出了，从断的地方接着答 */
+    again(id: string, request: ChatRequest, mode?: ChatMode): Promise<ChatResult>
     cancel(id: string, mode?: ChatMode): Promise<void>
     /** 停着的或正在做的目标、任务 */
     work(id: string): Promise<WorkView | null>
@@ -367,7 +375,8 @@ export interface YiApi {
     list(id: string): Promise<Mark[]>
     change(id: string, op: MarkOp): Promise<void>
     /** 请 AI 在这条评论下回复；text 是稿子现在的全文 */
-    ask(id: string, mark: string, text: string): Promise<void>
+    /** translated：批注划在译文上时，译文的全文 */
+    ask(id: string, mark: string, text: string, translated?: string): Promise<void>
     stop(id: string, mark: string): Promise<void>
     onEvent(listener: (event: MarkEvent) => void): () => void
   }
@@ -417,6 +426,8 @@ export interface YiApi {
     write(id: string, file: string, content: string): Promise<void>
     rename(id: string, title: string): Promise<void>
     remove(id: string): Promise<void>
+    /** 文档文件夹的完整路径 */
+    path(id: string): Promise<string>
     reveal(id: string): Promise<void>
     importMarkdown(): Promise<string | null>
   }

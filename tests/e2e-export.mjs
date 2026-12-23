@@ -44,6 +44,9 @@ const dialogs = (save, open) => app.evaluate(({ dialog }, [s, o]) => {
 const pick = async (name) => { await page.click('button[aria-label="导出"]'); await page.getByRole('menuitem', { name }).click(); await wait(300) }
 const TRANSLATED = '# 增长模型\n\n我们对种群的增长建模。\n\n![fig](assets/fig_one.png)\n\nThis paragraph has no translation yet.\n'
 
+/** 复制出去的图片是完整路径；存成文件的另有自己的图片文件夹 */
+const full = (text) => text.replaceAll('](assets/', `](${lib}/d1/assets/`)
+
 try {
   await page.locator('[data-doc="d1"] button').click()
   await page.getByRole('tab', { name: '翻译' }).waitFor()
@@ -63,8 +66,8 @@ try {
   await page.keyboard.press('Escape'); await wait(250)
 
   // ── 复制 ──
-  await pick('复制原文'); assert.equal(await copied(), source)
-  await pick('复制译文'); assert.equal(await copied(), TRANSLATED)
+  await pick('复制原文'); assert.equal(await copied(), full(source))
+  await pick('复制译文'); assert.equal(await copied(), full(TRANSLATED))
   await page.getByText('有 1 段还没翻译，保留了原文').first().waitFor()
 
   // ── 存文件：只带用到的图片，链接改过去 ──
@@ -88,7 +91,7 @@ try {
 
   // ── 侧边栏：右键一篇；多选批量，重名加序号、不覆盖 ──
   await page.locator('[data-doc="d1"] button').click({ button: 'right' }); await page.getByRole('menuitem', { name: '导出' }).hover()
-  await page.getByRole('menuitem', { name: '复制译文' }).click(); await wait(300); assert.equal(await copied(), TRANSLATED)
+  await page.getByRole('menuitem', { name: '复制译文' }).click(); await wait(300); assert.equal(await copied(), full(TRANSLATED))
   const batch = join(data, 'batch'); mkdirSync(batch); writeFileSync(join(batch, 'Growth Model.md'), 'mine')
   await dialogs(null, batch)
   // 「导出」子菜单偶尔自己收起，原因还没找到：失败时打印这段时间的焦点与指针事件

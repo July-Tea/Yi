@@ -20,6 +20,7 @@ import type { NoteView } from '@shared/notes'
 import { confirmCover } from '@/components/cover-confirm'
 import { coveredByEdit } from '@shared/covered'
 import { useMarks } from '@/lib/marks'
+import { copyText } from '@/lib/copy'
 import { openNotes } from '@/lib/note-page'
 
 /* ── 对话状态放在模块里：关掉面板、切换文档都不会丢，请求也不会因此中断 ── */
@@ -44,6 +45,8 @@ interface Msg {
   stopped?: boolean
   paused?: PauseReason
   finished?: WorkDone
+  /** 退出时没答完，还能接着答 */
+  cut?: boolean
 }
 /** 出了什么错：一行标题，下面是服务商返回的原话，可以选中复制。 */
 function ErrorNote({ text }: { text: string }) {
@@ -78,7 +81,7 @@ const toStored = (msgs: Msg[]): StoredChatMessage[] =>
   msgs
     .filter((m) => !m.live)
     .map((m) => ({
-      role: m.role, text: m.text, quote: m.quote, remembered: m.remembered, images: m.images, captures: m.captures, wrote: m.wrote, error: m.error, activity: m.activity, parts: m.parts, stopped: m.stopped, paused: m.paused, finished: m.finished,
+      role: m.role, text: m.text, quote: m.quote, remembered: m.remembered, images: m.images, captures: m.captures, wrote: m.wrote, error: m.error, activity: m.activity, parts: m.parts, stopped: m.stopped, paused: m.paused, finished: m.finished, cut: m.cut,
       proposal: m.proposal ? { state: m.proposal.state === 'pending' ? 'expired' : m.proposal.state } : undefined
     }))
 function saveSoon(id: string) {
@@ -137,11 +140,11 @@ function wire() {
 
 export const useChatState = (id: string, mode: ChatMode) => useSyncExternalStore(subscribe, () => read(chatKey(id, mode)))
 /** 从别处（笔记、批注页、表格的右键菜单）替用户说一句；正忙时返回 false。 */
-export async function askFrom(id: string, file: string, text: string, message: string, mode: ChatMode = 'ask', selection?: string, note?: NoteView): Promise<boolean> {
+export async function askFrom(id: string, file: string, text: string, message: string, mode: ChatMode = 'ask', selection?: string, note?: NoteView, translated?: string): Promise<boolean> {
   const key = chatKey(id, mode)
   if (read(key).busy) return false
   await ensureLoaded(key)
-  await send(key, file, text, message, selection, note)
+  await send(key, file, text, message, selection, note, undefined, translated)
   return !read(key).msgs.at(-1)?.error
 }
 
@@ -163,22 +166,23 @@ function finished(m: Msg, r: ChatResult, base: string): Msg {
     proposal: r.proposal ? { base, after: r.proposal, state: 'pending' } : undefined,
     paused: r.paused,
     finished: r.finished,
+    cut: r.cut,
     error: errorOf(r)
   }
 }
 
-/** resume：接着做停下的目标或任务 */
-async function send(id: string, file: string, text: string, message: string, selection?: string, note?: NoteView, resume = false) {
+/** how：resume 是接着做停下的目标或任务，again 是接着答退出时没答完的 */
+async function send(id: string, file: string, text: string, message: string, selection?: string, note?: NoteView, how?: 'resume' | 'again', translated?: string) {
   wire()
   // 停下时给过的改动：放弃了就不再要；还没处理的并进接下来的改动里
   const last = read(id).msgs.filter((m) => m.paused).at(-1)
   const keep = last?.proposal?.state !== 'discarded'
-  if (resume && last?.proposal?.state === 'pending') update(id, (s) => ({ ...s, msgs: s.msgs.map((m) => (m === last ? { ...m, proposal: { state: 'expired', merged: true } } : m)) }))
+  if (how === 'resume' && last?.proposal?.state === 'pending') update(id, (s) => ({ ...s, msgs: s.msgs.map((m) => (m === last ? { ...m, proposal: { state: 'expired', merged: true } } : m)) }))
   update(id, (s) => ({ ...s, msgs: [...s.msgs, { role: 'user', text: message, quote: selection }, { role: 'agent', text: '', live: true }], busy: true, doing: '思考中' }))
   const end = ending(id)
   try {
-    const request = { file, text, selection, note, message }
-    const r = await (resume ? window.yi.chat.resume(split(id)[0], request, keep) : window.yi.chat.send(split(id)[0], request, split(id)[1]))
+    const request = { file, text, translated, selection, note, message }
+    const r = await (how === 'resume' ? window.yi.chat.resume(split(id)[0], request, keep) : how === 'again' ? window.yi.chat.again(split(id)[0], request, split(id)[1]) : window.yi.chat.send(split(id)[0], request, split(id)[1]))
     await settled(end)
     update(id, (s) => ({
       ...lastAgent(s, (m) => finished(m, r, text)),
@@ -186,7 +190,7 @@ async function send(id: string, file: string, text: string, message: string, sel
       doing: ''
     }))
     const [doc, mode] = split(id)
-    if (read(id).loaded) await window.yi.chat.save(doc, toStored(read(id).msgs), mode).then(() => { if (mode === 'edit') return window.yi.chat.acknowledge(doc) }).catch(() => {})
+    if (read(id).loaded) await window.yi.chat.save(doc, toStored(read(id).msgs), mode).then(() => window.yi.chat.acknowledge(doc, mode)).catch(() => {})
   } catch (e) {
     const error = errorText(e)
     update(id, (s) => ({ ...lastAgent(s, (m) => ({ ...m, live: false, error })), busy: false, doing: '' }))
@@ -236,7 +240,7 @@ async function restore(doc: string, file: string, mode: ChatMode) {
       const msgs: Msg[] = s.msgs.at(-1)?.live ? s.msgs : [...s.msgs, { role: 'user', text: request.message, quote: request.selection }, { role: 'agent', text: '', live: true }]
       return { ...lastAgent({ ...s, msgs }, (m) => finished(m, result, request.text)), busy: false, doing: '' }
     })
-    if (read(id).loaded) await window.yi.chat.save(doc, toStored(read(id).msgs), mode).then(() => { if (mode === 'edit') return window.yi.chat.acknowledge(doc) })
+    if (read(id).loaded) await window.yi.chat.save(doc, toStored(read(id).msgs), mode).then(() => window.yi.chat.acknowledge(doc, mode))
   } catch {
     // 任务状态保留在文档目录，下次打开仍可读取。
   } finally {
@@ -348,7 +352,7 @@ function Questions({ list, onPick, onPage, onDismiss }: { list: ReviewQuestion[]
 }
 
 /** 回答下面的一行：写进了笔记、标了几处，和复制按钮；标过的原话列在下面，能点过去看。 */
-function AnswerFoot({ wrote = [], copy, onMark }: { wrote?: Msg['wrote']; copy?: string; onMark(id: string): void }) {
+function AnswerFoot({ docId, wrote = [], copy, onMark }: { docId: string; wrote?: Msg['wrote']; copy?: string; onMark(id: string): void }) {
   const [done, setDone] = useState(false)
   useEffect(() => { if (!done) return; const t = window.setTimeout(() => setDone(false), 1600); return () => window.clearTimeout(t) }, [done])
   const marks = wrote.filter((w) => w.what === 'mark')
@@ -358,7 +362,7 @@ function AnswerFoot({ wrote = [], copy, onMark }: { wrote?: Msg['wrote']; copy?:
       <div className="text-muted-foreground flex min-h-6 items-center gap-2">
         {marks.length < wrote.length && <button type="button" className="text-signal flex items-center gap-1.5 hover:underline" onClick={openNotes}><NotebookPen className="size-3.5" />写进了笔记</button>}
         {marks.length > 0 && <span>在原文上标了 {marks.length} 处</span>}
-        {copy && <Button size="icon-xs" variant="ghost" className="first:-ml-1.5" aria-label="复制回答" onClick={() => void navigator.clipboard.writeText(copy).then(() => setDone(true), () => toast.error('复制失败'))}>{done ? <Check /> : <Copy />}</Button>}
+        {copy && <Button size="icon-xs" variant="ghost" className="first:-ml-1.5" aria-label="复制回答" onClick={() => void copyText(docId, copy).then(() => setDone(true), () => toast.error('复制失败'))}>{done ? <Check /> : <Copy />}</Button>}
       </div>
       {marks.map((w, i) => <button key={i} type="button" className="hover:text-signal truncate border-l-2 pl-2 text-left" onClick={() => w.ref && onMark(w.ref)}>{w.text}</button>)}
     </div>
@@ -391,7 +395,7 @@ function Finished({ goal, tasks }: WorkDone) {
 
 const STARTERS = ['它要解决什么问题，得出了什么结论？', '方法是怎么一步步做的？', '证据撑得住结论吗，有哪些局限？']
 
-export function ChatPanel({ mode, docId, file, text, questionCount, onLocate, onPage, onLink, onApply, onQuestions, inputPlaceholder, quote, onQuoted }: {
+export function ChatPanel({ mode, docId, file, text, translated, questionCount, onLocate, onPage, onLink, onApply, onQuestions, inputPlaceholder, quote, onQuoted }: {
   mode: ChatMode
   /** 右键「引用到 Agent 对话」、划字「问 AI」送来的文字；收下后调 onQuoted */
   quote?: string | null
@@ -405,6 +409,8 @@ export function ChatPanel({ mode, docId, file, text, questionCount, onLocate, on
   docId: string
   file: string
   text: string | null
+  /** 眼前是译文时才有：译文的全文 */
+  translated?: string
   questionCount?: number
   inputPlaceholder?: string
   onApply(base: string, after: string): boolean
@@ -488,7 +494,7 @@ export function ChatPanel({ mode, docId, file, text, questionCount, onLocate, on
 
   const ask = (message: string) => {
     if (!message || state.busy || text === null) return
-    void send(key, file, text, message, picked || undefined)
+    void send(key, file, text, message, picked || undefined, undefined, undefined, translated)
     setPicked('')
   }
   // 目标和任务只在「修改」里有；在另一份稿子上做的，这里不显示
@@ -497,7 +503,7 @@ export function ChatPanel({ mode, docId, file, text, questionCount, onLocate, on
   const commands = useMemo(() => (editing ? commandsFor(work) : []), [editing, work?.state, work?.goal])
   const pause = () => void window.yi.chat.cancel(docId, 'edit')
   const end = () => void window.yi.chat.endWork(docId).catch((e) => toast.error(errorText(e)))
-  const resume = (message = '/resume') => { if (!state.busy && text !== null) void send(key, file, text, message, undefined, undefined, true) }
+  const resume = (message = '/resume') => { if (!state.busy && text !== null) void send(key, file, text, message, undefined, undefined, 'resume', translated) }
   /** 是命令就照做；返回 false 表示还不能发 */
   const run = (message: string): boolean => {
     const command = editing ? parseCommand(message) : null
@@ -590,6 +596,7 @@ export function ChatPanel({ mode, docId, file, text, questionCount, onLocate, on
                   {editing ? <Said text={m.text} /> : m.text}
                 </div>
               )}
+              {m.cut && i === state.msgs.length - 1 && !state.busy && <Button size="xs" variant="outline" className="mt-1.5 ml-1" disabled={text === null} onClick={() => void send(key, file, text!, '继续', undefined, undefined, 'again', translated)}>继续</Button>}
               {m.finished && <Finished {...m.finished} />}
               {m.remembered?.map(({ preference, removed }) => (
                 <div key={preference.id} className="text-muted-foreground mt-1.5 flex max-w-full items-start gap-1.5 rounded-lg border border-dashed px-2 py-1 text-xs">
@@ -621,7 +628,7 @@ export function ChatPanel({ mode, docId, file, text, questionCount, onLocate, on
                   ))}
                 </div>
               )}
-              {m.role === 'agent' && <AnswerFoot wrote={m.wrote} copy={!editing && !m.live ? m.text : undefined} onMark={(id) => { const a = document.createElement('a'); a.href = '#mark-' + id; onLink(a) }} />}
+              {m.role === 'agent' && <AnswerFoot docId={docId} wrote={m.wrote} copy={!editing && !m.live ? m.text : undefined} onMark={(id) => { const a = document.createElement('a'); a.href = '#mark-' + id; onLink(a) }} />}
               {m.proposal && (
                 <ProposalCard
                   docId={docId}

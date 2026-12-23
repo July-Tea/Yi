@@ -88,11 +88,13 @@ export function clearColor(id: string, mark: Mark) {
   toast('已取消高亮，评论还在', { id: 'mark-removed', duration: 5000, action: { label: '撤销', onClick: () => void changeMark(id, { type: 'patch', id: mark.id, patch: { color: mark.color } }) } })
 }
 
-export async function askReply(id: string, mark: string, text: string) {
+/** 看着哪份稿子回复：批注划在译文上，就连译文一起给 */
+export interface Draft { text: string; translated?: string }
+export async function askReply(id: string, mark: string, { text, translated }: Draft) {
   if (typing.has(mark)) return
   typing.set(mark, '')
   notify()
-  try { await window.yi.marks.ask(id, mark, text) } catch (e) { toast.error('AI 没有回复成功', { description: errorText(e) }) }
+  try { await window.yi.marks.ask(id, mark, text, translated) } catch (e) { toast.error('AI 没有回复成功', { description: errorText(e) }) }
   typing.delete(mark)
   notify()
 }

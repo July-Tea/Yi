@@ -245,12 +245,3 @@ export function rowOf(blocks: string[], rows: number[]): string[] | null {
   if (columns.length < 2 || columns.length > MAX_COLUMNS || columns.flat().some((i) => isHeading(blocks[i]))) return null
   return changed(arrange(blocks, columns), blocks)
 }
-/** 和下面那一块并排；下面已经是一组的，并进去。 */
-export function besideNext(blocks: string[], i: number): string[] | null {
-  if (groupAt(blocks, i) || isHeading(blocks[i] ?? '#')) return null
-  const mine = wholeOf(blocks, i)
-  let next = Math.max(...mine) + 1
-  while (next < blocks.length && markerOf(blocks[next])) next++
-  if (blocks[next] === undefined || isHeading(blocks[next])) return null
-  return place(blocks, mine, { at: next, side: 'left' }, wholeOf(blocks, next))
-}

@@ -1,11 +1,10 @@
-/** Pi Agent 的最小接入：只有循环和模型接口，工具由调用方给定。没有 bash，读写限定在工作目录。 */
-import { Agent, type AgentTool } from '@earendil-works/pi-agent-core'
-import { streamSimple } from '@earendil-works/pi-ai/api/openai-completions'
+/** 一次性 Agent 的接入，工具由调用方给定。没有 bash，读写限定在工作目录。 */
+import type { AgentTool } from '@earendil-works/pi-agent-core'
 import { createEditTool } from 'pi-tools/edit.js'
 import { createReadTool } from 'pi-tools/read.js'
 import { isAbsolute, join } from 'node:path'
 import type { ModelConf } from '../llm'
-import { modelError } from '../reason'
+import { runDurable } from './durable'
 import { layoutTools } from './layout-tools'
 
 export type { AgentTool }
@@ -40,68 +39,38 @@ export type Runner = (input: RunInput) => Promise<RunResult>
 const allowedPath = (cwd: string, path: unknown, names: string[]) =>
   typeof path === 'string' && names.some((n) => path === n || path === `./${n}` || (isAbsolute(path) && path === join(cwd, n)))
 
-export const modelOf = (conf: ModelConf) => ({
-  id: conf.model,
-  name: conf.model,
-  api: 'openai-completions' as const,
-  provider: 'yi',
-  baseUrl: conf.baseUrl,
-  reasoning: false,
-  input: ['text', 'image'] as ('text' | 'image')[],
-  cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
-  contextWindow: 200_000,
-  maxTokens: 16_000
-})
-
-export const streamFor = (conf: ModelConf) => (m: unknown, context: Parameters<typeof streamSimple>[1], options?: Parameters<typeof streamSimple>[2]) =>
-  streamSimple(m as ReturnType<typeof modelOf>, context, { ...options, apiKey: conf.apiKey, maxRetries: 4, timeoutMs: 240_000 })
-
 /** read 只能读 readable，edit 只能改 editable。 */
-export const pathGuard = (cwd: string, readable: string[], editable: string): NonNullable<Agent['beforeToolCall']> => async ({ toolCall, args }) => {
-  const path = (args as { path?: unknown }).path
-  if (toolCall.name === 'read' && !allowedPath(cwd, path, readable)) return { block: true, reason: `只能读取：${readable.join('、')}` }
-  if (toolCall.name === 'edit' && !allowedPath(cwd, path, [editable])) return { block: true, reason: `只能修改 ${editable}` }
-  return undefined
-}
+export const guardPaths = (tools: AgentTool[], cwd: string, readable: string[], editable: string): AgentTool[] => tools.map((tool) => {
+  if (tool.name !== 'read' && tool.name !== 'edit') return tool
+  const names = tool.name === 'read' ? readable : [editable]
+  return { ...tool, execute: async (id, args, signal, update) => {
+    if (!allowedPath(cwd, (args as { path?: unknown }).path, names)) throw new Error(tool.name === 'read' ? `只能读取：${readable.join('、')}` : `只能修改 ${editable}`)
+    return tool.execute(id, args, signal, update)
+  } }
+})
 
 export const fileTools = (cwd: string) => [createReadTool(cwd) as AgentTool, createEditTool(cwd) as AgentTool]
 
+/** 一次性的活：不落盘，做完就算 */
 export const runAgent: Runner = async (input) => {
-  const { conf, cwd, signal } = input
-  const result: RunResult = { turns: 0, toolCalls: {} }
-  const model = modelOf(conf)
-  const agent = new Agent({
-    initialState: { systemPrompt: input.system, model, tools: [...fileTools(cwd), ...(input.layout ? layoutTools(join(cwd, input.editable)) : []), ...input.tools] },
-    streamFn: streamFor(conf),
-    finishTurn: () => {
-      if (result.turns + 1 < input.maxTurns) return undefined
-      result.stopped = `超过 ${input.maxTurns} 轮`
-      return { action: 'end' }
-    }
-  })
-  agent.beforeToolCall = pathGuard(cwd, input.readable, input.editable)
-  agent.subscribe((event) => {
-    if (event.type === 'turn_start') input.onStep?.()
-    if (event.type === 'tool_execution_start') input.onStep?.(event.toolName, event.args)
-    if (event.type === 'tool_execution_end') result.toolCalls[event.toolName] = (result.toolCalls[event.toolName] ?? 0) + 1
-    if (event.type !== 'turn_end') return
-    result.turns++
-    const message = event.message as { stopReason?: string; errorMessage?: string }
-    if (message.stopReason === 'error') result.stopped = modelError(message.errorMessage ?? '')
-  })
-  const abort = () => agent.abort()
-  const timer = setTimeout(() => {
-    result.stopped = '超时'
-    agent.abort()
-  }, input.timeoutMs)
-  signal.addEventListener('abort', abort)
+  const { cwd, signal } = input
+  const timeout = AbortSignal.timeout(Math.min(input.timeoutMs, 2 ** 31 - 1))
+  const counted: RunResult = { turns: 0, toolCalls: {} }
   try {
+    const { turns, toolCalls, stopped } = await runDurable({
+      conf: input.conf, system: input.system, prompt: input.prompt, signal: AbortSignal.any([signal, timeout]),
+      tools: guardPaths([...fileTools(cwd), ...(input.layout ? layoutTools(join(cwd, input.editable)) : []), ...input.tools], cwd, input.readable, input.editable),
+      maxTurns: Number.isSafeInteger(input.maxTurns) && input.maxTurns < Number.MAX_SAFE_INTEGER ? input.maxTurns : undefined,
+      onEvent: (event) => {
+        if (event.type === 'turn_start') { counted.turns++; input.onStep?.() }
+        if (event.type === 'tool_start') input.onStep?.(event.name, event.args)
+        if (event.type === 'tool_end') counted.toolCalls[event.name] = (counted.toolCalls[event.name] ?? 0) + 1
+      }
+    })
+    return { turns, toolCalls, ...(stopped ? { stopped } : {}) }
+  } catch (e) {
     signal.throwIfAborted()
-    await agent.prompt(input.prompt)
-  } finally {
-    clearTimeout(timer)
-    signal.removeEventListener('abort', abort)
+    if (timeout.aborted) return { ...counted, stopped: '超时' }
+    throw e
   }
-  signal.throwIfAborted()
-  return result
 }

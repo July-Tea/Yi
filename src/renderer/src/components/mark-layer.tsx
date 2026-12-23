@@ -11,7 +11,7 @@ import { ColorDots, Composer, Glance, NoColor, Thread } from '@/components/threa
 import { scrollToRange } from '@/components/find-bar'
 import { useCommentMargin } from '@/hooks/use-comment-margin'
 import { domText, fromRange, toRange, type DomText } from '@/lib/dom-text'
-import { askReply, changeMark, lastColor, newComment, newMark, rememberColor, clearColor, located, removeMark, setLost, useMarks } from '@/lib/marks'
+import { askReply, changeMark, lastColor, newComment, newMark, rememberColor, clearColor, located, removeMark, setLost, useMarks, type Draft } from '@/lib/marks'
 import { underPoint } from '@/lib/text-target'
 import { documentOwnsKeys } from '@/lib/keys'
 import { cn } from '@/lib/utils'
@@ -27,14 +27,15 @@ const GAP = 6
 /** 正在写的第一条评论，还没有编号 */
 const DRAFT = 'draft'
 
-export function MarkLayer({ docId, scroller, content, side, text, beside, zoomed, target, actions, onAsk, onNote, onQuote, onMissing, onReached }: {
+export function MarkLayer({ docId, scroller, content, side, draftNow, beside, zoomed, target, actions, onAsk, onNote, onQuote, onMissing, onReached }: {
   docId: string
   scroller: RefObject<HTMLElement | null>
   /** 正文换了内容时会变的东西：据此重新找位置 */
   content: unknown
   side: Mark['side']
   /** 稿子全文，请 AI 回复时交给它看 */
-  text: string
+  /** 请 AI 回复评论时给它看的稿子 */
+  draftNow(): Draft
   /** 评论摊开在正文右侧；放不下时还是图标 */
   beside: boolean
   zoomed: boolean
@@ -331,7 +332,7 @@ export function MarkLayer({ docId, scroller, content, side, text, beside, zoomed
         <Button size="icon-xs" variant="ghost" aria-label="记进笔记" onClick={() => onNote(mark)}><NotebookPen /></Button>
         {(mark.comments.length > 0 || !mark.color) && <Button size="icon-xs" variant="ghost" aria-label="删除批注" onClick={() => { removeMark(docId, mark); close() }}><Trash2 /></Button>}
       </div>
-      <Thread docId={docId} mark={mark} text={text} onQuote={onQuote} autoFocus={open?.focus} onDraft={onDraft} />
+      <Thread docId={docId} mark={mark} draft={draftNow} onQuote={onQuote} autoFocus={open?.focus} onDraft={onDraft} />
     </>
   )
   const first = draft && (
@@ -340,7 +341,7 @@ export function MarkLayer({ docId, scroller, content, side, text, beside, zoomed
       setDraft(null)
       typed.current = false
       setOpen({ id: mark.id, focus: false })
-      void changeMark(docId, { type: 'add', mark }).then(() => { if (wantReply) void askReply(docId, mark.id, text) })
+      void changeMark(docId, { type: 'add', mark }).then(() => { if (wantReply) void askReply(docId, mark.id, draftNow()) })
     }} />
   )
   const openCard = (id: string) => {
@@ -374,11 +375,10 @@ export function MarkLayer({ docId, scroller, content, side, text, beside, zoomed
       {cards && column && createPortal(
         <div ref={stack} data-side-cards="" className="absolute top-0">
           {talks.map((m) => (
-            <div key={m.id} data-side-card={m.id} className="yi-side-card group/side" onPointerEnter={() => setHovered(m.id)} onPointerLeave={() => setHovered(null)}>
+            <div key={m.id} data-side-card={m.id} className="yi-side-card" onPointerEnter={() => setHovered(m.id)} onPointerLeave={() => setHovered(null)}>
               {active === m.id
                 ? <div role="dialog" aria-label="评论" data-thread="" className="bg-popover rounded-xl border p-2.5 shadow-md">{full(m)}</div>
                 : <button type="button" aria-label={`${m.comments.length} 条评论`} className="hover:bg-accent/60 block w-full rounded-xl border border-transparent px-2.5 py-2 text-left" onClick={() => openCard(m.id)}><Glance mark={m} /></button>}
-              {active !== m.id && m.color && <Button size="icon-xs" variant="ghost" aria-label="取消高亮" className="text-muted-foreground absolute top-1.5 right-1.5 opacity-0 group-hover/side:opacity-100 focus-visible:opacity-100" onClick={() => clearColor(docId, m)}><NoColor className="size-3.5" /></Button>}
             </div>
           ))}
           {draft && <div key={DRAFT} data-side-card={DRAFT} className="yi-side-card"><div role="dialog" aria-label="评论" data-thread="" className="bg-popover rounded-xl border p-2.5 shadow-md">{first}</div></div>}
