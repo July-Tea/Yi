@@ -6,10 +6,14 @@ import { createAgentSession, DefaultResourceLoader, ModelRuntime, SessionManager
 import type { AgentEvent } from '@earendil-works/pi-agent-core'
 import type { ModelConf } from '../llm'
 import { modelError } from '../reason'
+import { stepsOf, type WorkStep } from '@shared/work'
 import { layoutTools } from './layout-tools'
 import { fileTools, modelOf, streamFor, type RunInput, type RunResult } from './run'
 import piGoal from './vendor/pi-goal'
 import piTasks, { TASK_STATE_EVENT } from './vendor/pi-tasks/index.js'
+
+/** 没做完就停下的几种情形；界面按它说明停在哪 */
+export const STOP = { blocked: '任务已挂起，等待所需资料或说明', input: '需要补充资料，任务已挂起', stuck: '没有取得新进展，任务已挂起' }
 
 export type WorkflowMode = 'plain' | 'tasks' | 'goal' | 'both'
 export const digest = (value: string) => createHash('sha256').update(value).digest('hex')
@@ -39,7 +43,9 @@ interface WorkflowInput {
   signal: AbortSignal
   verify?: () => Promise<string | undefined>
   onEvent?: (event: AgentEvent) => void
-  onStatus?: (status: string) => void
+  /** 接着做的时候要先告诉它的话：暂停期间说过什么、稿子变没变 */
+  resume?: string
+  onSteps?: (steps: WorkStep[]) => void
 }
 
 export async function runWorkflow(input: WorkflowInput): Promise<RunResult & { reply: string }> {
@@ -60,6 +66,7 @@ export async function runWorkflow(input: WorkflowInput): Promise<RunResult & { r
   const goal = input.mode !== 'tasks'
   let tasks = input.mode !== 'goal' || manager.getBranch().some((entry) => entry.type === 'custom' && entry.customType === 'yi-tasks-enabled')
   const progress = { ready: false, open: false, blocked: false, marker: '' }
+  let wasBlocked = false // 接着做的时候本来就卡着：等它先处理，不马上又停
   let activateTasks: (() => void) | undefined
   const result: RunResult & { reply: string } = { turns: 0, toolCalls: {}, reply: '' }
   const bus = createEventBus()
@@ -94,13 +101,14 @@ export async function runWorkflow(input: WorkflowInput): Promise<RunResult & { r
   const guard: ExtensionFactory = (pi) => {
     activateTasks = () => pi.setActiveTools([...pi.getActiveTools().filter((name) => name !== 'yi_enable_tasks'), 'task_plan', 'task_resume'])
     pi.events.on(TASK_STATE_EVENT, (payload) => {
-      const { state } = payload as { state: { tasks: Record<string, { status: string; progress: number }> } }
+      const { state, reason } = payload as { reason: string; state: { tasks: Parameters<typeof stepsOf>[0] } }
       const all = Object.values(state.tasks)
       progress.ready = all.length > 0
       progress.open = all.some((task) => task.status !== 'done')
       progress.blocked = all.some((task) => task.status === 'blocked' || task.status === 'cancelled')
       progress.marker = digest(JSON.stringify(all))
-      if (all.length) input.onStatus?.('Pi Tasks · ' + all.filter((task) => task.status === 'done').length + '/' + all.length)
+      wasBlocked = progress.blocked && (wasBlocked || reason !== 'task_mutation')
+      if (all.length) input.onSteps?.(stepsOf(state.tasks))
     })
     pi.on('tool_call', async (event) => {
       if (signal.aborted || result.stopped) return { block: true, reason: '当前运行已停止' }
@@ -123,7 +131,7 @@ export async function runWorkflow(input: WorkflowInput): Promise<RunResult & { r
       if (event.toolName === 'update_goal' && !event.isError) goalCompleted = true
     })
     pi.on('turn_end', async (event) => {
-      if (progress.blocked) stop('任务已挂起，等待所需资料或说明')
+      if (progress.blocked && !wasBlocked) stop(STOP.blocked)
       if (event.outcome !== 'completed') return
       const args = actions
       actions = []
@@ -134,7 +142,7 @@ export async function runWorkflow(input: WorkflowInput): Promise<RunResult & { r
       const action = digest(JSON.stringify(args))
       const repeats = (repeatedActions.get(action) ?? 0) + 1
       repeatedActions.set(action, repeats)
-      if (!goalCompleted && repeats >= 3) stop('没有取得新进展，任务已挂起')
+      if (!goalCompleted && repeats >= 3) stop(STOP.stuck)
     })
     pi.on('agent_before_settle', async (event) => {
       if (event.outcome === 'error') stop(modelError(failure))
@@ -162,7 +170,7 @@ export async function runWorkflow(input: WorkflowInput): Promise<RunResult & { r
   })
   customTools.push({ name: 'yi_blocked', label: '等待补充资料', description: '停止当前的自动执行。先向用户说明缺少什么，再调用此工具。',
     parameters: { type: 'object', properties: {} } as ToolDefinition['parameters'], execute: async () => {
-      stop('需要补充资料，任务已挂起')
+      stop(STOP.input)
       return { content: [{ type: 'text', text: '已挂起自动执行。请向用户说明需要补充什么。' }], details: {} }
     } })
   toolNames.add('yi_blocked')
@@ -206,8 +214,7 @@ export async function runWorkflow(input: WorkflowInput): Promise<RunResult & { r
       }
       input.onEvent?.(event as AgentEvent)
     })
-    input.onStatus?.(goal ? (tasks ? 'Pi Goal + Tasks' : 'Pi Goal') : 'Pi Tasks')
-    await session.prompt(exists ? '接续上次已保存的工作，检查现有候选稿和任务状态后继续。' : input.prompt, { expandPromptTemplates: false, source: 'rpc' })
+    await session.prompt(exists ? '接续上次已保存的工作，检查现有候选稿和任务状态后继续。' + (input.resume ?? '') : input.prompt + (input.resume ?? ''), { expandPromptTemplates: false, source: 'rpc' })
     await session.waitForIdle()
     signal.throwIfAborted()
     const issue = await input.verify?.()

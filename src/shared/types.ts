@@ -1,3 +1,4 @@
+import type { PauseReason, WorkDone, WorkView } from './work'
 import type { NoteDraft, NoteView } from './notes'
 import type { FoundDoc, LibraryQuery } from './library-search'
 import type { Mark, MarkOp } from './marks'
@@ -227,6 +228,10 @@ export interface StoredChatMessage {
   activity?: ChatActivity[]
   parts?: ChatReplyPart[]
   stopped?: boolean
+  /** 目标或任务停在了这一条；之后说的话，继续时一并交给它 */
+  paused?: PauseReason
+  /** 目标或任务在这一条做完了 */
+  finished?: WorkDone
 }
 
 export type ChatReplyPart = { type: 'text'; text: string } | { type: 'activity'; steps: ChatActivity[] }
@@ -282,6 +287,8 @@ export type ChatEvent = { id: string; mode: ChatMode } & (
   | { type: 'activity'; activity: ChatActivity }
   | { type: 'text'; delta: string }
   | { type: 'step'; doing: string }
+  /** 目标和任务的最新进度；null 是没有了 */
+  | { type: 'work'; work: WorkView | null }
   /** 这一条处理完了，前面的事件都已发出 */
   | { type: 'end' }
   | { type: 'remembered'; preference: Preference }
@@ -303,6 +310,9 @@ export interface ChatResult {
   /** Agent 改过稿子时给出改后的全文，由用户决定是否采纳 */
   proposal?: string
   stopped?: string
+  /** 目标或任务没做完，停下了，可以继续 */
+  paused?: PauseReason
+  finished?: WorkDone
 }
 
 export interface YiApi {
@@ -325,6 +335,12 @@ export interface YiApi {
     recovered(id: string): Promise<{ request: ChatRequest; result: ChatResult } | null>
     acknowledge(id: string): Promise<void>
     cancel(id: string, mode?: ChatMode): Promise<void>
+    /** 停着的或正在做的目标、任务 */
+    work(id: string): Promise<WorkView | null>
+    /** 接着做。message 是用户补充的话，可以是空的；keep 表示上次做到一半的改动还要 */
+    resume(id: string, request: ChatRequest, keep: boolean): Promise<ChatResult>
+    /** 不做了：停下并丢掉进度 */
+    endWork(id: string): Promise<void>
     reset(id: string, mode?: ChatMode): Promise<void>
     questions(id: string): Promise<ReviewQuestion[]>
     history(id: string, mode?: ChatMode): Promise<StoredChatMessage[]>

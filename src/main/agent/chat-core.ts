@@ -103,6 +103,14 @@ export interface TurnInput {
   onNoteDraft?(draft: NoteDraft | null): void
 }
 
+/** 目标和任务自带的工具，说人话 */
+const WORK_TOOLS: Record<string, string> = {
+  get_goal: '查看目标', update_goal: '核对目标是否达成', yi_enable_tasks: '改为分步进行', yi_blocked: '等你补充资料',
+  task_plan: '列出步骤', task_next: '看下一步', task_update: '更新进度', task_evidence: '记录核对结果', task_complete: '验收这一项',
+  task_decompose: '把步骤拆细', task_granularity_check: '检查步骤是否够细', task_checkpoint: '保存进度', task_decision: '记下决定',
+  task_focus: '切换到这一项', task_list: '查看任务', task_resume: '查看上次的进度'
+}
+
 export interface TurnStats { turns: number; toolCalls: Record<string, number> }
 
 export async function runTurn(chat: ChatAgent, input: TurnInput): Promise<ChatResult & TurnStats> {
@@ -149,7 +157,7 @@ export async function runTurn(chat: ChatAgent, input: TurnInput): Promise<ChatRe
       const step = event.toolName === 'view_page' && !Number.isInteger((event.args as { n?: number } | null)?.n)
         ? '查看页面'
         : describeStep(event.toolName, event.args)
-      const label = step === '思考中' ? agent.state.tools.find((tool) => tool.name === event.toolName)?.label ?? event.toolName : step
+      const label = step === '思考中' ? agent.state.tools.find((tool) => tool.name === event.toolName)?.label ?? WORK_TOOLS[event.toolName] ?? event.toolName : step
       input.onStep?.(label)
       start('tool:' + event.toolCallId, label, event.toolName)
     }

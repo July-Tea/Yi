@@ -31,7 +31,7 @@ page.on('pageerror', (e) => errors.push(e.message))
 const shot = (name) => page.screenshot({ path: join(data, name + '.png') })
 const panel = page.locator('aside[aria-label="右侧面板"]')
 const say = async (text) => { await panel.locator('textarea').fill(text); await panel.getByRole('button', { name: '发送' }).click() }
-const last = async (n) => { await page.waitForFunction((n) => document.querySelectorAll('aside [role="alert"]').length === n, n); return panel.getByRole('alert').last().innerText() }
+const last = async (n) => { await page.waitForFunction((n) => { const all = document.querySelectorAll('aside [role="alert"]'); return all.length === n && !!all[n - 1].innerText }, n); return panel.getByRole('alert').last().innerText() }
 
 try {
   // ── 左侧：转换失败、复核没跑完，直接写原因 ──

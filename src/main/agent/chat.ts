@@ -5,7 +5,7 @@
 import type { NoteDraft } from '@shared/notes'
 import { reasonOf } from '../reason'
 import { randomUUID } from 'node:crypto'
-import { mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises'
+import { copyFile, mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { extname, join } from 'node:path'
 import { pairChanges, paragraphDiff, rebase } from '@shared/diff'
@@ -30,7 +30,8 @@ import { pageTools, type PageSource } from './review'
 import { imageTools } from './image-tools'
 import { MIME, VIEWABLE, applyImage, assetFile, listImages, undoImage } from '../images'
 import { imageEngine } from '../image-engine'
-import { digest, routeWorkflow, runWorkflow, type WorkflowMode } from './workflow'
+import { digest, routeWorkflow, runWorkflow, STOP, type WorkflowMode } from './workflow'
+import { parseCommand, plainWords, type PauseReason, type WorkView } from '@shared/work'
 
 const log = logger('chat')
 
@@ -102,9 +103,32 @@ async function open(id: string, deps: ChatDeps, mode: ChatMode): Promise<Session
   return session
 }
 
-type Checkpoint = { req: ChatRequest; mode: Exclude<WorkflowMode, 'plain'>; version: string; state: 'running' | 'stopped' | 'done'; result?: ChatResult }
+type Checkpoint = { req: ChatRequest; mode: Exclude<WorkflowMode, 'plain'>; version: string; state: 'running' | 'stopped' | 'done'; result?: ChatResult; view?: WorkView; ask?: string }
+/** 用户按了继续：draft 是上次做到一半的稿子还要不要，said 是补充的话 */
+interface Again { draft: boolean; said: string }
 const checkpointFile = async (id: string) => join(await chatDir(id), 'workflow.json')
 const readCheckpoint = async (id: string): Promise<Checkpoint | undefined> => readFile(await checkpointFile(id), 'utf8').then(JSON.parse).catch(() => undefined)
+const DRAFT = 'workflow.md' // 停下时的半成品；之后随便聊几句会改掉 doc.md，所以另存一份
+
+/** 正在做的目标和任务，键是文档 id */
+const works = new Map<string, WorkView>()
+const showWork = (id: string, deps: Pick<ChatDeps, 'emit'>, view: WorkView | null) => {
+  if (view) works.set(id, view)
+  else works.delete(id)
+  deps.emit({ id, mode: 'edit', type: 'work', work: view })
+}
+const held = (view: WorkView, pausedBy: PauseReason): WorkView => ({ ...view, state: 'paused', pausedBy, spent: view.spent + Math.max(0, Date.now() - view.startedAt) })
+const pauseOf = (stopped: string): PauseReason =>
+  stopped === '已停止' ? 'you' : stopped === STOP.blocked || stopped === STOP.input ? 'input' : stopped === STOP.stuck ? 'stuck' : 'error'
+
+export async function work(id: string): Promise<WorkView | null> {
+  const live = works.get(id)
+  if (live) return live
+  const saved = await readCheckpoint(id)
+  // 记着「正在做」却没在跑：上次退出后没能接上，当作暂停
+  return saved?.view && saved.state !== 'done' ? { ...saved.view, state: 'paused' } : null
+}
+
 const running = new Map<string, Promise<ChatResult>>()
 const controllers = new Map<string, AbortController>()
 export const isActive = (id: string, mode: ChatMode = 'edit') => running.has(keyOf(id, mode))
@@ -148,12 +172,12 @@ async function versionOf(id: string, file?: string) {
   return text === null ? '' : digest(JSON.stringify([text, raw, pdf?.size, pdf?.mtimeMs]))
 }
 
-export function send(id: string, req: ChatRequest, deps: ChatDeps, chatMode: ChatMode = 'edit', resume?: Checkpoint): Promise<ChatResult> {
+export function send(id: string, req: ChatRequest, deps: ChatDeps, chatMode: ChatMode = 'edit', resume?: Checkpoint, again?: Again): Promise<ChatResult> {
   const key = keyOf(id, chatMode)
   if (running.has(key)) return Promise.reject(new Error('上一条还在处理'))
   const controller = new AbortController()
   controllers.set(key, controller)
-  const run = execute(id, req, deps, controller, chatMode, resume).finally(() => {
+  const run = execute(id, req, deps, controller, chatMode, resume, again).finally(() => {
     running.delete(key)
     controllers.delete(key)
     deps.emit({ id, mode: chatMode, type: 'end' })
@@ -162,7 +186,7 @@ export function send(id: string, req: ChatRequest, deps: ChatDeps, chatMode: Cha
   return run
 }
 
-async function execute(id: string, req: ChatRequest, deps: ChatDeps, controller: AbortController, chatMode: ChatMode, resume?: Checkpoint): Promise<ChatResult> {
+async function execute(id: string, req: ChatRequest, deps: ChatDeps, controller: AbortController, chatMode: ChatMode, resume?: Checkpoint, again?: Again): Promise<ChatResult> {
   const editing = chatMode === 'edit'
   if (editing && deps.busy(id)) throw new Error('这篇文档正在转换、复核或翻译，稍后再和 Agent 对话')
   if (!req.message.trim()) throw new Error('请输入内容')
@@ -184,10 +208,21 @@ async function execute(id: string, req: ChatRequest, deps: ChatDeps, controller:
     deps.emitMark({ id, type: 'note-draft', draft })
   }
   let checkpoint = resume
+  /** 目标或任务没做完就停下：存好进度和半成品，等用户继续 */
+  const pause = async (out: ChatResult, by: PauseReason): Promise<ChatResult> => {
+    const result = { ...out, paused: by }
+    const view = held(works.get(id) ?? checkpoint!.view!, by)
+    await copyFile(join(session.chat.dir, 'doc.md'), join(session.chat.dir, DRAFT)).catch(() => {})
+    await atomicWrite(await checkpointFile(id), JSON.stringify({ ...checkpoint, state: 'stopped', result, view }))
+    works.delete(id) // 之后以落盘的为准
+    deps.emit({ id, mode: 'edit', type: 'work', work: view })
+    return result
+  }
   try {
     if (resume && await versionOf(id, req.file) !== resume.version) {
       const result = { reply: '', stopped: '文档版本已变化，未恢复任务' }
       await atomicWrite(await checkpointFile(id), JSON.stringify({ ...resume, state: 'done', result }))
+      showWork(id, deps, null)
       return result
     }
     const prefs = editing ? preferenceSection(await listPreferences()) : ''
@@ -197,19 +232,36 @@ async function execute(id: string, req: ChatRequest, deps: ChatDeps, controller:
     session.prefs = prefs
     const folder = await docPath(id)
     const source = (await readdir(folder)).find((n) => n.endsWith('_source.md'))
-    const mode = resume?.mode ?? (!editing ? 'plain' as const : await routeWorkflow(session.conf, req.message.trim(), resumeNote(await history(id)), !!req.selection, controller.signal).catch(() => 'plain' as const))
+    // 有停着的目标时，随口说的话只当普通消息，不另起一个把它顶掉；明写 /goal、/tasks 才换
+    const paused = editing && !resume && (await readCheckpoint(id))?.state === 'stopped'
+    const mode = resume?.mode ?? (!editing || (paused && !/^\/(goal|tasks)\s/i.test(req.message.trim())) ? 'plain' as const : await routeWorkflow(session.conf, req.message.trim(), resumeNote(await history(id)), !!req.selection, controller.signal).catch(() => 'plain' as const))
     controller.signal.throwIfAborted()
     const dir = session.chat.dir
     const sessionFile = join(dir, 'workflow.jsonl')
     const version = resume?.version ?? (editing ? await versionOf(id, req.file) : '')
-    if (!resume && editing) {
+    const objective = plainWords(req.message)
+    if (resume) {
+      const view: WorkView = { ...(resume.view ?? { file: req.file, title: objective, goal: mode !== 'tasks', steps: [], spent: 0 }), state: 'running', pausedBy: undefined, startedAt: Date.now() }
+      checkpoint = { ...resume, req, state: 'running', result: undefined, view }
+      if (again) {
+        await mkdir(dir, { recursive: true })
+        const kept = again.draft && await copyFile(join(dir, DRAFT), join(dir, 'doc.md')).then(() => true, () => false)
+        if (!kept) await atomicWrite(join(dir, 'doc.md'), req.text)
+      }
+      await atomicWrite(await checkpointFile(id), JSON.stringify(checkpoint))
+      showWork(id, deps, view)
+    } else if (editing && !(paused && mode === 'plain')) {
       await mkdir(dir, { recursive: true })
       await rm(sessionFile, { force: true })
       await rm(await checkpointFile(id), { force: true })
-      if (mode !== 'plain') {
+      await rm(join(dir, DRAFT), { force: true })
+      if (mode === 'plain') works.delete(id)
+      else {
         await atomicWrite(join(dir, 'doc.md'), req.text)
-        checkpoint = { req, mode, version, state: 'running' }
+        const view: WorkView = { file: req.file, title: objective, goal: mode !== 'tasks', steps: [], state: 'running', startedAt: Date.now(), spent: 0 }
+        checkpoint = { req, mode, version, state: 'running', view }
         await atomicWrite(await checkpointFile(id), JSON.stringify(checkpoint))
+        showWork(id, deps, view)
       }
     }
     const hasPdf = await stat(join(folder, '00_original.pdf')).then(() => true, () => false)
@@ -235,17 +287,18 @@ async function execute(id: string, req: ChatRequest, deps: ChatDeps, controller:
       },
       onCaptured: (capture) => { captured.push(capture) }
     }) : [])]
+    const handover = again && (again.draft ? '' : '\n稿子在暂停期间改过，一切以现在的 doc.md 为准，之前核对过的地方也要按它重看。') + await sincePause(id) + (again.said ? '\n用户现在补充说：\n' + again.said : '')
     let result = await runTurn(session.chat, {
-      req,
+      req: checkpoint ? { ...req, message: objective } : req,
       note: mode === 'plain' ? note : resumeNote(await history(id)),
       rawFile: source ? join(folder, source) : undefined,
       tools,
       preserveDraft: !!checkpoint,
       run: mode === 'plain' ? undefined : (prompt, onEvent) => runWorkflow({
         conf: session.conf, cwd: dir, sessionFile, system: CHAT_SYSTEM + prefs,
-        prompt, objective: req.message.trim(), mode, readable: source ? ['doc.md', 'raw.md'] : ['doc.md'], editable: 'doc.md',
+        prompt, objective, mode, resume: handover, readable: source ? ['doc.md', 'raw.md'] : ['doc.md'], editable: 'doc.md',
         tools: [...session.chat.base.filter((tool) => !['read', 'edit'].includes(tool.name)), ...tools],
-        signal: controller.signal, onEvent, onStatus: (doing) => deps.emit({ id, mode: chatMode, type: 'step', doing })
+        signal: controller.signal, onEvent, onSteps: (steps) => { const view = works.get(id); if (view) showWork(id, deps, { ...view, steps }) }
       }),
       signal: controller.signal,
       onText: (delta) => deps.emit({ id, mode: chatMode, type: 'text', delta }),
@@ -260,15 +313,18 @@ async function execute(id: string, req: ChatRequest, deps: ChatDeps, controller:
     const used = captured.filter((c) => result.proposal?.includes(c.file))
     for (const capture of used) deps.emit({ id, mode: chatMode, type: 'capture', capture })
     log.info(`${editing ? '修改' : '解答'}对话 ${Math.round(performance.now() - t)}ms：${result.turns} 轮，工具 ${JSON.stringify(result.toolCalls)}，${result.proposal ? '有改动' : '无改动'}${result.stopped ? '，' + result.stopped.split('：')[0] : ''}`) // 接口返回的原因可能带着对话内容，不进日志
-    const { turns: _t, toolCalls: _c, ...out } = result
-    if (checkpoint && !controller.signal.aborted) {
-      await atomicWrite(await checkpointFile(id), JSON.stringify({ ...checkpoint, state: 'done', result: out }))
-    }
+    const { turns: _t, toolCalls: _c, ...rest } = result
+    if (!checkpoint) return rest
+    if (rest.stopped && !rest.stopped.startsWith('文档版本')) return await pause(rest, pauseOf(rest.stopped))
+    const view = works.get(id)
+    const out: ChatResult = rest.stopped || !view ? rest : { ...rest, finished: { goal: view.goal, tasks: view.steps.length } }
+    await atomicWrite(await checkpointFile(id), JSON.stringify({ ...checkpoint, state: 'done', result: out }))
+    showWork(id, deps, null)
     return out
   } catch (e) {
-    if (controller.signal.aborted) return { reply: '', stopped: '已停止' }
-    if (checkpoint) await atomicWrite(await checkpointFile(id), JSON.stringify({ ...checkpoint, state: 'done', result: { reply: '', stopped: reasonOf(e) } }))
+    if (controller.signal.aborted) return checkpoint?.view ? await pause({ reply: '', stopped: '已停止' }, 'you') : { reply: '', stopped: '已停止' }
     log.warn('对话出错')
+    if (checkpoint?.view) return await pause({ reply: '', stopped: reasonOf(e) }, 'error')
     throw new Error(reasonOf(e))
   } finally {
     onNoteDraft(null)
@@ -276,6 +332,34 @@ async function execute(id: string, req: ChatRequest, deps: ChatDeps, controller:
     await pages.close()
     session.busy = false
   }
+}
+
+/** 停下之后又聊过的几句 */
+async function sincePause(id: string) {
+  const all = await history(id)
+  const at = all.findLastIndex((m) => m.paused)
+  const note = at < 0 ? '' : resumeNote(all.slice(at + 1))
+  return note && '\n' + note
+}
+
+/** 接着做停下的目标或任务。稿子在暂停期间改过，就从现在的稿子接着做。 */
+export async function resumeWork(id: string, req: ChatRequest, keep: boolean, deps: ChatDeps): Promise<ChatResult> {
+  if (isActive(id)) throw new Error('上一条还在处理')
+  const saved = await readCheckpoint(id)
+  if (!saved?.view || saved.state === 'done') throw new Error('没有可以继续的目标或任务')
+  if (saved.req.file !== req.file) throw new Error('这是在另一份稿子上做的，请打开那一份再继续')
+  const same = saved.req.text === req.text
+  const next: Checkpoint = { ...saved, version: await versionOf(id, req.file), req: { ...saved.req, text: req.text }, ask: req.message }
+  const said = parseCommand(req.message) ? '' : req.message.trim()
+  return send(id, next.req, deps, 'edit', next, { draft: keep && same, said })
+}
+
+/** 不做了：停下，进度和半成品一并丢掉。 */
+export async function endWork(id: string, deps: ChatDeps) {
+  await cancel(id)
+  const dir = await chatDir(id)
+  for (const file of ['workflow.json', 'workflow.jsonl', DRAFT]) await rm(join(dir, file), { force: true })
+  showWork(id, deps, null)
 }
 
 export async function recover(deps: ChatDeps) {
@@ -304,11 +388,14 @@ export async function recovered(id: string) {
   if (!done?.result) return null
   const result = done.result.proposal && await versionOf(id, done.req.file) !== done.version
     ? { reply: done.result.reply, stopped: '文档版本已变化，改动已过期' } : done.result
-  return { request: done.req, result }
+  return { request: { ...done.req, message: done.ask ?? done.req.message }, result }
 }
 
 export async function acknowledge(id: string) {
-  if ((await readCheckpoint(id))?.state === 'done') await rm(await checkpointFile(id), { force: true })
+  const saved = await readCheckpoint(id)
+  if (saved?.state === 'done') await rm(await checkpointFile(id), { force: true })
+  // 停着的还要留着进度，只是那条回复已经在对话里了，不再补一遍
+  else if (saved?.state === 'stopped' && saved.result) await atomicWrite(await checkpointFile(id), JSON.stringify({ ...saved, result: undefined }))
 }
 
 export async function cancel(id: string, mode: ChatMode = 'edit') {
@@ -324,6 +411,7 @@ export async function cancel(id: string, mode: ChatMode = 'edit') {
 export async function reset(id: string, mode: ChatMode = 'edit') {
   await cancel(id, mode)
   sessions.delete(keyOf(id, mode))
+  if (mode === 'edit') works.delete(id)
   await rm(await chatDir(id, mode), { recursive: true, force: true }).catch(() => {})
   await saveHistory(id, [], mode)
 }

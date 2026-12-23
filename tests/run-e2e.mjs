@@ -23,7 +23,8 @@ const jobs = [
   ['smart-zoom', 'tests/e2e-smart-zoom.mjs'],
   ['export', 'tests/e2e-export.mjs'],
   ['pdf-location', 'tests/e2e-pdf-location.mjs'],
-  ['pi-workflow', 'tests/e2e-pi-workflow.mjs']
+  ['pi-workflow', 'tests/e2e-pi-workflow.mjs'],
+  ['work', 'tests/e2e-work.mjs']
 ]
 const wanted = process.argv.slice(2)
 const queue = jobs.filter(([name]) => !wanted.length || wanted.some((w) => name.includes(w)))
