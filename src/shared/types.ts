@@ -1,3 +1,4 @@
+import type { LiveRun } from './live'
 import type { PauseReason, WorkDone, WorkView } from './work'
 import type { NoteDraft, NoteView } from './notes'
 import type { FoundDoc, LibraryQuery } from './library-search'
@@ -289,6 +290,8 @@ export type ChatEvent = { id: string; mode: ChatMode } & (
   | { type: 'step'; doing: string }
   /** 目标和任务的最新进度；null 是没有了 */
   | { type: 'work'; work: WorkView | null }
+  /** 窗口重新打开：正在处理的这一轮到目前为止的全部过程，之后的事件接着往上加 */
+  | { type: 'live'; run: LiveRun }
   /** 这一条处理完了，前面的事件都已发出 */
   | { type: 'end' }
   | { type: 'remembered'; preference: Preference }
@@ -330,9 +333,11 @@ export interface YiApi {
     onSmartZoom(listener: () => void): () => void
   }
   chat: {
-    active(id: string, mode?: ChatMode): Promise<boolean>
+    /** 正在处理就接上：先发一个 live 事件补齐过程，返回 true；没在处理返回 false */
+    attach(id: string, mode?: ChatMode): Promise<boolean>
     send(id: string, request: ChatRequest, mode?: ChatMode): Promise<ChatResult>
-    recovered(id: string): Promise<{ request: ChatRequest; result: ChatResult } | null>
+    /** 正在处理就等到有结果；没在处理时，给出窗口关着期间做完、还没进对话记录的那一轮 */
+    recovered(id: string, mode?: ChatMode): Promise<{ request: ChatRequest; result: ChatResult } | null>
     acknowledge(id: string): Promise<void>
     cancel(id: string, mode?: ChatMode): Promise<void>
     /** 停着的或正在做的目标、任务 */

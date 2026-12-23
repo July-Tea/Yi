@@ -31,6 +31,7 @@ import { imageTools } from './image-tools'
 import { MIME, VIEWABLE, applyImage, assetFile, listImages, undoImage } from '../images'
 import { imageEngine } from '../image-engine'
 import { digest, routeWorkflow, runWorkflow, STOP, type WorkflowMode } from './workflow'
+import { grow, type LiveRun } from '@shared/live'
 import { parseCommand, plainWords, type PauseReason, type WorkView } from '@shared/work'
 
 const log = logger('chat')
@@ -55,6 +56,21 @@ export interface ChatDeps {
   emitMark(event: MarkEvent): void
 }
 
+/** 正在处理的每一轮到目前为止的过程；窗口关掉时没人记，重新打开就靠它补上 */
+const lives = new Map<string, { req: ChatRequest; run: LiveRun }>()
+function tell(deps: Pick<ChatDeps, 'emit'>, event: ChatEvent) {
+  const run = lives.get(keyOf(event.id, event.mode))?.run
+  if (run && event.type === 'step') run.doing = event.doing
+  else if (run) run.reply = grow(run.reply, event)
+  deps.emit(event)
+}
+/** 和后面的进度走同一条通道，先后不会乱 */
+export function attach(id: string, deps: Pick<ChatDeps, 'emit'>, mode: ChatMode = 'edit'): boolean {
+  const run = lives.get(keyOf(id, mode))?.run
+  if (run) deps.emit({ id, mode, type: 'live', run })
+  return !!run
+}
+
 const chatDir = async (id: string, mode: ChatMode = 'edit') => join(await docPath(id), mode === 'edit' ? '.chat' : '.chat-ask')
 
 async function open(id: string, deps: ChatDeps, mode: ChatMode): Promise<Session> {
@@ -64,7 +80,7 @@ async function open(id: string, deps: ChatDeps, mode: ChatMode): Promise<Session
   if (!configured(conf)) throw new Error('请先在设置中配置 Agent 模型')
   const dir = await chatDir(id, mode)
   const prefs = mode === 'edit' ? preferenceSection(await listPreferences()) : '' // 偏好管的是怎么整理稿子，研究用不上
-  const remember = rememberTool((text) => rememberPreference(text, 'chat'), (preference) => deps.emit({ id, mode, type: 'remembered', preference }))
+  const remember = rememberTool((text) => rememberPreference(text, 'chat'), (preference) => tell(deps, { id, mode, type: 'remembered', preference }))
   const resume = resumeNote(await history(id, mode))
   const folder = await docPath(id)
   const images = imageTools({
@@ -79,7 +95,7 @@ async function open(id: string, deps: ChatDeps, mode: ChatMode): Promise<Session
     },
     edit: (file, op) => applyImage(folder, file, op, imageEngine),
     undo: (file) => undoImage(folder, file, imageEngine),
-    onEdited: (edit) => deps.emit({ id, mode, type: 'image', edit })
+    onEdited: (edit) => tell(deps, { id, mode, type: 'image', edit })
   })
   const study = studyTools({
     id: randomUUID,
@@ -88,13 +104,13 @@ async function open(id: string, deps: ChatDeps, mode: ChatMode): Promise<Session
     addMark: async (mark) => {
       await changeMarks(id, { type: 'add', mark })
       deps.emitMark({ id, type: 'marks', op: { type: 'add', mark } })
-      deps.emit({ id, mode, type: 'wrote', what: 'mark', text: mark.quote.slice(0, 200), ref: mark.id })
+      tell(deps, { id, mode, type: 'wrote', what: 'mark', text: mark.quote.slice(0, 200), ref: mark.id })
     },
     notes: () => readNotes(id),
     editNotes: async (edit) => {
       const r = await applyNote(id, edit)
       deps.emitMark({ id, type: 'notes', edit, ...r })
-      deps.emit({ id, mode, type: 'wrote', what: 'note', text: edit.text.slice(0, 200) })
+      tell(deps, { id, mode, type: 'wrote', what: 'note', text: edit.text.slice(0, 200) })
     }
   })
   const base = mode === 'edit' ? [remember, ...images, ...study] : [...images.filter((t) => t.name === 'list_images' || t.name === 'view_image'), ...study]
@@ -177,9 +193,12 @@ export function send(id: string, req: ChatRequest, deps: ChatDeps, chatMode: Cha
   if (running.has(key)) return Promise.reject(new Error('上一条还在处理'))
   const controller = new AbortController()
   controllers.set(key, controller)
+  const message = resume?.ask ?? req.message
+  lives.set(key, { req: { ...req, message }, run: { message, quote: req.selection, doing: '思考中', reply: {} } })
   const run = execute(id, req, deps, controller, chatMode, resume, again).finally(() => {
     running.delete(key)
     controllers.delete(key)
+    lives.delete(key)
     deps.emit({ id, mode: chatMode, type: 'end' })
   })
   running.set(key, run)
@@ -215,7 +234,7 @@ async function execute(id: string, req: ChatRequest, deps: ChatDeps, controller:
     await copyFile(join(session.chat.dir, 'doc.md'), join(session.chat.dir, DRAFT)).catch(() => {})
     await atomicWrite(await checkpointFile(id), JSON.stringify({ ...checkpoint, state: 'stopped', result, view }))
     works.delete(id) // 之后以落盘的为准
-    deps.emit({ id, mode: 'edit', type: 'work', work: view })
+    tell(deps, { id, mode: 'edit', type: 'work', work: view })
     return result
   }
   try {
@@ -301,9 +320,9 @@ async function execute(id: string, req: ChatRequest, deps: ChatDeps, controller:
         signal: controller.signal, onEvent, onSteps: (steps) => { const view = works.get(id); if (view) showWork(id, deps, { ...view, steps }) }
       }),
       signal: controller.signal,
-      onText: (delta) => deps.emit({ id, mode: chatMode, type: 'text', delta }),
-      onStep: (doing) => deps.emit({ id, mode: chatMode, type: 'step', doing }),
-      onActivity: (activity) => deps.emit({ id, mode: chatMode, type: 'activity', activity }),
+      onText: (delta) => tell(deps, { id, mode: chatMode, type: 'text', delta }),
+      onStep: (doing) => tell(deps, { id, mode: chatMode, type: 'step', doing }),
+      onActivity: (activity) => tell(deps, { id, mode: chatMode, type: 'activity', activity }),
       onNoteDraft
     })
     if (checkpoint && version && result.proposal !== undefined && await versionOf(id, req.file) !== version) {
@@ -311,7 +330,7 @@ async function execute(id: string, req: ChatRequest, deps: ChatDeps, controller:
     }
     // 试截的、没插进稿子的图不留着
     const used = captured.filter((c) => result.proposal?.includes(c.file))
-    for (const capture of used) deps.emit({ id, mode: chatMode, type: 'capture', capture })
+    for (const capture of used) tell(deps, { id, mode: chatMode, type: 'capture', capture })
     log.info(`${editing ? '修改' : '研究'}对话 ${Math.round(performance.now() - t)}ms：${result.turns} 轮，工具 ${JSON.stringify(result.toolCalls)}，${result.proposal ? '有改动' : '无改动'}${result.stopped ? '，' + result.stopped.split('：')[0] : ''}`) // 接口返回的原因可能带着对话内容，不进日志
     const { turns: _t, toolCalls: _c, ...rest } = result
     if (!checkpoint) return rest
@@ -376,14 +395,12 @@ export async function recover(deps: ChatDeps) {
   }
 }
 
-export async function recovered(id: string) {
-  const saved = await readCheckpoint(id)
-  if (!saved) return null
-  if (saved.state === 'running') {
-    const active = running.get(keyOf(id, 'edit'))
-    if (active) await active.catch(() => {})
-    else return null
-  }
+export async function recovered(id: string, mode: ChatMode = 'edit'): Promise<{ request: ChatRequest; result: ChatResult } | null> {
+  const key = keyOf(id, mode)
+  const active = running.get(key)
+  const live = lives.get(key)
+  if (active && live) return { request: live.req, result: await active.catch((e): ChatResult => ({ reply: '', stopped: reasonOf(e) })) }
+  if (mode !== 'edit') return null
   const done = await readCheckpoint(id)
   if (!done?.result) return null
   const result = done.result.proposal && await versionOf(id, done.req.file) !== done.version

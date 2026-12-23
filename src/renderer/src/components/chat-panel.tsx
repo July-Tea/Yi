@@ -6,6 +6,7 @@ import { RunActivity } from '@/components/run-activity'
 import { SlashMenu, useSlashMenu } from '@/components/slash-menu'
 import { WorkBar } from '@/components/work-bar'
 import { commandTag, commandsFor, parseCommand, type PauseReason, type SlashCommand, type WorkDone, type WorkView } from '@shared/work'
+import { appendReply, grow } from '@shared/live'
 import { splitParagraphs } from '@shared/paragraphs'
 import { fakeTables } from '@shared/charts'
 import { Markdown } from '@/components/markdown'
@@ -107,23 +108,6 @@ const lastAgent = (s: ChatState, fn: (m: Msg) => Msg): ChatState => {
   return i >= 0 && s.msgs[i].live ? { ...s, msgs: [...s.msgs.slice(0, i), fn(s.msgs[i])] } : s
 }
 
-function appendReply(parts: ChatReplyPart[], delta: string): ChatReplyPart[] {
-  const last = parts.at(-1)
-  if (last?.type === 'text') return [...parts.slice(0, -1), { type: 'text', text: last.text + delta }]
-  return delta.trim() ? [...parts, { type: 'text', text: delta }] : parts
-}
-
-function recordActivity(parts: ChatReplyPart[], activity: ChatActivity): ChatReplyPart[] {
-  if (activity.status !== 'running') {
-    return parts.map((part) => part.type === 'activity' && part.steps.some((step) => step.key === activity.key)
-      ? { ...part, steps: part.steps.map((step) => step.key === activity.key ? activity : step) }
-      : part)
-  }
-  const last = parts.at(-1)
-  if (last?.type === 'activity') return [...parts.slice(0, -1), { type: 'activity', steps: [...last.steps, activity] }]
-  return [...parts, { type: 'activity', steps: [activity] }]
-}
-
 /** 界面忙的时候，请求的结果可能比最后几条过程先到：等到结束标记再收尾，否则后到的会丢 */
 const ends = new Map<string, () => void>()
 function ending(id: string): Promise<void> {
@@ -140,15 +124,13 @@ function wire() {
     update(chatKey(e.id, e.mode), (s) => {
       if (e.type === 'work') return { ...s, work: e.work ?? undefined }
       if (e.type === 'step') return { ...s, doing: e.doing }
-      if (e.type === 'activity') return lastAgent(s, (m) => ({ ...m, parts: recordActivity(m.parts ?? [], e.activity) }))
-      if (e.type === 'text') return lastAgent(s, (m) => ({ ...m, parts: appendReply(m.parts ?? [], e.delta) }))
-      if (e.type === 'image') {
-        bumpAssets(e.id) // 文档里这张图要重新加载
-        return lastAgent(s, (m) => ({ ...m, images: [...(m.images ?? []), { edit: e.edit }] }))
+      if (e.type === 'live') {
+        const { message, quote, doing, reply } = e.run
+        const before = s.msgs.at(-1)?.live ? s.msgs.slice(0, -2) : s.msgs
+        return { ...s, busy: true, doing, msgs: [...before, { role: 'user', text: message, quote }, { role: 'agent', text: '', live: true, ...reply }] }
       }
-      if (e.type === 'capture') return lastAgent(s, (m) => ({ ...m, captures: [...(m.captures ?? []), e.capture] }))
-      if (e.type === 'wrote') return lastAgent(s, (m) => ({ ...m, wrote: [...(m.wrote ?? []), { what: e.what, text: e.text, ref: e.ref }] }))
-      return lastAgent(s, (m) => ({ ...m, remembered: [...(m.remembered ?? []), { preference: e.preference }] }))
+      if (e.type === 'image') bumpAssets(e.id) // 文档里这张图要重新加载
+      return lastAgent(s, (m) => grow(m, e))
     })
   })
 }
@@ -166,6 +148,25 @@ export async function askFrom(id: string, file: string, text: string, message: s
 /** 停下时该不该当成出错：等你补充、没有新进展，状态条上已经说了 */
 const errorOf = (r: ChatResult) => r.stopped && r.stopped !== '已停止' && (!r.paused || r.paused === 'error') ? r.stopped : undefined
 
+/** 处理完了：把结果并进正在显示的那条回复 */
+function finished(m: Msg, r: ChatResult, base: string): Msg {
+  let parts = m.parts ?? []
+  const textParts = parts.flatMap((part) => part.type === 'text' ? [part.text.trim()] : [])
+  const fallback = textParts.length ? '' : r.reply || (r.proposal ? '改好了，请看下面的改动。' : r.paused === 'you' ? '已暂停' : r.stopped && !errorOf(r) ? r.stopped : '')
+  if (fallback) parts = appendReply(parts, fallback)
+  return {
+    ...m,
+    parts,
+    live: false,
+    stopped: r.stopped === '已停止',
+    text: fallback || textParts.join('\n\n'),
+    proposal: r.proposal ? { base, after: r.proposal, state: 'pending' } : undefined,
+    paused: r.paused,
+    finished: r.finished,
+    error: errorOf(r)
+  }
+}
+
 /** resume：接着做停下的目标或任务 */
 async function send(id: string, file: string, text: string, message: string, selection?: string, note?: NoteView, resume = false) {
   wire()
@@ -180,23 +181,7 @@ async function send(id: string, file: string, text: string, message: string, sel
     const r = await (resume ? window.yi.chat.resume(split(id)[0], request, keep) : window.yi.chat.send(split(id)[0], request, split(id)[1]))
     await settled(end)
     update(id, (s) => ({
-      ...lastAgent(s, (m) => {
-        let parts = m.parts ?? []
-        const textParts = parts.flatMap((part) => part.type === 'text' ? [part.text.trim()] : [])
-        const fallback = textParts.length ? '' : r.reply || (r.proposal ? '改好了，请看下面的改动。' : r.paused === 'you' ? '已暂停' : r.stopped && !errorOf(r) ? r.stopped : '')
-        if (fallback) parts = appendReply(parts, fallback)
-        return {
-          ...m,
-          parts,
-          live: false,
-          stopped: r.stopped === '已停止',
-          text: fallback || textParts.join('\n\n'),
-          proposal: r.proposal ? { base: text, after: r.proposal, state: 'pending' } : undefined,
-          paused: r.paused,
-          finished: r.finished,
-          error: errorOf(r)
-        }
-      }),
+      ...lastAgent(s, (m) => finished(m, r, text)),
       busy: false,
       doing: ''
     }))
@@ -228,32 +213,34 @@ async function refigure(doc: string, text: string) {
 }
 
 const restoring = new Set<string>()
-async function restoreWorkflow(doc: string, file: string) {
-  const id = chatKey(doc, 'edit')
+/** 窗口重新打开后接上：还在做的把过程补回来，关着期间做完的把结果补进对话 */
+async function restore(doc: string, file: string, mode: ChatMode) {
+  const id = chatKey(doc, mode)
   if (restoring.has(id)) return
   restoring.add(id)
-  let recovering = false
+  let attached = false
   try {
-    const [active, work] = await Promise.all([window.yi.chat.active(doc), window.yi.chat.work(doc)])
-    if (!read(id).busy) update(id, (s) => ({ ...s, work: work ?? undefined }))
-    if (read(id).busy) return
-    if (active) {
-      recovering = true
-      update(id, (s) => ({ ...s, busy: true, doing: '接着做上次的目标' }))
+    if (mode === 'edit') {
+      const work = await window.yi.chat.work(doc)
+      if (read(id).busy) return
+      update(id, (s) => ({ ...s, work: work ?? undefined }))
     }
-    const saved = await window.yi.chat.recovered(doc)
-    if (!saved || saved.request.file !== file) return
+    attached = await window.yi.chat.attach(doc, mode)
+    if (!attached && read(id).busy) return // 刚好又发了一条，由 send 收尾
+    const end = attached ? ending(id) : undefined
+    const saved = await window.yi.chat.recovered(doc, mode)
+    if (end) await settled(end)
+    if (!saved || (!attached && (read(id).busy || saved.request.file !== file))) return
     const { request, result } = saved
-    update(id, (s) => ({ ...s, busy: false, doing: '', msgs: [...s.msgs,
-      { role: 'user', text: request.message, quote: request.selection },
-      { role: 'agent', text: result.reply || (result.paused === 'you' ? '已暂停' : ''), stopped: result.stopped === '已停止', error: errorOf(result), paused: result.paused, finished: result.finished,
-        proposal: result.proposal === undefined ? undefined : { base: request.text, after: result.proposal, state: 'pending' } }
-    ] }))
-    if (read(id).loaded) await window.yi.chat.save(doc, toStored(read(id).msgs)).then(() => window.yi.chat.acknowledge(doc))
+    update(id, (s) => {
+      const msgs: Msg[] = s.msgs.at(-1)?.live ? s.msgs : [...s.msgs, { role: 'user', text: request.message, quote: request.selection }, { role: 'agent', text: '', live: true }]
+      return { ...lastAgent({ ...s, msgs }, (m) => finished(m, result, request.text)), busy: false, doing: '' }
+    })
+    if (read(id).loaded) await window.yi.chat.save(doc, toStored(read(id).msgs), mode).then(() => { if (mode === 'edit') return window.yi.chat.acknowledge(doc) })
   } catch {
     // 任务状态保留在文档目录，下次打开仍可读取。
   } finally {
-    if (recovering && read(id).busy) update(id, (s) => ({ ...s, busy: false, doing: '' }))
+    if (attached && read(id).busy) update(id, (s) => ({ ...lastAgent(s, (m) => ({ ...m, live: false })), busy: false, doing: '' }))
     restoring.delete(id)
   }
 }
@@ -435,10 +422,9 @@ export function ChatPanel({ mode, docId, file, text, questionCount, onLocate, on
   const scroller = useRef<HTMLDivElement>(null)
   const input$ = useRef<HTMLTextAreaElement>(null)
   useEffect(() => {
-    void ensureLoaded(key)
     wire()
-    if (editing && !read(key).busy) void restoreWorkflow(docId, file)
-  }, [key, docId, file, editing])
+    void ensureLoaded(key).then(() => { if (!read(key).busy) return restore(docId, file, mode) })
+  }, [key, docId, file, mode])
   // 用户相对复核结果手改了几处（稿子停下 1.2 秒后再查，免得每个键都发一次）
   const [edits, setEdits] = useState(0)
   const [learning, setLearning] = useState(false)

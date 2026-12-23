@@ -24,6 +24,7 @@ const jobs = [
   ['export', 'tests/e2e-export.mjs'],
   ['pdf-location', 'tests/e2e-pdf-location.mjs'],
   ['pi-workflow', 'tests/e2e-pi-workflow.mjs'],
+  ['resume', 'tests/e2e-resume.mjs'],
   ['work', 'tests/e2e-work.mjs']
 ]
 const wanted = process.argv.slice(2)

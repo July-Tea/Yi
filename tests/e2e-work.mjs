@@ -28,7 +28,7 @@ const server = createServer(async (req, res) => {
     answer = tool('submit_plan_semantic_assessment', { steps: [0, 1, 2].map((index) => ({ index, specific: sure(true), actionCount: sure('one'), outputCount: sure('one'), verificationCount: sure('one'), hiddenSubtasks: sure(false) })) })
   } else {
     asked.push(JSON.stringify(input.messages))
-    answer = script.shift() ?? { content: '好的。' }
+    answer = await (script.shift() ?? { content: '好的。' })
   }
   if (answer === 'hold') return
   res.writeHead(200, { 'content-type': 'text/event-stream' })
@@ -89,6 +89,23 @@ assert.equal(await bar().getByRole('listitem').count(), 3)
 await page.waitForTimeout(300)
 await shot('running')
 await until(() => script.length === 0, '第三次请求')
+
+// ── 关掉窗口再打开（应用没退出）：正在做的这一轮接回来，之后的进展照样显示 ──
+const reopen = async () => {
+  await Promise.all([page.waitForEvent('close'), app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].close())])
+  const next = app.waitForEvent('window')
+  await app.evaluate(({ app }) => { app.emit('activate') })
+  page = await next
+  watch()
+  await openPanel()
+}
+await reopen()
+await bar().getByText('进行中').waitFor()
+await panel().getByRole('button', { name: '停止' }).waitFor()
+assert.equal(await panel().getByText('把错字都改对').count(), 2, '重开窗口后，说过的话还在')
+assert.equal(await panel().getByLabel('Agent 执行过程').count(), 1, '重开窗口后，看得到正在做的过程')
+await page.waitForTimeout(300)
+await shot('reopened')
 
 // ── 用命令暂停；重开应用后还在，不会多出重复的消息 ──
 await box().click()
@@ -183,6 +200,28 @@ await bar().getByText('0/3').waitFor({ timeout: 15000 })
 assert.equal(await bar().getAttribute('aria-label'), '任务，进行中')
 await bar().getByRole('button', { name: '结束任务' }).click()
 await bar().waitFor({ state: 'detached' })
+
+// ── 普通消息和研究里的提问：关窗时还没答完，重开后接着显示，答完照样进对话 ──
+let release
+const later = (content) => new Promise((done) => { release = () => done({ content }) })
+await page.evaluate(() => window.yi.chat.reset('doc1', 'edit'))
+await reopen()
+for (const [tab, name, before] of [['修改', '普通问题', [{ content: 'plain' }]], ['研究', '研究问题', []]]) {
+  await panel().getByRole('tab', { name: tab }).click()
+  script.push(...before, later(name + '答完了'))
+  await box().fill(name)
+  await page.keyboard.press('Enter')
+  await until(() => script.length === 0, name + '的请求')
+  await reopen()
+  await panel().getByRole('tab', { name: tab }).click()
+  await panel().getByText(name, { exact: true }).waitFor()
+  await panel().getByRole('button', { name: '停止' }).waitFor()
+  release()
+  await panel().getByText(name + '答完了').waitFor()
+  await panel().getByRole('button', { name: '发送' }).waitFor()
+  await page.waitForTimeout(600)
+  assert.equal(await panel().getByText(name, { exact: true }).count(), 1, name + '不重复')
+}
 
 // ── 日志不带目标的内容 ──
 const log = readFileSync(join(process.env.YI_LOG_DIR ?? join(data, 'logs'), 'main.log'), 'utf8')

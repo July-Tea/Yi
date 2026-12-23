@@ -1,0 +1,41 @@
+import type { ChatActivity, ChatEvent, ChatReplyPart, Capture, ImageEdit, Preference } from './types'
+
+/** 一条正在处理的回复里，随事件一点点长出来的部分。主进程和界面用同一套规则往里加 */
+export interface LiveReply {
+  parts?: ChatReplyPart[]
+  remembered?: { preference: Preference; removed?: boolean }[]
+  images?: { edit: ImageEdit; restored?: boolean }[]
+  captures?: Capture[]
+  wrote?: { what: 'note' | 'mark'; text: string; ref?: string }[]
+}
+/** 正在处理的这一轮：用户说的话和到目前为止的过程。窗口关掉再打开时补给界面 */
+export interface LiveRun { message: string; quote?: string; doing: string; reply: LiveReply }
+
+export function appendReply(parts: ChatReplyPart[], delta: string): ChatReplyPart[] {
+  const last = parts.at(-1)
+  if (last?.type === 'text') return [...parts.slice(0, -1), { type: 'text', text: last.text + delta }]
+  return delta.trim() ? [...parts, { type: 'text', text: delta }] : parts
+}
+
+function recordActivity(parts: ChatReplyPart[], activity: ChatActivity): ChatReplyPart[] {
+  if (activity.status !== 'running') {
+    return parts.map((part) => part.type === 'activity' && part.steps.some((step) => step.key === activity.key)
+      ? { ...part, steps: part.steps.map((step) => step.key === activity.key ? activity : step) }
+      : part)
+  }
+  const last = parts.at(-1)
+  if (last?.type === 'activity') return [...parts.slice(0, -1), { type: 'activity', steps: [...last.steps, activity] }]
+  return [...parts, { type: 'activity', steps: [activity] }]
+}
+
+export function grow<T extends LiveReply>(m: T, e: ChatEvent): T {
+  switch (e.type) {
+    case 'activity': return { ...m, parts: recordActivity(m.parts ?? [], e.activity) }
+    case 'text': return { ...m, parts: appendReply(m.parts ?? [], e.delta) }
+    case 'image': return { ...m, images: [...(m.images ?? []), { edit: e.edit }] }
+    case 'capture': return { ...m, captures: [...(m.captures ?? []), e.capture] }
+    case 'wrote': return { ...m, wrote: [...(m.wrote ?? []), { what: e.what, text: e.text, ref: e.ref }] }
+    case 'remembered': return { ...m, remembered: [...(m.remembered ?? []), { preference: e.preference }] }
+    default: return m
+  }
+}
