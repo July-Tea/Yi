@@ -4,6 +4,7 @@ import type { ConvertEvent, DocRecord } from '@shared/types'
 import { AgentLine, ReviewSteps, reviewHeadline, Step, type StepState } from '@/components/review-steps'
 import { Markdown } from '@/components/markdown'
 import { Button } from '@/components/ui/button'
+import { cn } from '@/lib/utils'
 
 /** 已经跑了多久。不报还剩多久：每一页要不要改、改几次，事先不知道。 */
 function Elapsed({ since }: { since: number }) {
@@ -61,7 +62,7 @@ export function ConvertStatus({ doc, event }: { doc: DocRecord; event?: ConvertE
   if (reading && doc.reviewing && !failed) return <Draft doc={doc} headline={headline} onBack={() => setReading(false)} />
   return (
     <div className="h-full overflow-y-auto" data-convert="">
-      <div className="mx-auto flex min-h-full w-full max-w-2xl flex-col justify-center px-8 py-10">
+      <div className="mx-auto flex w-full max-w-2xl flex-col px-8 pt-[clamp(2rem,7vh,6rem)]">
         <header className="mb-5">
           <div role="status"><h2 className="font-serif text-[1.75rem] leading-tight font-semibold text-balance tabular-nums">{headline}</h2></div>
           <div className="mt-2 flex items-baseline justify-between gap-6">
@@ -72,7 +73,7 @@ export function ConvertStatus({ doc, event }: { doc: DocRecord; event?: ConvertE
         {failed ? <p className="text-destructive text-sm break-words select-text">{doc.error}</p> : (
           <div className="border-t">
             {!doc.reviewing && (
-              <ol className="divide-y border-b">
+              <ol className={cn('divide-y', at === 2 && 'border-b')}>
                 <Step name="提取版面、公式与图片" state={state(0)} count={at === 0 && total ? `${current}/${total} 页` : ''} />
                 <Step name="整理排版" state={state(1)} count={at === 1 && total ? `${current}/${total} 段` : ''} lines={at === 1 && agents.length ? agents.filter((a) => !a.done || a.failed).map((a) => <AgentLine key={a.name} agent={a} />) : undefined} />
                 {at !== 2 && <Step name="Agent 复核" state="todo" />}
@@ -81,7 +82,8 @@ export function ConvertStatus({ doc, event }: { doc: DocRecord; event?: ConvertE
             {(doc.reviewing || at === 2) && <ReviewSteps flow={idle ? undefined : event?.flow} agents={idle ? [] : agents} />}
           </div>
         )}
-        <footer className="mt-6 flex gap-2">
+        {/* 按钮贴着底边，内容再长也够得着 */}
+        <footer className={cn('bg-background sticky bottom-0 flex gap-2 pt-4 pb-6', failed ? 'mt-2' : 'border-t')}>
           {failed ? doc.hasPdf && <Button onClick={() => void window.yi.convert.retry(doc.id)}><RotateCcw /> 重试</Button> : (
             <>
               {doc.reviewing && !!doc.files.length && <Button variant="outline" onClick={() => setReading(true)}><BookOpen /> 先读现在的稿子</Button>}

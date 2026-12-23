@@ -490,3 +490,12 @@
 .yi-leaves > [data-leaf=done] { background: color-mix(in oklab, var(--signal) 42%, var(--background)); }
 .yi-leaves > [data-leaf=now] { height: 1.75rem; background: var(--signal); }
 .yi-leaves > [data-at] { outline: 1.5px solid var(--foreground); outline-offset: 1px; }
+.yi-leaves[data-dense] > i { border-radius: 0; min-width: 1px; }
+.yi-leaves[data-dense] > [data-leaf=now] { box-shadow: 0 0 0 .5px var(--signal); }
+/* 明细按窗口高低留地方，四个阶段和按钮不被顶出去；还有没露出来的，那一头淡出（和宽表格同一套） */
+.yi-lines {
+  position: relative; scroll-margin-bottom: 6.5rem; max-height: clamp(8rem, 100vh - 44rem, 20rem); overflow-y: auto;
+  mask-image: linear-gradient(to bottom, transparent, #000 var(--yi-fade-start), #000 calc(100% - var(--yi-fade-end)), transparent);
+  animation: yi-fade linear both;
+}
+.yi-lines:not([hidden]) { animation-timeline: scroll(self block); }

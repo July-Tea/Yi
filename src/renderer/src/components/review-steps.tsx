@@ -1,4 +1,4 @@
-import { memo, useState, type CSSProperties, type ReactNode } from 'react'
+import { memo, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import { Check, ChevronRight, CircleAlert, Circle, Loader2 } from 'lucide-react'
 import type { AgentActivity, ConvertEvent, ReviewFlow, ReviewStage } from '@shared/types'
 import { cn } from '@/lib/utils'
@@ -7,10 +7,22 @@ import { cn } from '@/lib/utils'
 
 type Leaf = 'none' | 'todo' | 'now' | 'done'
 
+/** 几百页时一片不到一像素，逐片画会一道深一道浅：相邻一样的合成一条 */
+function runsOf(leaves: Leaf[], at: number | null) {
+  const runs: { leaf: Leaf; from: number; span: number; at: boolean }[] = []
+  leaves.forEach((leaf, i) => {
+    const last = runs.at(-1)
+    const here = at === i + 1
+    if (last && leaves.length > 240 && last.leaf === leaf && !last.at && !here) last.span++
+    else runs.push({ leaf, from: i, span: 1, at: here })
+  })
+  return runs
+}
+
 const Leaves = memo(function Leaves({ leaves, at, label }: { leaves: Leaf[]; at: number | null; label: string }) {
   return (
-    <div role="img" aria-label={label} className="yi-leaves" data-dense={leaves.length > 120 || undefined} style={{ '--n': leaves.length, '--gap': leaves.length > 120 ? '1px' : '2px' } as CSSProperties}>
-      {leaves.map((leaf, i) => <i key={i} data-leaf={leaf} data-at={at === i + 1 || undefined} />)}
+    <div role="img" aria-label={label} className="yi-leaves" data-dense={leaves.length > 120 || undefined} style={{ '--n': leaves.length, '--gap': leaves.length > 240 ? '0px' : leaves.length > 120 ? '1px' : '2px' } as CSSProperties}>
+      {runsOf(leaves, at).map((r) => <i key={r.from} data-leaf={r.leaf} data-at={r.at || undefined} style={r.span > 1 ? { gridColumn: `span ${r.span}` } : undefined} />)}
     </div>
   )
 }, (a, b) => a.at === b.at && a.label === b.label && a.leaves.join() === b.leaves.join())
@@ -19,11 +31,30 @@ const Leaves = memo(function Leaves({ leaves, at, label }: { leaves: Leaf[]; at:
 const leavesOf = (pages: number, wanted: number[], done: number[], now: number[]): Leaf[] =>
   Array.from({ length: pages }, (_, i) => (now.includes(i + 1) ? 'now' : done.includes(i + 1) ? 'done' : wanted.includes(i + 1) ? 'todo' : 'none'))
 
+/* ── 明细：长了在框里滚，不把后面的阶段顶出屏幕 ── */
+
+function Lines({ label, reveal, children }: { label: string; reveal?: boolean; children: ReactNode }) {
+  const box = useRef<HTMLUListElement>(null)
+  // 窗口矮时，点开的明细可能在屏幕外或按钮底下
+  useLayoutEffect(() => { if (reveal) box.current?.scrollIntoView({ block: 'nearest' }) }, [reveal])
+  const last = useRef<string>(undefined)
+  // 打开时停在正在做的那一行，之后它换到哪就跟到哪；正在看列表（指着或用键盘）时不动
+  useLayoutEffect(() => {
+    const list = box.current
+    const now = list?.querySelector<HTMLElement>('[data-now=page]') ?? list?.querySelector<HTMLElement>('[data-now]')
+    if (!list || !now || last.current === now.dataset.name) return
+    const first = last.current === undefined
+    if (!first && list.matches(':hover, :focus-within')) return
+    last.current = now.dataset.name
+    list.scrollTo({ top: now.offsetTop - list.clientHeight / 3, behavior: first || matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth' })
+  })
+  return <ul ref={box} aria-label={label} className="yi-lines focus-visible:ring-ring mt-3 grid gap-1.5 rounded-sm text-xs outline-none focus-visible:ring-2">{children}</ul>
+}
+
 /* ── 一个阶段一行 ── */
 
 export type StepState = 'todo' | 'now' | 'done' | 'failed'
-export function Step({ name, state, note, count, children, lines, more }: { name: string; state: StepState; note?: string; count?: string; children?: ReactNode; lines?: ReactNode; more?: ReactNode }) {
-  const [open, setOpen] = useState(false)
+export function Step({ name, state, note, count, children, lines, more, open = false, onToggle }: { name: string; state: StepState; note?: string; count?: string; children?: ReactNode; lines?: ReactNode; more?: ReactNode; open?: boolean; onToggle?(): void }) {
   const Icon = state === 'done' ? Check : state === 'failed' ? CircleAlert : state === 'now' ? Loader2 : Circle
   const head = (
     <>
@@ -43,20 +74,20 @@ export function Step({ name, state, note, count, children, lines, more }: { name
   return (
     <li className="py-3.5" data-step={state} aria-current={state === 'now' ? 'step' : undefined}>
       {more
-        ? <button type="button" aria-expanded={open} onClick={() => setOpen(!open)} className={cn(grid, 'focus-visible:ring-ring rounded-md outline-none focus-visible:ring-2 focus-visible:ring-offset-4 focus-visible:ring-offset-background')}>{head}</button>
+        ? <button type="button" aria-expanded={open} onClick={onToggle} className={cn(grid, 'focus-visible:ring-ring rounded-md outline-none focus-visible:ring-2 focus-visible:ring-offset-4 focus-visible:ring-offset-background')}>{head}</button>
         : <div className={grid}>{head}</div>}
       <div className="pl-7">
         {children}
-        {open && more ? <ul className="mt-3 grid gap-1.5 text-xs" aria-label={`${name}的明细`}>{more}</ul> : lines ? <ul className="mt-3 grid gap-1.5 text-xs" aria-label="进展">{lines}</ul> : null}
+        {open && more ? <Lines key="more" reveal label={`${name}的明细`}>{more}</Lines> : lines ? <Lines key="lines" label="进展">{lines}</Lines> : null}
       </div>
     </li>
   )
 }
 
 /** 一个 Agent 一行 */
-export function AgentLine({ agent: a }: { agent: AgentActivity }) {
+export function AgentLine({ agent: a, now = !a.done && !a.waiting && !a.failed }: { agent: AgentActivity; now?: boolean | 'page' }) {
   return (
-    <li className="grid grid-cols-[7.5rem_minmax(0,1fr)] gap-3">
+    <li data-name={a.name} data-now={now || undefined} className="grid grid-cols-[7.5rem_minmax(0,1fr)] gap-3">
       <span className={cn(a.waiting && 'text-muted-foreground')}>{a.name}</span>
       <span className={cn('min-w-0 break-words', a.failed ? 'text-destructive' : 'text-muted-foreground', !a.failed && 'line-clamp-2')}>{a.doing}</span>
     </li>
@@ -94,6 +125,8 @@ export function reviewHeadline(event?: ConvertEvent): [string, string] {
 
 export function ReviewSteps({ flow, agents }: { flow?: ReviewFlow; agents: AgentActivity[] }) {
   const [at, setAt] = useState<number | null>(null)
+  // 一次只展开一个阶段，四个阶段始终看得全
+  const [open, setOpen] = useState<ReviewStage | null>(null)
   const of = (id: ReviewStage) => agents.filter((a) => a.stage === id)
   const [parts, copy, tables, final] = STAGES.map((s) => of(s.id))
   const reached = final.length ? 3 : tables.length ? 2 : copy.length ? 1 : 0
@@ -152,13 +185,13 @@ export function ReviewSteps({ flow, agents }: { flow?: ReviewFlow; agents: Agent
           const state: StepState = i > reached || !flow ? 'todo' : i === reached && !(chief?.done && i === 3) ? 'now' : list.some((a) => a.failed) ? 'failed' : 'done'
           const live = i === 1 ? [] : [...running(list), ...list.filter((a) => a.failed)]
           return (
-            <Step key={id} name={name} state={state} count={skipped ? '' : counts[i]}
+            <Step key={id} open={open === id} onToggle={() => setOpen(open === id ? null : id)} name={name} state={state} count={skipped ? '' : counts[i]}
               note={skipped ? '没有表格，跳过' : state === 'todo' ? todo : undefined}
               lines={state === 'now' || state === 'failed' ? live.map((a) => <AgentLine key={a.name} agent={a} />) : undefined}
               more={i !== 1 && list.length > live.length || (i === 3 && again.length) ? (
                 <>
                   {list.map((a) => <AgentLine key={a.name} agent={a} />)}
-                  {i === 3 && flow!.again.map(({ page, why }) => <AgentLine key={page} agent={{ name: `第 ${page} 页`, doing: `${why}，${chief?.page === page && !chief.done ? '正在看' : flow!.rechecked.includes(page) ? '看过' : '等着重看'}`, waiting: !flow!.rechecked.includes(page) }} />)}
+                  {i === 3 && flow!.again.map(({ page, why }) => <AgentLine key={page} now={chief?.page === page && !chief.done && 'page'} agent={{ name: `第 ${page} 页`, doing: `${why}，${chief?.page === page && !chief.done ? '正在看' : flow!.rechecked.includes(page) ? '看过' : '等着重看'}`, waiting: !flow!.rechecked.includes(page) }} />)}
                 </>
               ) : undefined}>
               {rows && !skipped && (i <= reached || i === 0) && <Leaves leaves={rows[i]} at={at} label={`${name}，${counts[i] || '进行中'}`} />}
