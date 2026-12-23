@@ -1,5 +1,6 @@
 import { normalizeContext } from '@earendil-works/pi-ai/utils/transcript'
 import { createHash } from 'node:crypto'
+import { writeFileSync } from 'node:fs'
 import { copyFile, mkdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import type { ExtensionFactory } from '@earendil-works/pi-coding-agent'
@@ -191,9 +192,19 @@ export async function runWorkflow(input: WorkflowInput): Promise<RunResult & { r
 /** Each parallel review gets a private transcript and draft. A changed input starts a new run. */
 export async function runReviewWorkflow(input: RunInput, root: string, raw: string): Promise<RunResult> {
   const before = await readFile(join(input.cwd, input.editable), 'utf8')
-  const key = digest(JSON.stringify([input.editable, before, digest(raw), input.system, input.prompt, input.conf.model]))
+  // 终审只认稿子：它的任务说明里有一段线索（前面留的疑问等），补跑时会略有出入，不能因此从头来
+  const key = digest(JSON.stringify([input.editable, before, digest(raw), input.system, input.goal ? '' : input.prompt, input.conf.model]))
   const cwd = join(root, input.editable + '-' + key)
   const draft = join(cwd, input.editable)
+  // 记下的疑问随工作副本存着，接着做、直接沿用时都补回来
+  const notes = join(cwd, 'questions.json')
+  input.asked?.push(...await readFile(notes, 'utf8').then((s) => JSON.parse(s) as NonNullable<RunInput['asked']>, () => []))
+  let noted = input.asked?.length ?? 0
+  const keepNotes = () => {
+    if (!input.asked || input.asked.length === noted) return
+    noted = input.asked.length
+    writeFileSync(notes, JSON.stringify(input.asked))
+  }
   // 这一份上次已经做完（整份复核中途断开、别处还没做完）：直接用
   const finished = join(cwd, 'done.json')
   const earlier = await readFile(finished, 'utf8').then((s) => JSON.parse(s) as { reply?: string }, () => undefined)
@@ -212,8 +223,10 @@ export async function runReviewWorkflow(input: RunInput, root: string, raw: stri
       if (event.type === 'turn_start') input.onStep?.()
       if (event.type === 'tool_start') input.onStep?.(event.name, event.args)
       if (event.type === 'turn_end' && !event.failed) answered++
+      keepNotes()
       if (event.type === 'retry') input.onRetry?.(retryWords(event.reason, event.wait, event.attempt, event.max))
     } })
+  keepNotes()
   if (!result.stopped) {
     await copyFile(draft, join(input.cwd, input.editable))
     await writeFile(finished, JSON.stringify({ reply: result.reply }))

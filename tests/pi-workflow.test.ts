@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import { afterEach, expect, test, vi } from 'vitest'
 import { runDurable } from '../src/main/agent/durable'
 import { RETRY } from '../src/main/agent/model'
+import { uncertainTool } from '../src/main/agent/review'
 import { runReviewWorkflow, runWorkflow, routeWorkflow, STOP } from '../src/main/agent/workflow'
 
 const dirs: string[] = []
@@ -143,5 +144,33 @@ test('接口一直不通：半成品留在原处，下次从断的地方接着�
     expect(second.stopped).toBeUndefined()
     expect(await readFile(join(root, '..', 'part-01.md'), 'utf8')).toBe('Fixed paper')
     expect(String(fetch.mock.calls[4][1]!.body)).toContain('Fixed paper')
+  } finally { RETRY.review = waits }
+}, 15000)
+
+test('终审换了说法、稿子没变：接着上次的做；记下的疑问断开后也还在', async () => {
+  const waits = RETRY.review
+  RETRY.review = [1]
+  try {
+    const down = async () => new Response('{"error":{"message":"overloaded"}}', { status: 503, headers: { 'content-type': 'application/json' } })
+    const cwd = await mkdtemp(join(tmpdir(), 'yi-pi-test-'))
+    dirs.push(cwd)
+    const fetch = says('Done')
+    for (const answer of [async () => toolCall('uncertain', { where: 'Paper', question: '对吗' }), down, down, async () => toolCall('update_goal', { status: 'complete' })]) fetch.mockImplementationOnce(answer)
+    vi.stubGlobal('fetch', fetch)
+    const go = async (prompt: string) => {
+      await writeFile(join(cwd, 'full.md'), 'Paper')
+      const asked: { where: string; question: string }[] = []
+      const result = await runReviewWorkflow({ conf, cwd, system: 'Review', prompt, goal: true, readable: ['full.md'], editable: 'full.md', tools: [uncertainTool(asked)], asked, maxTurns: 20, timeoutMs: 60_000, signal: new AbortController().signal }, join(cwd, '.pi-review'), 'raw')
+      return { result, asked }
+    }
+    const kept = [{ where: 'Paper', question: '对吗' }]
+    expect((await go('Start')).result.stopped).toContain('overloaded')
+    const second = await go('Start, other hints')
+    expect(second.result.stopped).toBeUndefined()
+    expect(second.asked).toEqual(kept)
+    expect(String(fetch.mock.calls[3][1]!.body)).not.toContain('other hints')
+    const calls = fetch.mock.calls.length
+    expect(await go('Third')).toMatchObject({ result: { turns: 0 }, asked: kept })
+    expect(fetch).toHaveBeenCalledTimes(calls)
   } finally { RETRY.review = waits }
 }, 15000)

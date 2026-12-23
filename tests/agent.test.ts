@@ -174,7 +174,11 @@ describe('reviewWithAgents', () => {
   })
   it('只有终审失败时只跑终审', async () => {
     const first = await reviewWithAgents(doc, { ...base(), run: async (input) => (input.editable === 'full.md' ? down : ok) })
-    expect(first.pending).toEqual({ total: 2, parts: [], final: true })
+    expect(first.pending).toEqual({ total: 2, parts: [], final: true, start: doc, again: [] })
+    // 存下来的稿子排版可能补过，终审仍从原来那份接着做
+    const from: string[] = []
+    await reviewWithAgents('# 补过标记\n\n' + doc, { ...base(), resume: first.pending!, run: async (input) => (from.push(input.editable, readFileSync(join(input.cwd, input.editable), 'utf8')), ok) })
+    expect(from).toEqual(['full.md', doc])
     const names: string[] = []
     await reviewWithAgents(doc, { ...base(), resume: first.pending!, run: async (input) => (names.push(input.editable), ok) })
     expect(names).toEqual(['full.md'])

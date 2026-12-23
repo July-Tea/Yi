@@ -486,7 +486,7 @@ async function runFinish(job: ConvertJob): Promise<boolean> {
     )
     await rm(await recoveryFile(id), { force: true })
     const questions = mergeQuestions(stillThere(result, left), checked?.questions ?? [])
-    await writeMeta(id, { stage: 'ready', title, error: undefined, paper: card.paper, duplicateOf, ...(await reviewState(id, { incomplete: false, pending: null, ...checked, questions })), ...(filed ? { folder: filed } : {}) })
+    await writeMeta(id, { stage: 'ready', title, error: undefined, paper: card.paper, duplicateOf, ...(await reviewState(id, { incomplete: false, pending: null, ...checked, questions }, result.trimEnd() + '\n')), ...(filed ? { folder: filed } : {}) })
     dlog.info(`全部完成，标题长度 ${title.length}，总耗时 ${ms(ctx.t0)}ms`)
     await logEvent(job, { id, stage: 'complete', incomplete: !!checked?.incomplete, reason: checked?.reason, summary: { figures: ctx.figures ?? 0, rescued: ctx.cleanerStats?.rescued ?? 0, questions: questions.length } })
     if (settings.autoTranslate) readyHook?.(id, cleanedFile)
@@ -499,10 +499,10 @@ async function runFinish(job: ConvertJob): Promise<boolean> {
 const pendingFile = async (id: string) => join(await docPath(id), 'review-pending.json')
 
 /** 记下没跑成的部分，返回要写进文档信息的字段。 */
-async function reviewState(id: string, done?: { incomplete: boolean; reason?: string; pending?: Pending | null; questions?: ReviewQuestion[] }) {
+async function reviewState(id: string, done?: { incomplete: boolean; reason?: string; pending?: Pending | null; questions?: ReviewQuestion[] }, text?: string) {
   const file = await pendingFile(id)
   // pending 为 undefined：这次整个没跑起来，上次的记录留着
-  if (done?.pending) await writeFile(file, JSON.stringify(done.pending), 'utf8')
+  if (done?.pending) await writeFile(file, JSON.stringify({ ...done.pending, ...(text ? { saved: reviewVersion(text) } : {}) }), 'utf8')
   else if (!done || done.pending === null) await rm(file, { force: true })
   const p = done?.pending
   const reviewCount = p ? `${p.total - p.parts.length - (p.final ? 1 : 0)}/${p.total}` : undefined
@@ -659,6 +659,7 @@ async function runReview(job: ConvertJob): Promise<boolean> {
     const source = names.find((n) => n.endsWith('_source.md'))
     const raw = source ? await readRaw(folder, source) : before
     const resume: Pending | undefined = await readFile(await pendingFile(id), 'utf8').then(JSON.parse).catch(() => undefined)
+    if (resume?.saved !== reviewVersion(before)) delete resume?.start // 之后改过稿子：终审从头看新的这份
     await atomicWrite(await recoveryFile(id), JSON.stringify({ reviewOnly: true, version: reviewVersion(before) }))
     const done = await agentReview(id, before, raw, agentOf(await getSettings()), signal, emit, true, resume)
     signal.throwIfAborted()
@@ -672,7 +673,7 @@ async function runReview(job: ConvertJob): Promise<boolean> {
     await writeBaseline(folder, after)
     await rm(await recoveryFile(id), { force: true })
     if (done.questions) done.questions = done.questions.filter((q) => q.from !== 'clean' || after.includes(q.where))
-    await writeMeta(id, { stage: 'ready', reviewing: false, ...(await reviewState(id, done)) })
+    await writeMeta(id, { stage: 'ready', reviewing: false, ...(await reviewState(id, done, after)) })
     emit({ id, stage: 'complete', reviewOnly: true, incomplete: done.incomplete, reason: done.reason })
     return true
   } catch (e) {

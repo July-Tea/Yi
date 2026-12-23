@@ -89,8 +89,12 @@ export interface Pending {
   total: number
   parts: { n: number; text: string }[]
   final: boolean
+  /** 只差终审时：它从哪份稿子开始、要重看哪几页；补跑时照这个接着做，不再核对一遍表格 */
+  start?: string
+  again?: ReviewFlow['again']
+  /** 当时存下的稿子是哪一份（由存稿子的地方填）；之后改过就不能接着做 */
+  saved?: string
 }
-
 
 /** 拿不准的地方：保持原样，记下来留给用户。写进 asked，由调用方决定是否采用。 */
 export function uncertainTool(asked: ReviewQuestion[]): AgentTool {
@@ -110,8 +114,6 @@ export function uncertainTool(asked: ReviewQuestion[]): AgentTool {
     }
   }
 }
-
-/** 证书、密钥、请求本身不对这类错误，重试也没用。 */
 
 interface Segment {
   text: string
@@ -343,6 +345,7 @@ export async function reviewWithAgents(markdown: string, opt: ReviewOptions): Pr
         readable: [name, ...(task.readable ?? [])],
         editable: name,
         tools: [...tools, uncertainTool(asked)],
+      asked,
         toolsFor: (draft) => [checkTool(draft, problems, task.remind), ...(opt.render ? [renderTool(draft, opt.render)] : []), ...(task.toolsFor?.(draft, (doing, page) => { Object.assign(live, { doing, page }); report() }) ?? [])],
         maxTurns: task.maxTurns,
         timeoutMs: 15 * 60_000,
@@ -452,7 +455,9 @@ export async function reviewWithAgents(markdown: string, opt: ReviewOptions): Pr
     settle(i, after)
     if (stat.stopped) leftovers.push(`${passed.note}（第 ${segments[i].n} 部分没接成）`)
   }
-  let joined = results.join('')
+  // 上次只差终审，稿子也没再动过：直接从终审接着做
+  const ongoing = opt.resume?.final && !opt.resume.parts.length ? opt.resume.start : undefined
+  let joined = ongoing ?? results.join('')
   signal.throwIfAborted()
 
   // 二、单表：每张表单独核对，原图、抄录、成品三样对着看
@@ -470,9 +475,10 @@ export async function reviewWithAgents(markdown: string, opt: ReviewOptions): Pr
     const blocks = splitParagraphs(current)
     return list.flatMap((e) => { const at = findTable(blocks, e); return at < 0 ? [] : describeDiffs(compareTable(blocks[at], e)).map((d) => `${titleOf(blocks, at)}：${d}`) })
   }
-  total += evidence.length
-  const sheets = evidence.map((e, k) => show('table', `表格 ${k + 1}`, '排队中', { waiting: true, page: e.spots[0]?.page }))
-  await each(evidence, async (e, k) => {
+  const unchecked = ongoing === undefined ? evidence : []
+  total += unchecked.length
+  const sheets = unchecked.map((e, k) => show('table', `表格 ${k + 1}`, '排队中', { waiting: true, page: e.spots[0]?.page }))
+  await each(unchecked, async (e, k) => {
     const blocks = splitParagraphs(joined)
     const at = findTable(blocks, e)
     if (at < 0) { done++; Object.assign(sheets[k], { done: true, waiting: false, doing: '稿子里没找到这张表，跳过' }); return report() }
@@ -514,6 +520,7 @@ export async function reviewWithAgents(markdown: string, opt: ReviewOptions): Pr
       said: listed('要重看的页：', groups.flatMap(([why, p]) => (p.length ? [`${why}：第 ${tidy(p).join('、')} 页`] : [])))
     }
   })()
+  if (ongoing !== undefined && opt.resume!.again) { review.again = opt.resume!.again; review.pages = review.again.map((a) => a.page) }
   flow.again = review.again
   report()
   const hints = review.said + ((await opt.layoutHints?.(joined).catch(() => '')) ?? '') +
@@ -552,7 +559,7 @@ export async function reviewWithAgents(markdown: string, opt: ReviewOptions): Pr
   await rm(workdir, { recursive: true, force: true })
   const finalFailed = !!agents.find((a) => a.name === 'full.md')?.failed
   const pending = unfinished.length || finalFailed
-    ? { total: resumed ? opt.resume!.total : targets.length + 1, parts: unfinished.sort((a, b) => a.n - b.n), final: finalFailed }
+    ? { total: resumed ? opt.resume!.total : targets.length + 1, parts: unfinished.sort((a, b) => a.n - b.n), final: finalFailed, ...(finalFailed && !unfinished.length ? { start, again: review.again } : {}) }
     : null
   return { markdown: final, agents, pending, questions: mergeQuestions(...questions) }
 }
