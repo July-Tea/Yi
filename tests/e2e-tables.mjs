@@ -26,7 +26,7 @@ const doc = (a, b, c) => ['# Probe', '# Introduction', para(1), '> Table 1. Outc
 for (const n of ['in_cleaned.md', 'in_source.md']) writeFileSync(join(F, n), doc('lines=grid head=bold', '', 'rules=2 merge=B2:C2').replace('| 458 |', '| 453 |').replace(para(3), para(3).replace('enough', 'enuogh'))); writeFileSync(join(F, 'document.json'), JSON.stringify({ title: 'Probe', stage: 'ready', updated: new Date().toISOString() }))
 let final = null
 /** 各个角色的 Agent 都做了什么；盲抄时给的是哪几张图 */
-const seen = { copies: 0, original: [], render: [], fixed: 0, most: 0 }
+const seen = { copies: 0, original: [], render: [], fixed: 0, most: 0, page: null }
 const roleOf = (system) => (system.includes('原样抄成') ? 'copy' : system.includes('论文表格的核对员') ? 'table' : system.includes('Markdown 的修改员') ? 'fix' : system.includes('复核的总控') ? 'chief' : 'part')
 const pictures = (messages) => messages.flatMap((m) => (Array.isArray(m.content) ? m.content : [])).filter((c) => c.type === 'image_url').map((c) => c.image_url.url)
 const server = createServer(async (req, res) => {
@@ -46,13 +46,14 @@ const server = createServer(async (req, res) => {
     return res.end(JSON.stringify({ id: 'c', model: 'm', object: 'chat.completion', choices: [{ index: 0, message: { role: 'assistant', content: table(T2) }, finish_reason: 'stop' }], usage: {} }))
   }
   const last = pictures(input.messages).at(-1)
+  if (called.at(-1) === 'compare_page' && !seen.page) seen.page = { shots: pictures(input.messages), said: words }
   if (last && called.at(-1) === 'view_original') seen.original.push(last)
   if (last && called.at(-1) === 'view_render') seen.render.push([role, last]), (seen.most = Math.max(seen.most, pictures(input.messages).length))
   const goal = [['update_goal', { status: 'complete' }]]
   // 单表：看原页、看成品；Table 2 的错字照抄录改掉
   const tableTurns = [[['view_original', {}]], ...(words.includes('抄录「458」') ? [[['edit', { path: /table-\d+\.md/.exec(words)?.[0], edits: [{ oldText: '| 453 |', newText: '| 458 |' }] }]]] : []), [['view_render', {}]], [['check', {}]], goal]
   // 总控：先看成品，派两处（其中两个问题落在同一段），验收后收工
-  const chiefTurns = [[['view_render', {}]], [['dispatch', { tasks: [{ start: 'This is ordinary body text number 3', problem: '少了一个词' }, { start: 'This is ordinary body text number 3', problem: '标点不对' }] }]], ...REVIEW.slice(0)]
+  const chiefTurns = [[['compare_page', { n: 1 }]], [['view_render', {}]], [['dispatch', { tasks: [{ start: 'This is ordinary body text number 3', problem: '少了一个词' }, { start: 'This is ordinary body text number 3', problem: '标点不对' }] }]], ...REVIEW.slice(0)]
   const fixTurns = [[['edit', { path: /fix-\d+\.md/.exec(words)?.[0], edits: [{ oldText: 'in enuogh words', newText: 'in enough words' }] }]], [['check', {}]], goal]
   const script = role === 'table' ? tableTurns : role === 'chief' ? chiefTurns : role === 'fix' ? fixTurns : REVIEW
   if (role === 'fix' && !called.length) { seen.fixed++; assert(/少了一个词[\s\S]*标点不对/.test(words), '落在同一段的两个问题交给同一个人') }
@@ -83,6 +84,8 @@ try {
   assert(seen.render.some(([r]) => r === 'table') && seen.render.some(([r]) => r === 'chief'), '单表和总控都看得到排出来的样子')
   assert(seen.most >= 2, '超过一屏的切成几张')
   assert.equal(seen.fixed, 1, '只派了一个人')
+  assert(seen.page?.shots.length >= 2 && /第 1 张图是原页第 1 页/.test(seen.page.said) && seen.page.said.includes('Table 2. Firms by region'), '终审逐页对照：原页、成品、源码一次给齐')
+  seen.page.shots.forEach((url, i) => writeFileSync(join(D, `page-${i}.jpg`), Buffer.from(url.split(',')[1], 'base64')))
   writeFileSync(join(D, 'original.jpg'), Buffer.from(seen.original[0].split(',')[1], 'base64'))
   seen.render.forEach(([r, url], i) => writeFileSync(join(D, `render-${i}-${r}.jpg`), Buffer.from(url.split(',')[1], 'base64')))
   const rule = page.locator('.reading .yi-table tr.yi-rule')

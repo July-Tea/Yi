@@ -18,7 +18,7 @@ import { checkReply, formatProblems, gate, localGate, splitParts } from './check
 import { dispatchTool, tableRange, swapRange, type Fix } from './dispatch'
 import { describeEdges, handoverTool, receivePrompt, takeHandover, type Passed } from './handover'
 import { FINAL_GOAL, FINAL_SYSTEM, FIX_SYSTEM, PART_SYSTEM, TABLE_SYSTEM } from './prompt'
-import { imagesReply, originalTool, renderTool, type Render } from './look'
+import { comparePageTool, imagesReply, originalTool, renderTool, type Render } from './look'
 import type { AgentTool, Runner } from './run'
 
 const log = logger('agent')
@@ -51,6 +51,8 @@ export interface ReviewOptions {
   render?: Render
   /** 每张表的依据：在原页哪里、独立抄录的一份 */
   tables?: (markdown: string) => Promise<TableEvidence[]>
+  /** 每一页的文字（扫描件是空的）：终审逐页对照时，用来找这一页对应哪几段 */
+  pageTexts?: string[]
   /** 反向查漏：原页上有、稿子里找不到的文字 */
   missing?: (markdown: string) => Missing[]
   /** PDF 文字层全文：照原页改对的字词和数字，在这里查得到就不算编造 */
@@ -217,6 +219,7 @@ export function describeStep(tool?: string, args?: unknown): string {
   if (tool === 'edit') return `修改 ${a.edits?.length ?? 1} 处`
   if (tool === 'find_page') return '查找对应页码'
   if (tool === 'view_page') return `查看第 ${a.n} 页`
+  if (tool === 'compare_page') return `逐页对照：第 ${a.n} 页`
   if (tool === 'check') return '自检'
   if (tool === 'zoom_page') return `放大第 ${a.n} 页`
   if (tool === 'view_original') return '看原页上的表格'
@@ -470,7 +473,7 @@ export async function reviewWithAgents(markdown: string, opt: ReviewOptions): Pr
     name: 'full.md', label: '终审', system: FINAL_SYSTEM, prompt: FINAL_GOAL + hints, before: start, readable: ['raw.md'], maxTurns: 60, layout: true, goal: true,
     problems: whole,
     remind: (current) => [...doubts(current), ...describeMissing(opt.missing?.(current) ?? []).map((m) => '原页有、稿子里没找到。' + m)].slice(0, 60),
-    toolsFor: (draft) => [dispatchTool({
+    toolsFor: (draft) => [...(opt.render && opt.pageTexts?.length ? [comparePageTool(draft, { texts: opt.pageTexts, image: (n) => opt.pdf.image(n), render: opt.render })] : []), dispatchTool({
       file: draft, history: fixed,
       run: async (piece, order, current) => {
         const n = ++jobs

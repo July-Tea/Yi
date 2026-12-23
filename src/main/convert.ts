@@ -597,6 +597,7 @@ async function agentReview(id: string, markdown: string, raw: string, conf: Retu
       tables,
       missing: (md) => findMissing(md, texts),
       witness: texts.join('\n'),
+      pageTexts: texts,
       layoutHints: async (md) => {
         const list = await findAbreast(splitParagraphs(md), finder, {
           ratio: (path) => /^(?:\.\/)?(?:assets\/)?[^/\\]+$/.test(path) ? readFile(join(folder, path)).then(ratioOf, () => null) : Promise.resolve(null),

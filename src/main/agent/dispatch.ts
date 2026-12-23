@@ -93,7 +93,8 @@ export function dispatchTool({ file, history, run }: Desk): AgentTool {
       let next = 0
       await Promise.all(Array.from({ length: Math.min(PARALLEL, jobs.length) }, async () => {
         while (next < jobs.length) {
-          const job = jobs[next++]
+          const at = next++
+          const job = jobs[at]
           const own = blocks.slice(job.range[0], job.range[1] + 1)
           const piece = own.join('\n\n') + '\n'
           // 这一处以前派过：把来龙去脉带上，免得来回改
@@ -108,7 +109,7 @@ export function dispatchTool({ file, history, run }: Desk): AgentTool {
           const changed = splitParagraphs(after).join('\n\n') !== own.join('\n\n')
           if (changed) done.push({ piece, after })
           history.push({ text: after, problem: job.problems.join('；'), said: said.slice(0, 600) })
-          lines.push(`- 「${own.find((b) => !b.startsWith('<!--'))?.replace(/^[>*_#|\s]+/, '').slice(0, 40) ?? ''}」${job.problems.length > 1 ? `（${job.problems.length} 个问题合并处理）` : ''}：${changed ? '改了' : '没有改动'}。${said.slice(0, 600)}`)
+          lines[at] = `- 「${own.find((b) => !b.startsWith('<!--'))?.replace(/^[>*_#|\s]+/, '').slice(0, 40) ?? ''}」${job.problems.length > 1 ? `（${job.problems.length} 个问题合并处理）` : ''}：${changed ? '改了' : '没有改动'}。${said.slice(0, 600)}` // 按稿子里的先后汇报，不管谁先做完
         }
       }))
       let whole = current
@@ -118,7 +119,7 @@ export function dispatchTool({ file, history, run }: Desk): AgentTool {
         else whole = put
       }
       if (whole !== current) await writeFile(file, whole, 'utf8')
-      return said([...lines, ...refused.map((r) => '- ' + r)].join('\n') + '\n\n请用 view_render 和原页逐处验收。')
+      return said([...lines, ...refused.map((r) => '- ' + r)].join('\n') + '\n\n请对照原页逐处验收。')
     })
   }
 }

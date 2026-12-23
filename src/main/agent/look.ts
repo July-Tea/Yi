@@ -1,8 +1,10 @@
 /** 看图的工具：原页上的表格、稿子排出来的样子。都只看不改。 */
-import { readFile } from 'node:fs/promises'
+import { readFile, writeFile } from 'node:fs/promises'
+import { dirname, join } from 'node:path'
 import { groupsOf, isImage } from '@shared/columns'
 import type { PdfRect } from '@shared/pdf-location'
 import { splitParagraphs } from '@shared/paragraphs'
+import { matchPages } from '../page-match'
 import { findBlock } from './layout-tools'
 import type { AgentTool } from './run'
 
@@ -61,6 +63,56 @@ export function renderTool(file: string, render: Render): AgentTool {
       const end = screenEnd(blocks, from)
       const next = blocks.slice(end).find((b) => headOf(b))
       return imagesReply(await render(blocks.slice(from, end).join('\n\n') + '\n'), next ? `下一屏从「${headOf(next)}」开始。` : '已经到末尾。')
+    }
+  }
+}
+
+/** 一页最多排几屏；再多的让它用 view_render 接着看 */
+const SCREENS = 3
+const ranges = (rows: number[]) => rows.reduce<number[][]>((out, r) => { const last = out.at(-1); if (last && r === last[1] + 1) last[1] = r; else out.push([r, r]); return out }, []).map(([a, b]) => (a === b ? `${a + 1}` : `${a + 1}–${b + 1}`)).join('、')
+
+export interface ComparePages {
+  /** 每一页的文字，用来找对应的段落 */
+  texts: string[]
+  image(n: number): Promise<string>
+  render: Render
+}
+
+/** 终审逐页用的：原页、这一页的内容排出来的样子、源码，一次都给它。 */
+export function comparePageTool(file: string, { texts, image, render }: ComparePages): AgentTool {
+  const total = texts.length
+  // 看过哪些页记在工作副本旁边：断开后接着做、对话压缩之后都还知道看到哪了
+  const log = join(dirname(file), 'pages.json')
+  return {
+    name: 'compare_page',
+    label: '逐页对照',
+    description: `对照 PDF 的某一页（1–${total}）：先给原页截图，再给稿子里对应的内容排出来的样子和源码。改过之后再调用一次同一页，看到的就是改后的样子。看不清用 zoom_page 放大。`,
+    parameters: { type: 'object', properties: { n: { type: 'integer' } }, required: ['n'] },
+    execute: async (_id, params) => {
+      const n = Number((params as { n?: unknown }).n)
+      if (!Number.isInteger(n) || n < 1 || n > total) throw new Error(`页码应在 1–${total}`)
+      const markdown = await readFile(file, 'utf8')
+      const blocks = splitParagraphs(markdown)
+      const { rows, guessed } = matchPages(markdown, texts)[n - 1]
+      const mine = rows.map((i) => blocks[i])
+      const shots: string[] = []
+      let shown = 0
+      for (let k = 0; k < SCREENS && shown < mine.length; k++) {
+        const end = screenEnd(mine, shown)
+        shots.push(...await render(mine.slice(shown, end).join('\n\n') + '\n'))
+        shown = end
+      }
+      const before: Record<string, number> = await readFile(log, 'utf8').then(JSON.parse).catch(() => ({}))
+      const times: Record<string, number> = { ...before, [n]: (before[n] ?? 0) + 1 }
+      await writeFile(log, JSON.stringify(times))
+      const left = Array.from({ length: total }, (_, i) => i).filter((i) => !times[i + 1])
+      return imagesReply([await image(n), ...shots], [
+        `第 1 张图是原页第 ${n} 页，${shots.length ? `后面 ${shots.length} 张是稿子里对应的内容排出来的样子` : '稿子里没有找到对应的内容：可能是封面、目录这类不留的，也可能整页漏了，看原页定'}。`,
+        guessed ? '这一页没有文字层，对应的段落是按篇幅估的，可能偏前或偏后；对不上时用 view_render 往前后找。' : '跨页的段落、图表会带上另一页的部分；段落归页是程序对出来的，个别可能归错，原页上有、这里没有的，先用 read 在 full.md 里找，确实没有才是漏了。',
+        shown < mine.length ? `内容太多没排完，用 view_render 从「${headOf(mine[shown])}」接着看。` : '',
+        mine.length ? `对应的源码（第 ${ranges(rows)} 段）：\n\n${mine.join('\n\n')}` : '',
+        left.length ? `还没看过的页：${ranges(left)}` : `${total} 页都看过了。看过不止一次的有 ${Object.values(times).filter((k) => k > 1).length} 页。`
+      ].filter(Boolean).join('\n\n'))
     }
   }
 }

@@ -23,7 +23,7 @@ const context: Context = BACKGROUND_CONTEXT
 const AGAIN = '接续上次已保存的工作，检查现有稿子和任务状态后继续。'
 const CUSTOM = 'yi.extension-entry'
 /** 断在半路也能放心重跑的工具：只看不改 */
-const READS = new Set(['read', 'view_page', 'zoom_page', 'view_original', 'view_render', 'find_page', 'find_figure', 'find_breaks', 'list_images', 'view_image', 'read_marks', 'read_notes', 'check', 'get_goal'])
+const READS = new Set(['read', 'view_page', 'zoom_page', 'view_original', 'view_render', 'compare_page', 'find_page', 'find_figure', 'find_breaks', 'list_images', 'view_image', 'read_marks', 'read_notes', 'check', 'get_goal'])
 
 export type RunEvent =
   | { type: 'turn_start' }
