@@ -2,6 +2,7 @@
 export function documentOwnsKeys(): boolean {
   // 选区代理（textarea[data-selection]）就是文档本身
   if (document.activeElement?.matches('input, select, textarea:not([data-selection])')) return false
+  if (document.activeElement?.closest('[data-note-page]')) return false // 笔记有自己的撤销和全选
   return !document.querySelector('[role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"]')
 }
 

@@ -56,14 +56,15 @@ watch()
 const wait = (n = 300) => page.waitForTimeout(n)
 process.on('uncaughtException', async (e) => { console.error(e); await page.screenshot({ path: join(data, 'failed.png') }).catch(() => {}); console.error('现场', join(data, 'failed.png')); await app.close(); process.exit(1) })
 const read = () => page.evaluate(() => window.yi.library.read('doc1', 'in.md'))
-const panel = () => page.locator('aside[aria-label="Agent 对话"]')
+const panel = () => page.locator('aside[aria-label="右侧面板"]')
 const prefs = () => JSON.parse(readFileSync(join(data, 'preferences.json'), 'utf8'))
 const openDoc = async (name) => { await page.click(`[data-sidebar="menu-button"]:has-text("${name}")`); await page.waitForSelector('role=tab[name="编辑"]'); await page.click('role=tab[name="编辑"]') }
 // 面板是懒加载的，打开文档后先等一会儿；确实没开（上次是收起的）才点按钮
 const ensurePanel = async () => {
   const shown = await panel().waitFor({ timeout: 2500 }).then(() => true, () => false)
-  if (!shown) await page.locator('button[aria-label="Agent 对话"]').click()
+  if (!shown) await page.locator('button[aria-label="右侧面板"]').click()
   await panel().waitFor()
+  await panel().getByRole('tab', { name: '修改' }).click()
 }
 
 await openDoc('Probe')
@@ -104,7 +105,7 @@ if ((await pin.getAttribute('aria-pressed')) !== 'true') await pin.click() // �
 await wait(400)
 const geo = await page.evaluate(() => {
   const box = (el) => { const r = el.getBoundingClientRect(); return { l: r.left, t: r.top, r: r.right, b: r.bottom } }
-  return { win: { w: innerWidth, h: innerHeight }, btn: box(document.querySelector('button[aria-label="Agent 对话"]')), panel: box(document.querySelector('aside[aria-label="Agent 对话"]')), header: box(document.querySelector('header')), paper: box(document.querySelector('.yi-paper')), outline: [...document.querySelectorAll('nav, [data-outline]')].map(box) }
+  return { win: { w: innerWidth, h: innerHeight }, btn: box(document.querySelector('button[aria-label="右侧面板"]')), panel: box(document.querySelector('aside[aria-label="右侧面板"]')), header: box(document.querySelector('header')), paper: box(document.querySelector('.yi-paper')), outline: [...document.querySelectorAll('nav, [data-outline]')].map(box) }
 })
 assert.ok(geo.btn.t >= geo.header.t && geo.btn.b <= geo.header.b, '按钮在顶部栏里')
 assert.ok(geo.win.w - geo.btn.r < 24, `按钮在右上角：距右边 ${geo.win.w - geo.btn.r}px`)
@@ -127,7 +128,7 @@ await page.mouse.up()
 await page.waitForFunction((width) => Number(localStorage.getItem('yi.chat.width')) > width + 40, originalWidth)
 const resizedWidth = (await panel().boundingBox()).width
 assert.ok(resizedWidth > originalWidth + 40, '拖动分隔线会加宽 Agent 侧栏')
-const chatToggle = page.getByRole('button', { name: 'Agent 对话' })
+const chatToggle = page.getByRole('button', { name: '右侧面板' })
 await chatToggle.click()
 await panel().waitFor({ state: 'hidden' })
 await chatToggle.click()
@@ -140,7 +141,7 @@ await chatToggle.click()
 await panel().waitFor(); await wait(400)
 assert.ok(Math.abs((await panel().boundingBox()).width - resizedWidth) <= 1, '收起停稳后再打开会恢复宽度')
 // 开合时正文宽度连续变化（文字跟着换行），不是一步跳到最终排版；停稳后不留痕迹
-for (const name of ['Agent 对话', '目录', '收起侧边栏（⌘B）', '展开侧边栏（⌘B）', 'Agent 对话', '目录']) {
+for (const name of ['右侧面板', '目录', '收起侧边栏（⌘B）', '展开侧边栏（⌘B）', '右侧面板', '目录']) {
   const widths = await page.evaluate(async (label) => {
     const body = document.querySelector('[data-doc-body]'), out = [body.getBoundingClientRect().width]
     document.querySelector(`button[aria-label="${label}"]:not([inert] *)`).click()
@@ -392,7 +393,7 @@ await panel().locator('.katex').waitFor()
 await panel().locator('pre code').filter({ hasText: '表格源码示例' }).waitFor()
 assert.equal(await panel().locator('table').count(), 4, '回复渲染 Markdown、HTML、围栏 HTML 和宽表格')
 const wide = panel().locator('table').filter({ hasText: '指标 9' })
-assert.ok(await wide.evaluate((table) => table.scrollWidth > table.clientWidth), '宽表格在自身容器中横滚')
+assert.ok(await wide.evaluate((table) => { const box = table.closest('.yi-table'); return box.scrollWidth > box.clientWidth }), '宽表格在自身容器中横滚')
 assert.ok(await panel().evaluate((el) => el.scrollWidth <= el.clientWidth), '宽表格不会撑宽侧栏')
 const proposal = panel().getByRole('region', { name: '建议改动' }).last()
 await proposal.getByRole('button', { name: /查看改动/ }).click()

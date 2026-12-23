@@ -18,6 +18,8 @@ import { chooseFolder } from './filing'
 import { Llm, configured } from './llm'
 import { localizeImageLinks } from './markup'
 import { PdfPages } from './pdfpages'
+import { splitParagraphs } from '@shared/paragraphs'
+import { describeAbreast, findAbreast, ratioOf } from './abreast'
 import { PageFinder, needsRestore, residueLines, restoreFigures } from './figures'
 import { locate, stillThere } from './unresolved'
 import type { AgentStat, Pending } from './agent/review'
@@ -29,6 +31,7 @@ import { clearChunkCache, extractWithMarker, hasLlama, needsLlama, resolveBinary
 import { stitch } from './stitch'
 import { tidy } from './tidy'
 import { extractCard } from './title'
+import { checkTables, markLooks } from './table-check'
 import { verify } from './verify'
 import { docLogger } from './doclog'
 import { ms } from './log'
@@ -357,9 +360,16 @@ async function runClean(job: ConvertJob): Promise<boolean> {
 
     // 没能确认的地方先存下来；复核会接着处理，处理完仍在的留给用户
     let questions = stillThere(ctx.result, cleaner.unresolved)
-    if (questions.length) {
+    if (questions.length || /^\s*\|/m.test(ctx.result)) {
       const pdf = await original.get()
-      if (pdf) questions = await locate(ctx.result, questions, pdf.finder).catch(() => questions)
+      if (pdf) {
+        const odd = await checkTables(ctx.result, pdf.finder).catch(() => [])
+        const ruled = await markLooks(ctx.result, pdf.finder, { verticals: (n) => pdf.pages.verticals(n), bold: (n) => pdf.pages.bold(n) }).catch(() => null)
+        if (ruled?.marked) ctx.result = ruled.markdown
+        dlog.info(`表格对照原页：${odd.length} 处对不上，${ruled?.marked ?? 0} 张标了画线或粗体`)
+        questions = mergeQuestions(questions, odd)
+        questions = await locate(ctx.result, questions, pdf.finder).catch(() => questions)
+      }
     }
     await saveQuestions(id, questions)
     dlog.info(`整理留下 ${questions.length} 处待确认`)
@@ -538,6 +548,7 @@ async function agentReview(id: string, markdown: string, raw: string, conf: Retu
     // Agent 依赖很重，第一次复核时才加载，不拖慢启动
     const [{ reviewWithAgents }, { runReviewWorkflow }] = await Promise.all([import('./agent/review'), import('./agent/workflow')])
     const folder = await docPath(id)
+    const finder = new PageFinder({ pages: pages.pages, layout: (n) => pages!.layout(n).catch(() => ({ width: 0, height: 0, runs: [] })) })
     const reviewed = await reviewWithAgents(markdown, {
       conf,
       strictCompletion: true,
@@ -548,14 +559,24 @@ async function agentReview(id: string, markdown: string, raw: string, conf: Retu
       signal,
       resume,
       preferences: await preferencePrompt(),
+      layoutHints: async (md) => {
+        const list = await findAbreast(splitParagraphs(md), finder, {
+          ratio: (path) => /^(?:\.\/)?(?:assets\/)?[^/\\]+$/.test(path) ? readFile(join(folder, path)).then(ratioOf, () => null) : Promise.resolve(null),
+          region: async (n, rect) => { const png = await pages!.crop(n, rect); return png && ratioOf(png) }
+        })
+        dlog.info(`版面比对：${list.length} 处像是并排的`)
+        return describeAbreast(list)
+      },
       onProgress: (current, total, agents) => emit({ id, stage: 'reviewing', message: 'Agent 正在复核', current, total, agents, reviewOnly })
     })
     const failed = reviewed.agents.filter((x) => x.failed).length
     dlog.info(`Agent 复核 ${ms(t)}ms：${reviewed.agents.length} 个，采纳 ${reviewed.agents.filter((x) => x.accepted).length} 个，失败 ${failed} 个`)
     // 重新复核时，整理阶段留下的只要还在稿子里就保留；补跑时上次复核的也保留
     const before = (await readQuestions(id)).filter((q) => q.from === 'clean' ? reviewed.markdown.includes(q.where) : resume)
-    const all = mergeQuestions(before, reviewed.questions)
-    const finder = new PageFinder({ pages: pages.pages, layout: (n) => pages!.layout(n).catch(() => ({ width: 0, height: 0, runs: [] })) })
+    // 旧稿没有画线和粗体的标记，借复核这一趟补上
+    const looks = await markLooks(reviewed.markdown, finder, { verticals: (n) => pages!.verticals(n), bold: (n) => pages!.bold(n) }).catch(() => null)
+    if (looks?.marked) reviewed.markdown = looks.markdown
+    const all = mergeQuestions(before, reviewed.questions, await checkTables(reviewed.markdown, finder).catch(() => []))
     const questions = await locate(reviewed.markdown, all, finder).catch(() => all)
     dlog.info(`复核留下 ${questions.length} 处疑问`)
     return { markdown: reviewed.markdown, review: reviewed.agents as AgentStat[] | { skipped: string }, incomplete: failed > 0, reason: reviewed.agents.find((x) => x.failed)?.stopped, pending: reviewed.pending as Pending | null | undefined, questions: questions as ReviewQuestion[] | undefined }

@@ -3,10 +3,13 @@ import { app, BrowserWindow, dialog, ipcMain, nativeTheme, net, protocol, shell 
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
-import type { ChatEvent, ChatRequest, ConvertEvent, ExportKind, MarkerEvent, Settings, StoredChatMessage, TranslateEvent } from '@shared/types'
+import type { ChatEvent, ChatMode, ChatRequest, ConvertEvent, ExportKind, LibraryState, MarkEvent, MarkerEvent, Settings, StoredChatMessage, TranslateEvent } from '@shared/types'
 import * as convert from './convert'
 import * as translator from './translator'
-import { searchLibrary } from './search'
+import { changeMarks, listMarks, noteVersions, readNotes, writeNotes } from './marks'
+import type { MarkOp } from '@shared/marks'
+import { refigure } from './refigure'
+import { searchLibrary, warmSearch } from './search'
 import type { LibraryQuery } from '@shared/library-search'
 import { defaultName, exportAll, exportText, exportTo } from './export'
 import { atomicWrite, createFolder, docPath, importMarkdownFile, listDocs, moveDoc, moveFolder, removeFolder, renameDoc, renameFolder, trashDoc } from './library'
@@ -21,6 +24,8 @@ import { deletePreference, editPreference, listPreferences, rememberPreference }
 try { require('node:module').enableCompileCache?.(join(app.getPath('userData'), 'v8-cache')) } catch { /* 没有缓存也能跑 */ }
 app.setName('Yi')
 const log = logger('app')
+/** 窗口还没建好就先把文档列表读出来，页面第一次来要时直接给 */
+let firstList: Promise<LibraryState | null> | null = listDocs(() => false).catch(() => null)
 const ipcLog = logger('ipc')
 protocol.registerSchemesAsPrivileged([{ scheme: 'yi-asset', privileges: { standard: true, secure: true, supportFetchAPI: true } }])
 
@@ -103,7 +108,11 @@ let chat: typeof import('./agent/chat') | null = null
 const loadChat = async () => (chat ??= await import('./agent/chat'))
 let chatRecovery: Promise<void> | undefined
 
-const chatDeps = { busy: (id: string) => convert.isActive(id) || translator.isTranslating(id), emit: (event: ChatEvent) => BrowserWindow.getAllWindows().forEach((w) => w.webContents.send('chat:event', event)) }
+const chatDeps = {
+  busy: (id: string) => convert.isActive(id) || translator.isTranslating(id),
+  emit: (event: ChatEvent) => BrowserWindow.getAllWindows().forEach((w) => w.webContents.send('chat:event', event)),
+  emitMark: (event: MarkEvent) => BrowserWindow.getAllWindows().forEach((w) => w.webContents.send('marks:event', event))
+}
 
 const emitTranslate = (event: TranslateEvent) =>
   BrowserWindow.getAllWindows().forEach((w) => w.webContents.send('translate:event', event))
@@ -112,8 +121,8 @@ const emitTranslate = (event: TranslateEvent) =>
 function handle(channel: string, fn: (event: Electron.IpcMainInvokeEvent, ...args: any[]) => unknown) {
   ipcMain.handle(channel, async (event, ...args) => {
     const t = performance.now()
-    // 设置、对话、偏好与查找词不进日志
-    const privateChannel = channel.startsWith('chat:') || channel.startsWith('memory:') || channel.startsWith('locationOcr:') || channel.startsWith('search:')
+    // 设置、对话、偏好、批注、笔记与查找词不进日志
+    const privateChannel = /^(?:chat|memory|locationOcr|search|marks|notes|figures):/.test(channel)
     const shown = channel === 'settings:set' || privateChannel ? `<${channel}>` : summarize(args)
     try {
       const result = await fn(event, ...args)
@@ -156,19 +165,27 @@ function registerIpc() {
     packaged: app.isPackaged
   }))
   handle('app:reveal', (_e, what: 'log' | 'config') => (what === 'log' ? shell.showItemInFolder(logPath()) : shell.openPath(app.getPath('userData'))))
-  handle('chat:send', async (_e, id: string, req: ChatRequest) => (await loadChat()).send(id, req, chatDeps))
-  handle('chat:active', async (_e, id: string) => { await chatRecovery; return chat?.isActive(id) ?? false })
+  handle('chat:send', async (_e, id: string, req: ChatRequest, mode?: ChatMode) => (await loadChat()).send(id, req, chatDeps, mode))
+  handle('chat:active', async (_e, id: string, mode?: ChatMode) => { await chatRecovery; return chat?.isActive(id, mode ?? 'edit') ?? false })
   handle('chat:recovered', async (_e, id: string) => { await chatRecovery; return (await loadChat()).recovered(id) })
   handle('chat:acknowledge', async (_e, id: string) => (await loadChat()).acknowledge(id))
-  handle('chat:cancel', (_e, id: string) => chat?.cancel(id))
-  handle('chat:reset', (_e, id: string) => chat?.reset(id))
+  handle('chat:cancel', (_e, id: string, mode?: ChatMode) => chat?.cancel(id, mode))
+  handle('chat:reset', async (_e, id: string, mode?: ChatMode) => (await loadChat()).reset(id, mode))
+  handle('chat:dropCaptures', async (_e, id: string, files: string[]) => (await loadChat()).dropCaptures(id, files))
   handle('chat:questions', (_e, id: string) => convert.readQuestions(id))
   handle('chat:dismissQuestion', (_e, id: string, index?: number) => convert.dismissQuestion(id, index))
-  handle('chat:history', async (_e, id: string) => (await loadChat()).history(id))
-  handle('chat:save', async (_e, id: string, messages: StoredChatMessage[]) => (await loadChat()).saveHistory(id, messages))
+  handle('chat:history', async (_e, id: string, mode?: ChatMode) => (await loadChat()).history(id, mode))
+  handle('chat:save', async (_e, id: string, messages: StoredChatMessage[], mode?: ChatMode) => (await loadChat()).saveHistory(id, messages, mode))
   handle('chat:adopt', async (_e, id: string, before: string, after: string) => (await loadChat()).adopt(id, before, after))
   handle('chat:changes', async (_e, id: string, text: string) => (await loadChat()).changes(id, text))
   handle('chat:learn', async (_e, id: string, text: string) => (await loadChat()).learn(id, text, { busy: (d) => convert.isActive(d) || translator.isTranslating(d) }))
+  handle('marks:list', (_e, id: string) => listMarks(id))
+  handle('marks:change', async (_e, id: string, op: MarkOp) => { await changeMarks(id, op) })
+  handle('marks:ask', async (_e, id: string, mark: string, text: string) => (await loadChat()).reply(id, mark, text, chatDeps))
+  handle('marks:stop', (_e, id: string, mark: string) => chat?.stopReply(id, mark))
+  handle('notes:read', (_e, id: string) => readNotes(id))
+  handle('notes:write', (_e, id: string, text: string, fresh?: boolean) => writeNotes(id, text, !!fresh))
+  handle('notes:versions', (_e, id: string) => noteVersions(id))
   handle('images:edit', async (_e, id: string, file: string, op: unknown) => applyImage(await docPath(id), file, op, imageEngine))
   handle('images:restore', async (_e, id: string, backup: string) => restoreImage(await docPath(id), backup, imageEngine))
   // 右键「复制图片」：由浏览器复制指针下已经显示出来的那张，不接收路径
@@ -203,8 +220,16 @@ function registerIpc() {
   })
   handle('export:reveal', () => { if (exported) shell.showItemInFolder(exported) })
 
+  handle('figures:restore', (_e, id: string, text: string) => refigure(id, text))
+  handle('search:warm', (_e, docs: { id: string; file: string }[]) => warmSearch(docs))
   handle('search:library', (_e, docs: { id: string; file: string }[], query: LibraryQuery) => searchLibrary(docs, query))
-  handle('library:list', () => listDocs(convert.isActive, translator.isTranslating))
+  handle('library:list', async () => {
+    const early = firstList
+    firstList = null
+    const list = await early
+    // 有没做完的转换或复核时状态马上会变，重新读
+    return list && !list.docs.some((d) => d.stage === 'failed' || d.reviewIncomplete) ? list : listDocs(convert.isActive, translator.isTranslating)
+  })
   handle('library:read', async (_e, id: string, file: string) => readFile(await docPath(id, file), 'utf8'))
   handle('library:readPdf', async (_e, id: string) => readFile(await docPath(id, '00_original.pdf')))
   handle('library:write', async (_e, id: string, file: string, content: string) =>

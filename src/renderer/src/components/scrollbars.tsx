@@ -31,7 +31,7 @@ export function Scrollbars() {
       let grab: { at: number; scroll: number; ratio: number } | null = null
 
       const place = () => {
-        if (!target?.isConnected || !canScroll(target, axis)) return void (thumb.style.display = 'none')
+        if (!target?.isConnected || !canScroll(target, axis) || target.closest('[inert]')) /* inert：被别的页面盖着 */ return void (thumb.style.display = 'none')
         const box = target.getBoundingClientRect()
         const y = axis === 'y'
         const view = y ? target.clientHeight : target.clientWidth

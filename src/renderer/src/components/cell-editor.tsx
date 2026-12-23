@@ -26,12 +26,14 @@ function onEdgeLine(el: HTMLElement, first: boolean): boolean {
 }
 
 /** 表格里正在编辑的那一格：直接长在原来的格子里，其余格子照常渲染。 */
-export function CellEditor({ text, caret, width, onChange, onMove }: {
+export function CellEditor({ text, caret, width, columns, onChange, onMove }: {
   text: string
   /** -1 为末尾 */
   caret: number
   /** 原内容的宽度，保持列宽不变 */
   width?: number
+  /** 各格原来的宽度，键是 data-cell */
+  columns?: Record<string, string>
   onChange(value: string, caretBefore: number): void
   onMove(move: CellMove, from: HTMLElement): void
 }) {
@@ -39,11 +41,14 @@ export function CellEditor({ text, caret, width, onChange, onMove }: {
   const before = useRef(0)
   useLayoutEffect(() => {
     const el = box.current!
+    const cells = [...(el.closest('table')?.querySelectorAll<HTMLElement>('[data-cell]') ?? [])]
+    for (const c of cells) c.style.minWidth = columns?.[c.dataset.cell!] ?? ''
     el.textContent = text
     el.focus({ preventScroll: true })
     const node = el.firstChild
     if (node) window.getSelection()?.collapse(node, caret < 0 ? text.length : Math.min(caret, text.length))
     el.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+    return () => { for (const c of cells) c.style.minWidth = '' }
   }, [])
   const emit = () => onChange(read(box.current!), before.current)
 

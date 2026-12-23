@@ -5,6 +5,7 @@
  * 两者的结果既给 Agent 的 check 工具看，也决定最后是否退回改前版本。
  */
 import { splitParagraphs } from '@shared/paragraphs'
+import { groupsOf, markerOf } from '@shared/columns'
 import { directoryRanges, stripDirectory, tokens, verify } from '../verify'
 
 const imagesOf = (md: string) => [...md.matchAll(/!\[[^\]]*\]\(([^)\s]+)\)/g)].map((m) => m[1])
@@ -119,6 +120,10 @@ export function formatProblems(md: string, raw: string): string[] {
   if (headings(/^#{1,6}[ \t]+(?:Keywords?|关键词)\s*$/i) > 1) problems.push('关键词出现多次，只保留一份')
   const directories = directoryRanges(md)
   if (directories.length) problems.push(`还有目录类内容，连标题和条目整段删除：${directories.map((d) => `第 ${d.from + 1}–${d.to} 行「${d.title}」`).join('、')}`)
+  const blocks = splitParagraphs(md)
+  const paired = new Set(groupsOf(blocks).flatMap((g) => Array.from({ length: g.close - g.open + 1 }, (_, k) => g.open + k)))
+  const stray = blocks.filter((b, i) => markerOf(b) && !paired.has(i)).length
+  if (stray) problems.push(`有 ${stray} 个并排标记没有配成套（columns 开头、column 分栏、/columns 结尾）：补齐，或把多余的删掉`)
   const prose = proseInMath(md)
   if (prose.length) problems.push(`有 ${prose.length} 处公式里夹着说明文字（\\text{…} 过长，行内公式不能换行，会撑宽页面）：把说明文字拆到公式外，写成「$公式$: 说明文字」，说明文字里的符号单独用 $…$。位置：${prose.slice(0, 5).map((x) => `第 ${x.line} 行「${x.head}…」`).join('、')}`)
   const contacts = splitParagraphs(md).filter(isContact).length + front.split('\n').filter((l) => /[\w.+-]+@[\w-]+\.\w+/.test(l)).length

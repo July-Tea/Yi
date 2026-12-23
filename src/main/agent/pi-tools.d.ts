@@ -5,3 +5,6 @@ declare module 'pi-tools/read.js' {
 declare module 'pi-tools/edit.js' {
   export function createEditTool(cwd: string): import('@earendil-works/pi-agent-core').AgentTool
 }
+declare module 'pi-tools/file-mutation-queue.js' {
+  export function withFileMutationQueue<T>(filePath: string, fn: () => Promise<T>): Promise<T>
+}

@@ -1,4 +1,6 @@
 /** Markdown 按空行分段（围栏代码、独立公式、HTML 表格和 SVG 内部的空行不拆分）。 */
+import { markerOf } from './columns'
+
 const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 
 const oddMath = (s: string) => (s.split('$$').length - 1) % 2 === 1
@@ -45,7 +47,12 @@ export function splitParagraphs(text: string): string[] {
         else if (!tag.endsWith('/>')) svgDepth++
       }
     }
-    if (!stripped && !(fence || i < mathTo || tableDepth || svgDepth)) {
+    // 并排的标记总是自成一段，紧挨着正文写也一样
+    if (!fence && i > mathTo && !tableDepth && !svgDepth && stripped.startsWith('<!--') && markerOf(line)) {
+      if (current.length) blocks.push(current.join('\n').trim())
+      current = []
+      blocks.push(stripped)
+    } else if (!stripped && !(fence || i < mathTo || tableDepth || svgDepth)) {
       if (current.length) {
         blocks.push(current.join('\n').trim())
         current = []

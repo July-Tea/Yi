@@ -16,6 +16,8 @@ import { scrollToLocation } from '@/lib/location-scroll'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 
 pdfjs.GlobalWorkerOptions.workerSrc = workerUrl
+// 线程只起一次，几篇 PDF 共用；这个文件空闲时就预先加载，点开原文页不必再等它
+const viewerOptions = { ...pdfOptions, worker: new pdfjs.PDFWorker() }
 
 const MIN = 0.3
 const MAX = 5
@@ -287,7 +289,7 @@ export function PdfViewer({ docId, onPdf, onLocation, destination }: {
             <div ref={stage} className="w-max min-w-full">
             <Document
               file={file}
-              options={pdfOptions}
+              options={viewerOptions}
               suspense={false}
               loading={<div className="space-y-3 p-8"><Skeleton className="h-6 w-1/2" /><Skeleton className="h-4 w-full" /></div>}
               error={<p className="text-muted-foreground p-8 text-sm">这个 PDF 无法显示。</p>}

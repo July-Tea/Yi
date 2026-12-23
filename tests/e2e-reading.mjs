@@ -141,11 +141,11 @@ assert.match(await page.locator('[data-flash]').innerText(), /footnote body/, '�
 // ── 目录 ──
 await page.evaluate((s) => (document.querySelector(s).scrollTop = 0), PREVIEW)
 const current = () => toc.locator('[aria-current]').innerText().then((t) => t.trim())
-// 默认不占版面：右缘一排短横线，指上去展开
+// 默认不占版面：左缘一排短横线，指上去展开
 assert.equal(await toc.getByRole('button', { name: /^(?!打开目录$).+/ }).count(), 0)
 await shot('05-rail')
 const rail = await toc.locator('[aria-hidden]').boundingBox()
-assert(rail.x > (await page.evaluate(() => innerWidth)) - 60, '目录应在右侧')
+assert(Math.abs(rail.x - (await page.locator('.yi-paper').boundingBox()).x) < 12, '目录应在左侧')
 await page.mouse.move(rail.x + rail.width / 2, rail.y + rail.height / 2); await wait(400)
 assert.deepEqual((await toc.getByRole('button', { name: /^(?!打开目录$).+/ }).allInnerTexts()).map((t) => t.trim()), ['Reading Test Paper', 'Introduction', 'Method', 'Conclusion', 'References', '注释'])
 // 浮层不画滚动条：窗口压矮让它滚得起来，再滚一下
@@ -160,26 +160,26 @@ await wait(300)
 await page.mouse.move(rail.x + rail.width / 2, rail.y + rail.height / 2); await wait(400)
 await toc.getByText('Method').click(); await wait(600)
 assert.equal(await page.locator('h2[data-flash]').innerText(), 'Method', '点目录后标题点亮')
-// 点过条目后点浮层空白处、指针稍微出界、挪到窗口右缘，都不该收起
+// 点过条目后点浮层空白处、指针稍微出界、挪到左边侧栏一点点，都不该收起
 const pop = await toc.getByRole('button', { name: /^(?!打开目录$).+/ }).first().boundingBox()
 await page.mouse.click(pop.x + pop.width / 2, pop.y - 3); await wait(700)
 assert.equal(await toc.getByRole('button', { name: /^(?!打开目录$).+/ }).count(), 6, '点空白处不应收起')
-await page.mouse.move(pop.x - 30, pop.y + 20); await wait(700)
+await page.mouse.move(pop.x + pop.width + 30, pop.y + 20); await wait(700)
 assert.equal(await toc.getByRole('button', { name: /^(?!打开目录$).+/ }).count(), 6, '稍微出界不应收起')
-await page.mouse.move((await page.evaluate(() => innerWidth)) - 2, pop.y + 40); await wait(700)
-assert.equal(await toc.getByRole('button', { name: /^(?!打开目录$).+/ }).count(), 6, '挪到右缘不应收起')
+await page.mouse.move(pop.x - 30, pop.y + 40); await wait(700)
+assert.equal(await toc.getByRole('button', { name: /^(?!打开目录$).+/ }).count(), 6, '稍微挪到左边不应收起')
 assert.equal(await current(), 'Method', '当前章节应高亮')
 await shot('05-rail-open')
-await page.mouse.move(400, 400) // 停留 400ms 后开始收，再滑 200ms
+await page.mouse.move(1000, 400) // 停留 400ms 后开始收，再滑 200ms
 await toc.getByRole('button', { name: /^(?!打开目录$).+/ }).first().waitFor({ state: 'detached', timeout: 1500 })
 assert.equal(await toc.getByRole('button', { name: /^(?!打开目录$).+/ }).count(), 0, '移开后收起')
-// 顶栏最右的按钮把目录固定在右侧
+// 顶栏最右的按钮把目录固定在左侧
 const toggle = page.locator('button[aria-label="目录"]')
-assert((await toggle.boundingBox()).x > (await page.locator('button[aria-label="显示译文"]').boundingBox()).x, '目录按钮应在最右')
+assert((await toggle.boundingBox()).x > (await page.locator('button[aria-label="导出"]').boundingBox()).x, '目录按钮应在最右')
 await toggle.click(); await wait(500)
 assert.equal(await toc.getByRole('button', { name: /^(?!打开目录$).+/ }).count(), 6)
 const [panel, text] = [await toc.boundingBox(), await page.locator('.yi-paper').boundingBox()]
-assert(panel.x >= text.x + text.width - 1, '固定后正文让位')
+assert(panel.x + panel.width <= text.x + 1, '固定后正文让位')
 await shot('05-outline')
 
 // ── 记住阅读位置 ──
@@ -434,7 +434,7 @@ await page.mouse.move(5, 5); await wait(400)
 const gap = await page.evaluate((s) => {
   const tick = document.querySelector('nav[aria-label="目录"] [aria-hidden]').getBoundingClientRect()
   const p = document.querySelector(s + ' .reading p').getBoundingClientRect()
-  return tick.right - tick.width + 16 - p.right // 短横线左缘（去掉内边距）到正文右缘
+  return p.left - (tick.right - 12) // 短横线右缘（去掉内边距）到正文左缘
 }, PREVIEW)
 assert(gap >= 4, `短横线压到正文：${gap}`)
 await shot('19-narrow-rail')
@@ -454,6 +454,7 @@ await preview.locator('table caption').filter({ hasText: '围栏 HTML 表格' })
 await preview.locator('pre code').filter({ hasText: '普通代码示例' }).waitFor()
 
 // 长文后半段，缩放提交时指针下的同一行应留在原处。
+await page.waitForFunction(() => !document.querySelector('[data-sliding]'))
 const deepParagraph = preview.locator('.reading p').filter({ hasText: 'Paragraph 500 of this section' })
 await deepParagraph.scrollIntoViewIfNeeded()
 const lineY = () => deepParagraph.evaluate((p) => {
@@ -463,6 +464,12 @@ const lineY = () => deepParagraph.evaluate((p) => {
   const line = range.getBoundingClientRect()
   return line.top + line.height / 2
 })
+// 屏外段落滚过去才排版：等它在屏内停稳再量，被挤出去了就再滚过去
+for (let last = NaN, same = 0; same < 4; ) {
+  const y = await lineY()
+  if (y < 120 || y > 780) { await deepParagraph.scrollIntoViewIfNeeded(); same = 0 } else same = Math.abs(y - last) < 0.5 ? same + 1 : 0
+  last = y; await wait(80)
+}
 const yBefore = await lineY()
 await page.mouse.move((await deepParagraph.boundingBox()).x + 20, yBefore)
 await smart()

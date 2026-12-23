@@ -1,0 +1,125 @@
+/** 笔记：每篇文档一份 Markdown，用户和 AI 都能写。AI 改哪里由一段原样写出的文字认：换掉它，或插在它所在那一段的后面、前面；都不给就追加到末尾。 */
+export type NoteEdit = { type: 'append'; text: string } | { type: 'replace' | 'after' | 'before'; find: string; text: string }
+/** AI 正在写的一段，和要写到哪里 */
+export type NoteDraft = NoteEdit
+/** 用户在笔记页说话时眼前的笔记；from、to 是选区，相等就是光标，没点进去过就没有 */
+export interface NoteView { text: string; from?: number; to?: number }
+
+/** 笔记的一个历史版本：谁写成这样的、从什么时候起 */
+export interface NoteVersion { at: string; by: 'me' | 'ai'; text: string }
+
+const ME_MS = 10 * 60_000
+const AI_MS = 2 * 60_000
+const MAX_VERSIONS = 40
+const MAX_CHARS = 1_500_000
+/**
+ * 笔记从 before 变成 next 时，历史该怎么记；返回 null 表示还算在最后一版里，不用落盘。
+ * 最后一版的文字以「下一版开始前」的内容为准，所以连续打字时不必每次都写历史。
+ */
+export function nextVersions(list: NoteVersion[], before: string, next: string, by: NoteVersion['by'], now: number, fresh = false): NoteVersion[] | null {
+  if (before === next) return null
+  const last = list.at(-1)
+  const same = last && !fresh && last.by === by && now - Date.parse(last.at) < (by === 'me' ? ME_MS : AI_MS)
+  // 一下删掉大半：单独留一版，删错了能找回来
+  if (same && next.trim().length >= before.trim().length / 2) return null
+  const kept: NoteVersion[] = last ? [...list.slice(0, -1), { ...last, text: before }] : before.trim() ? [{ at: new Date(now).toISOString(), by: 'me', text: before }] : []
+  const out = [...kept.filter((v) => v.text.trim()), { at: new Date(now).toISOString(), by, text: next }].slice(-MAX_VERSIONS)
+  let size = out.reduce((n, v) => n + v.text.length, 0)
+  while (out.length > 2 && size > MAX_CHARS) size -= out.shift()!.text.length
+  return out
+}
+
+/** 在光标所在那一段后面插一段；没有光标就放末尾。返回新的全文和插入处的末尾。 */
+export function insertBlock(note: string, add: string, cursor?: number): { text: string; end: number } {
+  const block = add.trim()
+  const gap = cursor === undefined ? -1 : note.indexOf('\n\n', Math.min(cursor, note.length))
+  const head = (gap < 0 ? note : note.slice(0, gap)).trimEnd()
+  const tail = gap < 0 ? '' : note.slice(gap).trim()
+  const start = head ? head + '\n\n' : ''
+  return { text: start + block + '\n' + (tail ? '\n' + tail + '\n' : ''), end: start.length + block.length }
+}
+
+const CURSOR = '⟦光标⟧'
+const OPEN = '⟦选中⟧'
+const CLOSE = '⟦/选中⟧'
+/** 模型抄原文时可能把位置记号一起抄来 */
+const unmarked = (s: string) => s.replace(/⟦(?:光标|\/?选中)⟧/g, '')
+const AROUND = 6000
+/** 给模型看的笔记：光标、选区用记号标在原处；太长时只给那附近和各节标题。 */
+export function describeNote({ text, from, to }: NoteView): string {
+  if (!text.trim()) return '（笔记还是空的）'
+  const at = from === undefined ? undefined : Math.min(from, text.length)
+  const end = Math.min(to ?? at ?? text.length, text.length)
+  const [a, b] = text.length <= AROUND * 2 ? [0, text.length] : [Math.max(0, (at ?? text.length) - AROUND), Math.min(text.length, end + AROUND)]
+  const body = at === undefined ? text.slice(a, b)
+    : end > at ? text.slice(a, at) + OPEN + text.slice(at, end) + CLOSE + text.slice(end, b)
+    : text.slice(a, at) + CURSOR + text.slice(at, b)
+  if (!a && b === text.length) return body.trimEnd()
+  const heads = text.split('\n').filter((l) => /^#{1,6} /.test(l)).join('\n')
+  return `${heads ? `各节标题：\n${heads}\n\n` : ''}笔记很长，下面只是${at === undefined ? '末尾' : '用户所在处附近'}的一截，其余用 read_notes 看：\n${a ? '……' : ''}${body}${b < text.length ? '……' : ''}`
+}
+
+/** 原样找；找不到再放宽空白和换行。 */
+function locate(note: string, find: string): { from: number; to: number } | { error: string } {
+  const want = unmarked(find).trim()
+  if (!want) return { error: '要找的那段文字不能为空' }
+  let hits: { from: number; to: number }[] = []
+  for (let at = note.indexOf(want); at >= 0 && hits.length < 2; at = note.indexOf(want, at + 1)) hits.push({ from: at, to: at + want.length })
+  if (!hits.length) {
+    const loose = new RegExp(want.split(/\s+/).map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('\\s+'), 'g')
+    hits = [...note.matchAll(loose)].map((m) => ({ from: m.index, to: m.index + m[0].length }))
+  }
+  if (!hits.length) return { error: '笔记里没有这段文字，请先用 read_notes 看原文，再原样摘抄' }
+  return hits.length > 1 ? { error: '这段文字在笔记里不止一处，请连同前后多抄几个字' } : hits[0]
+}
+
+const LIST = /^\s*(?:[-*+]|\d+[.)])\s/
+/** 这一处所在的整段：代码块、公式块算一段，标题和列表项各算一段。 */
+function blockAt(note: string, from: number, to: number) {
+  for (const m of note.matchAll(/^(```|~~~|\$\$)[^\n]*\n[\s\S]*?^\1[^\n]*$/gm)) if (m.index < to && m.index + m[0].length > from) return { from: m.index, to: m.index + m[0].length, list: false }
+  const lineFrom = note.lastIndexOf('\n', from - 1) + 1
+  const lineEnd = (at: number) => { const n = note.indexOf('\n', at); return n < 0 ? note.length : n }
+  const first = note.slice(lineFrom, lineEnd(lineFrom))
+  const list = LIST.test(first)
+  if (list || /^#{1,6} /.test(first)) return { from: lineFrom, to: lineEnd(to), list }
+  const up = note.lastIndexOf('\n\n', from)
+  const down = note.indexOf('\n\n', to)
+  let start = up < 0 ? 0 : up + 2
+  while (start < lineFrom && /^#{1,6} /.test(note.slice(start))) start = lineEnd(start) + 1 // 紧挨着的标题不算进这一段
+  return { from: start, to: down < 0 ? note.trimEnd().length : down, list }
+}
+
+/** 一处改动落在笔记的哪里。改不成（找不到那段文字，或不止一处）时返回原因。 */
+export function placeEdit(note: string, edit: NoteEdit): { from: number; to: number; insert: string } | { error: string } {
+  const add = unmarked(edit.text).trim()
+  if (edit.type !== 'replace' && !add) return { error: '要写的内容是空的' }
+  if (edit.type === 'append') { const end = note.trimEnd().length; return { from: end, to: note.length, insert: (end ? '\n\n' : '') + add + '\n' } }
+  const hit = locate(note, edit.find)
+  if ('error' in hit) return hit
+  if (edit.type === 'replace') {
+    // 整段删掉时，连它后面的空行一起
+    const whole = !add && (hit.from === 0 || note.slice(0, hit.from).endsWith('\n\n')) && note.startsWith('\n\n', hit.to)
+    return { from: hit.from, to: hit.to + (whole ? 2 : 0), insert: add }
+  }
+  const block = blockAt(note, hit.from, hit.to)
+  const gap = block.list && LIST.test(add) ? '\n' : '\n\n' // 列表里加一条，不隔开
+  if (edit.type === 'before') return { from: block.from, to: block.from, insert: add + gap }
+  const rest = note.slice(block.to)
+  const close = !rest.trim() ? (rest ? '' : '\n') : gap === '\n\n' && !rest.startsWith('\n\n') ? '\n' : ''
+  return { from: block.to, to: block.to, insert: gap + add + close }
+}
+export function editNote(note: string, edit: NoteEdit): { text: string } | { error: string } {
+  const p = placeEdit(note, edit)
+  return 'error' in p ? p : { text: note.slice(0, p.from) + p.insert + note.slice(p.to) }
+}
+/** write_notes 的参数（可能还没收全）→ 一处改动。 */
+export function noteEditOf(args: { text?: unknown; find?: unknown; after?: unknown; before?: unknown }): NoteEdit {
+  const get = (v: unknown) => (typeof v === 'string' ? v.trim() : '')
+  const text = get(args.text)
+  for (const [type, find] of [['replace', get(args.find)], ['after', get(args.after)], ['before', get(args.before)]] as const) if (find) return { type, find, text }
+  return { type: 'append', text }
+}
+
+/** 笔记里指回原文的链接：`[原文](#mark-<批注 id>)`，在别的软件里只是个普通锚点。 */
+export const markLink = (id: string) => `#mark-${id}`
+export const quoteNote = (quote: string, id: string) => `> ${quote.trim().replace(/\s*\n\s*/g, ' ')} [原文](${markLink(id)})`

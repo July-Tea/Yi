@@ -4,17 +4,18 @@
  *
  * 滚动容器用 data-place 标明自己的段落怎么认：src / row / pair 是带段号的元素，line 是预览页（按源码行号）。
  */
+import { cellIndex } from '@/lib/tables'
 import { cellOffset, cellText, tableCells } from '@shared/table-cells'
 import { renderedCaretY, renderedOffset } from '@/lib/caret'
 
 /** off 是这一段源码里的偏移；没有就只到段。 */
 export type Caret = { row: number; off?: number }
-/** cursor 为假时按 d（露出到这一段的几分之几）对齐，不放光标；带着 off 的（查找结果）对准那个字。y 从滚动容器顶上量起。 */
-export type Place = Caret & { d: number; y: number; cursor: boolean }
+/** cursor 为假时按 d（露出到这一段的几分之几）对齐，不放光标；带着 off 的（查找结果）对准那个字。y 从滚动容器顶上量起。head：停在最开头，换过去也在最开头（各视图顶上的留白不一样）。 */
+export type Place = Caret & { d: number; y: number; cursor: boolean; head?: boolean }
 /** 一次切换。rest 记下各栏对齐后停在哪：回头没动过，就沿用原来的位置，来回切换不漂移。 */
 export type Arrival = { place: Place; rest: Map<HTMLElement, number>; text: string }
 
-const LINES = ':scope .reading > [data-line]'
+const LINES = ':scope .reading-column > .reading > [data-line]'
 const ATTR = { src: 'data-src', row: 'data-row', pair: 'data-pair' } as const
 type Kind = keyof typeof ATTR | 'line'
 const kindOf = (scroller: HTMLElement) => scroller.dataset.place as Kind
@@ -32,7 +33,7 @@ function lastIndex(length: number, ok: (i: number) => boolean): number {
 }
 
 const lineOf = (el: Element) => Number(el.getAttribute('data-line'))
-const rowAtLine = (starts: number[], line: number) => Math.max(0, lastIndex(starts.length, (i) => starts[i] <= line))
+export const rowAtLine = (starts: number[], line: number) => Math.max(0, lastIndex(starts.length, (i) => starts[i] <= line))
 
 function elementOf(scroller: HTMLElement, row: number, starts: number[]): HTMLElement | null {
   const kind = kindOf(scroller)
@@ -41,7 +42,21 @@ function elementOf(scroller: HTMLElement, row: number, starts: number[]): HTMLEl
   const line = starts[row]
   // 这一段的第一个元素；注释之类挪到文末的，落在它前面那一段
   const i = lastIndex(list.length, (n) => lineOf(list[n]) < line) + 1
-  return (list[i] && (row + 1 >= starts.length || lineOf(list[i]) < starts[row + 1]) ? list[i] : list[i - 1]) ?? null
+  const found = list[i] && (row + 1 >= starts.length || lineOf(list[i]) < starts[row + 1]) ? list[i] : list[i - 1]
+  if (!found?.classList.contains('yi-columns')) return found ?? null
+  // 在并排的一组里：到栏里去找
+  const inner = cellsIn(found)
+  return inner.filter((el) => lineOf(el) <= line).at(-1) ?? inner[0] ?? found
+}
+const cellsIn = (group: HTMLElement) => [...group.querySelectorAll<HTMLElement>(':scope > .yi-column > [data-line]')]
+/** 预览里的每一块：正文的直接子元素，和并排的各栏里的。页底注释不算。 */
+export const PIECE = '.reading > [data-line]:not(.yi-columns, .footnotes), .yi-column > [data-line]'
+export const pieceRow = (el: Element, starts: number[]) => rowAtLine(starts, lineOf(el))
+
+/** 滚到并排的一组中间：取左起第一栏还露着的那一段。 */
+function visibleIn(group: HTMLElement, top: number): HTMLElement {
+  const inner = cellsIn(group)
+  return inner.find((el) => el.getBoundingClientRect().bottom > top + 1) ?? inner.at(-1) ?? group
 }
 
 /** 视口顶上那一段。 */
@@ -51,10 +66,11 @@ export function topPlace(scroller: HTMLElement, starts: number[]): Place | null 
   if (!list.length) return null
   const top = scroller.getBoundingClientRect().top
   const i = Math.min(list.length - 1, lastIndex(list.length, (n) => list[n].getBoundingClientRect().bottom <= top + 1) + 1)
-  const box = list[i].getBoundingClientRect()
-  const row = kind === 'line' ? rowAtLine(starts, lineOf(list[i])) : Number(list[i].getAttribute(ATTR[kind]))
+  const at = kind === 'line' && list[i].classList.contains('yi-columns') ? visibleIn(list[i], top) : list[i]
+  const box = at.getBoundingClientRect()
+  const row = kind === 'line' ? rowAtLine(starts, lineOf(at)) : Number(at.getAttribute(ATTR[kind]))
   const y = box.top - top
-  return { row, y: Math.max(0, y), d: y < 0 && box.height ? Math.min(1, -y / box.height) : 0, cursor: false }
+  return { row, y: Math.max(0, y), d: y < 0 && box.height ? Math.min(1, -y / box.height) : 0, cursor: false, head: scroller.scrollTop < 1 }
 }
 
 /** 这个位置现在在屏幕上的高度（量的是光标那一行的中线）；元素还没出来时为 null。 */
@@ -73,7 +89,7 @@ export const placeElement = elementOf
 
 /** 预览里点到的地方 → 稿子里的位置。exact 为假（显示的是译文）时只到段。 */
 export function caretAt(scroller: HTMLElement, target: Element, x: number, y: number, blocks: string[], starts: number[], exact: boolean): Caret | null {
-  const el = target.closest<HTMLElement>('.reading > [data-line]')
+  const el = target.closest<HTMLElement>(PIECE)
   if (!el || !scroller.contains(el)) return null
   const row = rowAtLine(starts, lineOf(el))
   const block = blocks[row]
@@ -81,9 +97,9 @@ export function caretAt(scroller: HTMLElement, target: Element, x: number, y: nu
   if (!exact) return { row }
   const td = target.closest<HTMLElement>('td, th')
   const cells = td && tableCells(block)
-  const all = td ? [...el.querySelectorAll('td, th')] : []
-  if (td && cells?.length === all.length) {
-    const cell = cells[all.indexOf(td)]
+  const at = td && cellIndex(el, td)
+  if (td && at && cells?.length === at.count) {
+    const cell = cells[at.n]
     return { row, off: cellOffset(block, cell, renderedOffset(td, cellText(block, cell), x, y)) }
   }
   return { row, off: renderedOffset(el, block, x, y) }

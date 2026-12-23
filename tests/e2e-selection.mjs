@@ -624,7 +624,7 @@ await test('翻译页：编辑译文时 ⌘A 只选输入框', async () => {
 const menu = async () => { await page.locator('[role=menu]').waitFor(); return (await page.getByRole('menuitem').allInnerTexts()).map((s) => s.trim()) }
 const choose = async (name) => { await page.getByRole('menuitem', { name, exact: true }).click(); await page.locator('[role=menu]').waitFor({ state: 'detached' }); await wait(200) }
 const rightAt = async (p, options = {}) => { await page.mouse.move(p.x, p.y); await page.mouse.down({ button: 'right', ...options }); await page.mouse.up({ button: 'right', ...options }) }
-const ROW_ITEMS = ['编辑此段', '复制此段 Markdown', '引用到 Agent 对话', '在上方插入段落', '在下方插入段落', '与上一段合并', '删除此段']
+const ROW_ITEMS = ['编辑此段', '复制此段 Markdown', '引用到 Agent 对话', '和下一段并排', '在上方插入段落', '在下方插入段落', '与上一段合并', '删除此段']
 
 await test('右键跨段选区：菜单开关都不丢选区，剪切粘贴可用（clipboard）', async () => {
   await open('编辑'); await makeSpan()
@@ -718,7 +718,7 @@ await test('预览页：公式、链接、选中文字、切换译文（clipboar
   const p = page.locator('.reading p').last()
   await p.dblclick({ position: { x: 12, y: 12 } }); assert.equal((await native()).trim(), 'Tail')
   await p.click({ button: 'right', position: { x: 12, y: 12 } })
-  assert.deepEqual(await menu(), ['复制', '引用到 Agent 对话', '查找选中内容']); await choose('查找选中内容')
+  assert.deepEqual(await menu(), ['复制', '高亮', '评论', '记笔记', '引用到 Agent 对话', '查找选中内容']); await choose('查找选中内容')
   assert.equal(await page.evaluate(() => document.activeElement?.value?.trim()), 'Tail', '查找栏带上选中的词')
 })
 await test('图片：放大、复制原图、在访达中显示；只认 assets/（clipboard）', async () => {
@@ -747,7 +747,7 @@ await test('表格：复制成 Excel 能用的格式和 Markdown，合并单元�
   const html = await page.evaluate(async () => (await (await navigator.clipboard.read())[0].getType('text/html')).text())
   assert.ok(/rowspan="2"/.test(html) && /colspan="2"/.test(html), html)
   await page.locator('.reading table').first().locator('td').first().click({ button: 'right' }); await menu(); await choose('复制为 Markdown 表格')
-  assert.equal(await clipboard(), '| Name | Value |  |\n| --- | --- | --- |\n|  | a\\|b | 2 |')
+  assert.equal(await clipboard(), '| Name | Value |  |\n| --- | --- | --- |\n|  | a\\|b | 2 |\n<!-- table: merge=A1:A2,B1:C1 -->', '合并的格子记在表格后面')
   await page.locator('.reading table').last().locator('td').first().click({ button: 'right' }); await menu(); await choose('复制表格')
   assert.equal(await clipboard(), 'x\t$y^2$\n1\t2')
 })
@@ -785,10 +785,10 @@ await test('引用到 Agent 对话：打开面板、带上引文、光标进输�
   await page.locator('.reading p').first().click({ button: 'right' }); await menu(); await choose('引用到 Agent 对话')
   await page.getByText('引用选中内容：Second paragraph').waitFor(); await wait(500)
   assert.equal(await page.evaluate(() => !!document.activeElement?.closest('aside')), true)
-  await page.click('button[aria-label="Agent 对话"]'); await wait(500)
-  await page.click('button[aria-label="Agent 对话"]'); await wait(500)
+  await page.click('button[aria-label="右侧面板"]'); await wait(500)
+  await page.click('button[aria-label="右侧面板"]'); await wait(500)
   assert.equal(await page.getByText('引用选中内容').count(), 0, '收起再打开不会又带上旧引文')
-  await page.click('button[aria-label="Agent 对话"]'); await wait(500)
+  await page.click('button[aria-label="右侧面板"]'); await wait(500)
 })
 await test('翻译页：段落菜单、编辑译文、覆盖手改前确认、去编辑页改原文', async () => {
   await open('翻译')

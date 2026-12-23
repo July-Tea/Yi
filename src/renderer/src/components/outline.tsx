@@ -1,6 +1,6 @@
 /**
- * 目录在右侧：平时只是正文右缘的一排短横线（长短表示层级，深色的是当前章节），指上去展开成浮层，不占版面；
- * 点顶栏最右的按钮则固定成一栏，正文让位。
+ * 目录在左侧：平时只是正文左缘的一排短横线（长短表示层级，深色的是当前章节），指上去展开成浮层，不占版面；
+ * 点顶栏最右的按钮则固定在左边成一栏，正文让位。
  * 从页面上渲染出来的标题生成；翻译页优先用译文栏的标题。
  */
 import { useEffect, useMemo, useRef, useState, type RefObject } from 'react'
@@ -14,7 +14,7 @@ import { cn } from '@/lib/utils'
 type Item = { level: number; text: string; top(): number; jump(): void }
 
 function headings(root: HTMLElement): Item[] {
-  const all = [...root.querySelectorAll<HTMLElement>('.reading :is(h1,h2,h3):not(.sr-only)')]
+  const all = [...root.querySelectorAll<HTMLElement>('.reading :is(h1,h2,h3):not(.sr-only, [data-side-cards] *)')]
   const source = all.filter((h) => !h.closest('[data-col="b"]'))
   const translated = all.filter((h) => h.closest('[data-col="b"]'))
   return (translated.length && translated.length >= source.length ? translated : source.length ? source : all).map((el) => {
@@ -41,7 +41,7 @@ function sourceHeadings(text: string) {
 
 const CLOSE_MS = 400
 const SAFE = 48
-const TICK = ['w-4', 'w-3', 'w-2']
+const TICK = ['w-3', 'w-[9px]', 'w-1.5']
 
 export function Outline({ root, pinned, source }: { root: RefObject<HTMLDivElement | null>; pinned: boolean; source?: string }) {
   const parsed = useMemo(() => source === undefined ? undefined : sourceHeadings(source), [source])
@@ -110,14 +110,14 @@ export function Outline({ root, pinned, source }: { root: RefObject<HTMLDivEleme
   }, [active, open, items, pinned])
 
   // 浮层开着时按指针离它多远决定收不收，而不是一出边界就收：
-  // 浮层四周和右侧直到窗口边缘都算在内，走开了还有一点时间回来
+  // 浮层四周都算在内，走开了还有一点时间回来
   useEffect(() => {
     if (!open || pinned) return
     const stay = () => { window.clearTimeout(closing.current); closing.current = undefined }
     const move = (e: PointerEvent) => {
       const r = list.current?.parentElement?.getBoundingClientRect()
       if (!r) return
-      if (e.buttons || (e.clientX >= r.left - SAFE && e.clientY >= r.top - SAFE && e.clientY <= r.bottom + SAFE)) stay()
+      if (e.buttons || (e.clientX >= r.left - SAFE && e.clientX <= r.right + SAFE && e.clientY >= r.top - SAFE && e.clientY <= r.bottom + SAFE)) stay()
       else closing.current ??= window.setTimeout(() => { closing.current = undefined; setOpen(false) }, CLOSE_MS)
     }
     window.addEventListener('pointermove', move)
@@ -137,7 +137,7 @@ export function Outline({ root, pinned, source }: { root: RefObject<HTMLDivEleme
   ))
   if (pinned)
     return (
-      <nav data-toc="" aria-label="目录" className="bg-background w-60 max-w-[40%] shrink-0 border-l select-none">
+      <nav data-toc="" aria-label="目录" className="bg-background w-60 max-w-[40%] shrink-0 border-r select-none">
         <div ref={list} className="relative h-full overflow-auto p-2">
           {items.length ? entries : <p className="text-muted-foreground px-2.5 py-1.5 text-xs leading-relaxed">这篇没有标题，列不出目录。</p>}
         </div>
@@ -150,10 +150,9 @@ export function Outline({ root, pinned, source }: { root: RefObject<HTMLDivEleme
       // 只有焦点明确移到别处（键盘 Tab 走开）才收；点到浮层空白处焦点会落空，不算
       onBlur={(e) => { if (e.relatedTarget && !e.currentTarget.contains(e.relatedTarget)) setOpen(false) }}
       onKeyDown={(e) => { if (e.key === 'Escape') setOpen(false) }}
-      // right-2.5：让开悬浮滚动条
-      className="pointer-events-none absolute inset-y-0 right-2.5 z-20 flex items-center select-none"
+      className="pointer-events-none absolute inset-y-0 left-1 z-20 flex items-center select-none"
     >
-      <div ref={rail} aria-hidden="true" onPointerEnter={show} className={cn('pointer-events-auto relative flex max-h-[60%] flex-col items-end overflow-hidden py-2 pl-4 transition-opacity', open && 'opacity-0')}>
+      <div ref={rail} aria-hidden="true" onPointerEnter={show} className={cn('pointer-events-auto relative flex max-h-[60%] flex-col items-start overflow-hidden py-2 pr-3 transition-opacity', open && 'opacity-0')}>
         {items.map((h, i) => (
           <span key={i} data-current={i === active ? '' : undefined} className="flex shrink-0 py-[5px]">
             <span className={cn('h-0.5 rounded-full transition-colors', TICK[Math.min(h.level - top, 2)], i === active ? 'bg-foreground' : 'bg-foreground/20')} />
@@ -163,9 +162,9 @@ export function Outline({ root, pinned, source }: { root: RefObject<HTMLDivEleme
       <AnimatePresence>
         {open && (
           <motion.div
-            initial={{ opacity: 0, transform: 'translateX(2rem)' }} animate={{ opacity: 1, transform: 'translateX(0rem)' }} exit={{ opacity: 0, transform: 'translateX(2rem)' }} transition={POPOVER}
+            initial={{ opacity: 0, transform: 'translateX(-2rem)' }} animate={{ opacity: 1, transform: 'translateX(0rem)' }} exit={{ opacity: 0, transform: 'translateX(-2rem)' }} transition={POPOVER}
             // 滚动放在里层：滚动条上下让开圆角
-            className="bg-popover pointer-events-auto absolute right-0 flex max-h-[70%] w-72 flex-col rounded-xl border py-1.5 shadow-lg"
+            className="bg-popover pointer-events-auto absolute left-1 flex max-h-[70%] w-72 flex-col rounded-xl border py-1.5 shadow-lg"
           >
             <div ref={list} data-no-scrollbar="" className="relative flex min-h-0 flex-col overflow-auto overscroll-contain px-1.5">{entries}</div>
           </motion.div>

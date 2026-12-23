@@ -1,0 +1,117 @@
+/** 一条批注下面的评论：正文旁的浮层和右边的批注页共用。 */
+import { useEffect, useRef, useState } from 'react'
+import { ArrowUp, Loader2, Sparkles, Square, Trash2 } from 'lucide-react'
+import { COLORS, plainQuote, type Mark, type MarkColor } from '@shared/marks'
+import { Markdown } from '@/components/markdown'
+import { Button } from '@/components/ui/button'
+import { askReply, changeMark, newComment, timeText, useTyping } from '@/lib/marks'
+import { cn } from '@/lib/utils'
+
+export const COLOR_NAME: Record<MarkColor, string> = { yellow: '黄色', green: '绿色', blue: '蓝色', pink: '粉色' }
+
+export function ColorDots({ value, onPick }: { value?: MarkColor; onPick(c: MarkColor): void }) {
+  return (
+    <div className="flex items-center">
+      {COLORS.map((c) => (
+        <button key={c} type="button" aria-label={`${COLOR_NAME[c]}高亮`} aria-pressed={value === c} className="group/dot grid size-7 place-items-center" onMouseDown={(e) => e.preventDefault()} onClick={() => onPick(c)}>
+          <span data-mark-color={c} className={cn('yi-dot size-4 rounded-full transition-transform group-hover/dot:scale-115', value === c && 'yi-dot-on')} />
+        </button>
+      ))}
+    </div>
+  )
+}
+
+/** 没发出的评论：卡片收起、换了显示方式也还在 */
+const unsent = new Map<string, string>()
+
+/** 写评论。回车发出；⌘ 回车发出并请 AI 回复。 */
+export function Composer({ onSend, onCancel, autoFocus, label = '写评论', canAsk = true, onDraft, draftKey }: { draftKey: string; onSend(text: string, ask: boolean): void; onCancel?(): void; autoFocus?: boolean; label?: string; canAsk?: boolean; onDraft?(has: boolean): void }) {
+  const [text, setText] = useState(() => unsent.get(draftKey) ?? '')
+  const box = useRef<HTMLTextAreaElement>(null)
+  const write = (value: string) => { setText(value); if (value.trim()) unsent.set(draftKey, value); else unsent.delete(draftKey); onDraft?.(!!value.trim()) }
+  useEffect(() => { if (text) onDraft?.(true) }, [])
+  useEffect(() => { if (autoFocus) box.current?.focus({ preventScroll: true }) }, [autoFocus])
+  const send = (ask: boolean) => {
+    if (!text.trim()) return
+    onSend(text.trim(), ask)
+    write('')
+  }
+  return (
+    <div className="bg-muted/50 rounded-lg">
+      <textarea
+        ref={box} rows={1} aria-label={label} placeholder={label} value={text}
+        className="placeholder:text-muted-foreground field-sizing-content block max-h-40 w-full resize-none bg-transparent px-2.5 pt-2 text-sm leading-relaxed outline-none"
+        onChange={(e) => write(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.nativeEvent.isComposing) return
+          if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send(canAsk && (e.metaKey || e.ctrlKey)) }
+          else if (e.key === 'Escape' && onCancel) { e.preventDefault(); e.stopPropagation(); write(''); onCancel() }
+        }}
+      />
+      <div className="flex items-center justify-end gap-1 p-1">
+        {canAsk && <Button size="xs" variant="ghost" className="text-muted-foreground" disabled={!text.trim()} onClick={() => send(true)}><Sparkles /> 发出并问 AI</Button>}
+        <Button size="icon-xs" className="rounded-full" aria-label="发出评论" disabled={!text.trim()} onClick={() => send(false)}><ArrowUp /></Button>
+      </div>
+    </div>
+  )
+}
+
+/** 收起的卡片：第一条评论，和后面还有几条。 */
+export function Glance({ mark }: { mark: Mark }) {
+  const typing = useTyping(mark.id)
+  const [first, ...rest] = mark.comments
+  return (
+    <span className="block min-w-0">
+      <span className="text-muted-foreground flex h-5 items-center gap-1.5 text-xs">
+        <span className={cn('font-medium', first.by === 'ai' ? 'text-signal' : 'text-foreground')}>{first.by === 'ai' ? 'AI' : '我'}</span>
+        <span>{timeText(first.at)}</span>
+      </span>
+      <span className="line-clamp-4 text-sm leading-relaxed break-words">{first.by === 'ai' ? plainQuote(first.text) : first.text}</span>
+      {typing !== undefined ? <span className="text-muted-foreground mt-1 flex items-center gap-1.5 text-xs"><Loader2 className="size-3 animate-spin" />AI 正在回复</span>
+        : rest.length > 0 && <span className="text-muted-foreground mt-1 block text-xs">{rest.length} 条回复</span>}
+    </span>
+  )
+}
+
+export function Thread({ docId, mark, text, onQuote, autoFocus, onDraft }: { docId: string; mark: Mark; text: string; onQuote(quote: string): void; autoFocus?: boolean; onDraft?(has: boolean): void }) {
+  const typing = useTyping(mark.id)
+  const last = mark.comments.at(-1)
+  const send = (value: string, ask: boolean) => {
+    void changeMark(docId, { type: 'comment', id: mark.id, comment: newComment(value) }).then(() => { if (ask) void askReply(docId, mark.id, text) })
+  }
+  const jump = (e: React.MouseEvent) => {
+    const link = (e.target as Element).closest('a[href^="#"]')
+    if (!link) return
+    e.preventDefault()
+    e.stopPropagation()
+    onQuote(link.textContent ?? '')
+  }
+  return (
+    <div className="grid gap-2.5">
+      {mark.comments.map((c) => (
+        <div key={c.id} className="group/comment min-w-0" onClick={jump}>
+          <div className="text-muted-foreground flex h-5 items-center gap-1.5 text-xs">
+            <span className={cn('font-medium', c.by === 'ai' ? 'text-signal' : 'text-foreground')}>{c.by === 'ai' ? 'AI' : '我'}</span>
+            <span>{timeText(c.at)}</span>
+            <button type="button" aria-label="删除这条评论" className="hover:text-foreground ml-auto opacity-0 group-hover/comment:opacity-100 focus:opacity-100" onClick={(e) => { e.stopPropagation(); void changeMark(docId, { type: 'uncomment', id: mark.id, comment: c.id }) }}><Trash2 className="size-3.5" /></button>
+          </div>
+          {c.by === 'ai' ? <Markdown docId={docId} sidebar>{c.text}</Markdown> : <p className="text-sm leading-relaxed break-words whitespace-pre-wrap select-text">{c.text}</p>}
+        </div>
+      ))}
+      {typing !== undefined && (
+        <div className="min-w-0">
+          <div className="flex h-5 items-center gap-1.5 text-xs">
+            <span className="text-signal font-medium">AI</span>
+            <Loader2 className="text-muted-foreground size-3 animate-spin" />
+            <button type="button" aria-label="停止回复" className="text-muted-foreground hover:text-foreground ml-auto" onClick={() => void window.yi.marks.stop(docId, mark.id)}><Square className="size-3" /></button>
+          </div>
+          {typing && <Markdown docId={docId} sidebar>{typing}</Markdown>}
+        </div>
+      )}
+      {typing === undefined && last?.by === 'me' && (
+        <button type="button" className="text-muted-foreground hover:text-foreground flex w-fit items-center gap-1 text-xs" onClick={() => void askReply(docId, mark.id, text)}><Sparkles className="size-3" /> 请 AI 回复</button>
+      )}
+      <Composer draftKey={mark.id} autoFocus={autoFocus} onSend={send} canAsk={typing === undefined} label={mark.comments.length ? '回复' : '写评论'} onDraft={onDraft} />
+    </div>
+  )
+}

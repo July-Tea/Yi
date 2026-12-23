@@ -11,7 +11,7 @@ export function ExportMenu({ doc, translated, before }: { doc: DocRecord; transl
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
-        <Button size="icon" variant="outline" className="data-[state=open]:bg-accent size-7 [&_svg:not([class*=size-])]:size-3.5" aria-label="导出"><Download /></Button>
+        <Button size="icon" variant="ghost" className="data-[state=open]:bg-accent size-7 [&_svg:not([class*=size-])]:size-3.5" aria-label="导出"><Download /></Button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" onCloseAutoFocus={(e) => e.preventDefault()}>
         {kinds.map((kind) => (

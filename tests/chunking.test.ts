@@ -78,3 +78,12 @@ describe('大表格按行拆开再接回', () => {
   })
   it('单段文字拆不动', () => expect(splitUnits(['just one paragraph'])).toBeNull())
 })
+
+describe('带版式注释的表格', () => {
+  it('拆开时每半都是普通表格，接回去注释原样回到最后', () => {
+    const table = ['| A | B | |', '|---|---|---|', '| | x | y |', ...Array.from({ length: 6 }, (_, i) => `| r${i} | ${i} | ${i} |`), '<!-- table: header=2 merge=A1:A2,B1:C1 -->'].join('\n')
+    const { parts, join } = splitUnits([table])!
+    expect(parts.flat().some((p) => p.includes('<!--'))).toBe(false)
+    expect(join(parts[0].join('\n\n'), parts[1].join('\n\n'))).toBe(table)
+  })
+})

@@ -55,6 +55,8 @@ interface Props {
 }
 
 interface Ctx extends Props {
+  /** 列表里有什么、怎么排：变了才量位置做移动动画。每次都量会让整个窗口多排一遍版 */
+  shape: string
   /** 正显示着的查找结果；没在查找为 null */
   search: LibrarySearch | null
   /** 当前停在哪一条结果上 */
@@ -248,7 +250,7 @@ function DocNode({ doc }: { doc: DocRecord }) {
   const found = c.search?.found.get(doc.id)
   const row = 'doc:' + doc.id
   return (
-    <motion.li data-doc={doc.id} ref={setNodeRef} {...(listeners as object)} layout={c.search ? false : 'position'} initial={c.search ? false : { opacity: 0, y: -6 }} animate={{ opacity: c.held.includes(doc.id) ? 0.4 : 1, y: 0 }} exit={c.search ? undefined : { opacity: 0, height: 0 }} transition={{ duration: 0.16 }} className="group/menu-item relative list-none select-none">
+    <motion.li data-doc={doc.id} ref={setNodeRef} {...(listeners as object)} layout={c.search ? false : 'position'} layoutDependency={c.shape} initial={c.search ? false : { opacity: 0, y: -6 }} animate={{ opacity: c.held.includes(doc.id) ? 0.4 : 1, y: 0 }} exit={c.search ? undefined : { opacity: 0, height: 0 }} transition={{ duration: 0.16 }} className="group/menu-item relative list-none select-none">
       <ContextMenu>
       <ContextMenuTrigger asChild onContextMenu={(e) => { stop(e); if (!picked) c.clearSelection() }}>
       <SidebarMenuItem>
@@ -442,8 +444,9 @@ export function AppSidebar(input: Props) {
     list, line, docs, folders, manual: sort === 'manual', collapsed: search ? [] : collapsed, setCollapsed, selected,
     onMoveDocs: (moved, folder, level) => { props.onMoveDocs(moved, folder, level); clearSelection() }, onMoveFolder: props.onMoveFolder
   })
+  const shape = useMemo(() => JSON.stringify([docs.map((d) => [d.id, d.folder, d.stage, d.error, d.reviewError]), folders.map((f) => [f.id, f.parent]), collapsed]), [docs, folders, collapsed])
   const ctx: Ctx = {
-    ...props, search, current, collapsed,
+    ...props, shape, search, current, collapsed,
     openPlace: (doc, p) => {
       setCurrent(placeKey(doc.id, p))
       clearSelection()
@@ -475,7 +478,7 @@ export function AppSidebar(input: Props) {
             <Search className="pointer-events-none absolute top-1/2 left-2 size-4 -translate-y-1/2 opacity-50" />
             <SidebarInput
               ref={box} className={cn('pl-8', query && 'pr-21')} placeholder="搜索标题与全文" aria-label="搜索标题与全文" value={query}
-              onChange={(e) => { finder.setQuery(e.target.value); clearSelection() }} onKeyDown={onSearchKey}
+              onFocus={finder.warm} onChange={(e) => { finder.setQuery(e.target.value); clearSelection() }} onKeyDown={onSearchKey}
               onCompositionStart={() => finder.setComposing(true)} onCompositionEnd={() => finder.setComposing(false)}
             />
             {query && (

@@ -8,6 +8,8 @@ import type { EditorView } from '@codemirror/view'
 import { footnotesLast } from '@shared/footnotes'
 import { splitParagraphs } from '@shared/paragraphs'
 import { joinBlocks, mergeUp, replaceSelection, settleRow, orderedRange, type Point, type Sel } from '@shared/rows'
+import { hiddenRows, markerOf, tidyColumns } from '@shared/columns'
+import { GroupIcon, GroupLine, useGroups, type InGroup } from '@/components/group-mark'
 import { useRowSelection } from '@/components/row-selection'
 import { caretRect, renderedCaretY, renderedOffset } from '@/lib/caret'
 import { documentOwnsKeys, isSelectAll } from '@/lib/keys'
@@ -15,9 +17,11 @@ import { Markdown, readingLang } from '@/components/markdown'
 import { sourceKind } from '@shared/source-kind'
 import type { Caret, Place } from '@/lib/place'
 import { cellAt, cellOffset, cellText, replaceCell, tableCells, type TableCell } from '@shared/table-cells'
+import { cellIndex } from '@/lib/tables'
 import { CellEditor, caretIn, type CellMove } from '@/components/cell-editor'
 import { cn } from '@/lib/utils'
 import { columnSelect, SplitHandle, useSplit } from '@/components/split'
+import { useGradual } from '@/hooks/use-gradual'
 import { useZoom, Zoomable, ZoomBadge } from '@/components/zoomable'
 
 const Preview = memo(function Preview({ docId, text, cell }: { docId: string; text: string; cell?: { index: number; editor: React.ReactNode } }) {
@@ -36,11 +40,13 @@ function useCell(): CellComponent | null {
 }
 
 /** 段号 + 小圆点（正在编辑的段落亮起强调色）。 */
-function Gutter({ index, active }: { index: number; active: boolean }) {
+function Gutter({ index, active, group }: { index: number; active: boolean; group?: InGroup }) {
   return (
-    <div className="flex w-12 shrink-0 flex-col items-center gap-2 pt-5 select-none">
-      <span className="text-muted-foreground/70 text-[11px] tabular-nums">{index + 1}</span>
+    <div className="relative flex w-12 shrink-0 flex-col items-center gap-2 pt-5 pl-2 select-none">
+      <span className="text-muted-foreground/70 text-[11px] tabular-nums">{index}</span>
       <span className={cn('size-1.5 rounded-full transition-colors', active ? 'bg-signal' : 'bg-border')} />
+      <GroupIcon at={group} />
+      <GroupLine at={group} className="right-0" />
     </div>
   )
 }
@@ -67,8 +73,9 @@ function caretFromPoint(target: HTMLElement, x: number, y: number): number {
 /** cell：在表格里只编辑这一格（caret 按这一格的文字算）；没有就是整段源码。 */
 type Cursor = { index: number; caret: number; cell?: number } | null
 /** base 是点进这一格时的整段源码，打字期间表格按它渲染，不逐字重排。 */
-type Active = { index: number; caret: number; cell?: { n: number; base: string; cells: TableCell[]; width?: number } }
-type Step = { blocks: string[]; active: Cursor }
+type Active = { index: number; caret: number; cell?: { n: number; base: string; cells: TableCell[]; width?: number; columns?: Record<string, string> } }
+/** layout：在预览里排版面留下的一步，预览里也能撤销 */
+type Step = { blocks: string[]; active: Cursor; layout?: boolean }
 
 /** 屏外段落还没有排版。只展开要测量的这一段，并且只滚动目标栏。 */
 function alignAtY(column: HTMLElement, row: HTMLElement, y: number, anchorY: () => number, frame: { current: number }) {
@@ -88,7 +95,7 @@ function alignAtY(column: HTMLElement, row: HTMLElement, y: number, anchorY: () 
 /** 从别的视图带着光标过来：落在同一个字上；阅读版式里落在表格就回到那一格。 */
 function placed(blocks: string[], place: Place | null | undefined, inline: boolean | undefined): Active | null {
   const block = place?.cursor ? blocks[place.row] : undefined
-  if (!place || block === undefined) return null
+  if (!place || block === undefined || markerOf(block)) return null
   const off = Math.min(place.off ?? 0, block.length)
   const cells = inline ? tableCells(block) : null
   if (!cells) return { index: place.row, caret: off }
@@ -114,6 +121,10 @@ export interface RowActions {
   insert(i: number, side: 0 | 1): void
   merge(i: number): void
   remove(i: number): void
+  /** 换掉整篇的各段（排版面：只动标记和先后） */
+  relayout(next: string[]): void
+  /** 整段换成别的内容（合并、拆分单元格） */
+  replace(i: number, text: string): void
 }
 
 /** inline：单栏阅读版式（原文页用），渲染结果即正文，点哪段哪段变成源码。 */
@@ -124,7 +135,7 @@ export function RowEditor({ place, docId, text, onChange, linked, history, inlin
   const [active, setActive] = useState<Active | null>(() => placed(blocks, place, inline))
   // 渲染出来的格子和源码对不上时，改为编辑整段源码
   useLayoutEffect(() => {
-    if (active?.cell && cellEls(active.index).length !== active.cell.cells.length) setActive({ index: active.index, caret: cellOffset(blocks[active.index], active.cell.cells[active.cell.n], active.caret) })
+    if (active?.cell && cellCount(active.index) !== active.cell.cells.length) setActive({ index: active.index, caret: cellOffset(blocks[active.index], active.cell.cells[active.cell.n], active.caret) })
   }, [])
   const cursor: Cursor = active && { index: active.index, caret: active.caret, cell: active.cell?.n }
   const emitted = useRef(text)
@@ -138,6 +149,8 @@ export function RowEditor({ place, docId, text, onChange, linked, history, inlin
   const [generation, setGeneration] = useState(0) // 撤销/重做后重建编辑器
   const zoom = useZoom()
   const Cell = useCell()
+  const layout = useGroups(blocks)
+  const near = useGradual(blocks.length, place?.row ?? 0, !!(reveal || destination || open))
 
   useEffect(() => {
     if (history.text !== null && history.text !== text) Object.assign(history, newHistory())
@@ -199,7 +212,9 @@ export function RowEditor({ place, docId, text, onChange, linked, history, inlin
 
   const shownOrder = (list: string[]) => {
     const all = list.map((_, i) => i)
-    return inline ? footnotesLast(all, (i) => list[i]) : all
+    const hidden = list === blocks ? layout.hidden : hiddenRows(list)
+    const shown = hidden.size ? all.filter((i) => !hidden.has(i)) : all
+    return inline ? footnotesLast(shown, (i) => list[i]) : shown
   }
   const order = shownOrder(blocks)
 
@@ -207,9 +222,11 @@ export function RowEditor({ place, docId, text, onChange, linked, history, inlin
   const finishEditing = () => {
     if (!active) return { blocks, order, map: (p: Point) => p }
     const r = settleRow(blocks, active.index)
-    if (r.blocks !== blocks) { setBlocks(r.blocks); emit(r.blocks) }
+    // 清空的一段离开时会被删掉：它要是一栏里仅有的，那一栏也收掉
+    const tidy = r.blocks.length < blocks.length ? tidyColumns(r.blocks) : r
+    if (tidy.blocks !== blocks) { setBlocks(tidy.blocks); emit(tidy.blocks) }
     setActive(null)
-    return { blocks: r.blocks, order: shownOrder(r.blocks), map: r.map }
+    return { blocks: tidy.blocks, order: shownOrder(tidy.blocks), map: (p: Point) => { const q = r.map(p); return tidy === r ? q : { ...q, row: Math.min(tidyColumns(r.blocks, q.row).row, tidy.blocks.length - 1) } } }
   }
 
   const jumpPreview = (row: number, source: string, caret: number, y?: number) => {
@@ -241,23 +258,29 @@ export function RowEditor({ place, docId, text, onChange, linked, history, inlin
     if (clickLocation && !aligned && !inline && origin?.side !== 'preview') jumpPreview(target.row, next[target.row], target.off, origin?.y)
   }
 
-  const cellEls = (i: number) => [...(wrap.current?.querySelectorAll<HTMLTableCellElement>(`[data-block="${i}"] .reading :is(td, th)`) ?? [])]
+  const cellBlock = (i: number) => wrap.current?.querySelector<HTMLElement>(`[data-block="${i}"] .reading`)
+  // 合并掉的格子不显示，多层表头里跨列的那格不对应源码：按源码里的次序排
+  const cellEls = (i: number) => [...(cellBlock(i)?.querySelectorAll<HTMLTableCellElement>('[data-cell]') ?? [])].sort((a, b) => Number(a.dataset.cell) - Number(b.dataset.cell))
+  const cellCount = (i: number) => { const el = cellEls(i)[0]; return el ? cellIndex(cellBlock(i)!, el)!.count : 0 }
   /** 只在表格里编辑一格。渲染出来的格子和源码对不上（表中表之类）时返回 false，调用方改为编辑整段源码。 */
   const openCell = (i: number, td: HTMLTableCellElement, at: 'start' | 'end' | { x: number; y: number }): boolean => {
     const cells = tableCells(blocks[i])
-    const els = cellEls(i)
-    const n = els.indexOf(td)
-    if (n < 0 || cells?.length !== els.length) return false
+    const block = cellBlock(i)
+    const found = block?.contains(td) ? cellIndex(block, td) : null
+    if (!found || cells?.length !== found.count) return false
+    const n = found.n
     if (active?.cell && active.index === i && active.cell.n === n) return true
     const style = getComputedStyle(td)
     const width = Math.ceil(td.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight))
+    // 换成输入框后各列会重新分配宽度：记下每一格现在多宽，编辑期间照样撑着
+    const columns = Object.fromEntries(cellEls(i).filter((c) => c.colSpan === 1).map((c) => [c.dataset.cell!, getComputedStyle(c).width]))
     const text = cellText(blocks[i], cells[n])
     const caret = at === 'start' ? 0 : at === 'end' ? -1 : renderedOffset(td, text, at.x, at.y)
     selection.clear()
     let index = i
     if (active && active.index !== i) index = finishEditing().map({ row: i, off: 0 }).row
     history.typing = null
-    setActive({ index, caret, cell: { n, base: blocks[i], cells, width } })
+    setActive({ index, caret, cell: { n, base: blocks[i], cells, width, columns } })
     return true
   }
   const moveCell = (move: CellMove, from: HTMLElement) => {
@@ -275,7 +298,7 @@ export function RowEditor({ place, docId, text, onChange, linked, history, inlin
     const x = box.left + Math.min(box.width / 2, 24)
     const row = (td.parentElement as HTMLTableRowElement).rowIndex
     const to = table.rows[move === 'up' ? row - 1 : row + td.rowSpan]
-    const cell = to && ([...to.cells].find((c) => { const r = c.getBoundingClientRect(); return x >= r.left && x < r.right }) ?? to.cells[0])
+    const cell = to && ([...to.cells].filter((c) => c.dataset.cell !== undefined).find((c) => { const r = c.getBoundingClientRect(); return x >= r.left && x < r.right }) ?? to.cells[0])
     if (cell) openCell(active.index, cell, 'end')
     else edges.nav(move === 'up' ? -1 : 1)
   }
@@ -312,7 +335,10 @@ export function RowEditor({ place, docId, text, onChange, linked, history, inlin
   const scrollToRow = (j: number) => requestAnimationFrame(() => wrap.current?.querySelector(`[data-src="${j}"]`)?.scrollIntoView({ block: 'nearest' }))
 
   /** 结构性改动（跨段删改、合并）之后：记历史、写回、光标落在指定处。 */
-  const restructure = (next: string[], caret: Point, before: Cursor) => {
+  const restructure = (list: string[], at: Point, before: Cursor) => {
+    const tidy = list === blocks ? { blocks: list, row: at.row } : tidyColumns(list, at.row)
+    const next = tidy.blocks
+    const caret = { ...at, row: tidy.row }
     if (next !== blocks) {
       record(before)
       setBlocks(next)
@@ -411,12 +437,27 @@ export function RowEditor({ place, docId, text, onChange, linked, history, inlin
       const r = now.row === null ? null : merged(now.blocks, now.order, now.row)
       if (r) restructure(r.blocks, r.caret, { index: i, caret: 0 })
     },
+    replace(i, text) {
+      const now = settled(i)
+      if (now.row === null) return
+      record(null)
+      const next = now.blocks.map((b, j) => (j === now.row ? text : b))
+      setBlocks(next)
+      emit(next)
+    },
+    relayout(next) {
+      if (active) return
+      selection.clear()
+      record(null)
+      setBlocks(next)
+      emit(next)
+    },
     remove(i) {
       selection.clear()
       const now = settled(i)
       if (now.row === null) return
       record(null)
-      const next = now.blocks.filter((_, j) => j !== now.row)
+      const next = tidyColumns(now.blocks.filter((_, j) => j !== now.row)).blocks
       setBlocks(next)
       emit(next)
     }
@@ -437,7 +478,7 @@ export function RowEditor({ place, docId, text, onChange, linked, history, inlin
     return {
       index: at.n,
       editor: <CellEditor
-        key={`${generation}:${at.n}`} text={cellText(at.base, at.cells[at.n])} caret={active.caret} width={at.width}
+        key={`${generation}:${at.n}`} text={cellText(at.base, at.cells[at.n])} caret={active.caret} width={at.width} columns={at.columns}
         onChange={(v, before) => edit(active.index, replaceCell(at.base, at.cells[at.n], v), before)} onMove={moveCell}
       />
     }
@@ -532,7 +573,7 @@ export function RowEditor({ place, docId, text, onChange, linked, history, inlin
               key={i}
               data-src={i}
               data-block={i}
-              className={cn('cursor-text rounded-md px-2 py-2', lazy, active?.index === i && '[content-visibility:visible]')}
+              className={cn('relative cursor-text rounded-md px-2 py-2', lazy, active?.index === i && '[content-visibility:visible]')}
               onClick={(e) => {
                 if (selection.justDragged() || (e.target as HTMLElement).closest('a,button,input') || window.getSelection()?.isCollapsed === false) return
                 const { clientX, clientY, currentTarget } = e
@@ -542,7 +583,7 @@ export function RowEditor({ place, docId, text, onChange, linked, history, inlin
                 // 已经在这张表里编辑：换一格不必等着分辨双击
                 if (td && active?.cell && active.index === i && openCell(i, td, { x: clientX, y: clientY })) return
                 // 点在表格的缝隙、旁边的空白上：不展开源码
-                const gap = !td && !!currentTarget.querySelector('.reading > table') && (!!hit.closest('table') || !hit.closest('.reading > *'))
+                const gap = !td && !!currentTarget.querySelector('.reading > .yi-table') && (!!hit.closest('table') || !hit.closest('.reading > *'))
                 const reading = currentTarget.querySelector<HTMLElement>('.reading')
                 const editor = view.current
                 const caret = reading ? renderedOffset(reading, blocks[i], clientX, clientY)
@@ -558,7 +599,8 @@ export function RowEditor({ place, docId, text, onChange, linked, history, inlin
                 })
               }}
             >
-              {(active?.index === i && !active.cell) || reveal?.row === i || covered.has(i) ? <div className="yi-source" data-kind={sourceKind(blocks[i])} lang={readingLang(blocks[i])}>{source(blocks[i], i)}</div> : <Preview docId={docId} text={active?.index === i && active.cell ? active.cell.base : blocks[i]} cell={active?.index === i ? cellEditor() : undefined} />}
+              <GroupLine at={layout.groups.get(i)} className="left-0" />
+              {(active?.index === i && !active.cell) || reveal?.row === i || covered.has(i) ? <div className="yi-source" data-kind={sourceKind(blocks[i])} lang={readingLang(blocks[i])}>{source(blocks[i], i)}</div> : (near(i) || active?.index === i) && <Preview docId={docId} text={active?.index === i && active.cell ? active.cell.base : blocks[i]} cell={active?.index === i ? cellEditor() : undefined} />}
             </div>
           ))}
           <div className="h-24" />
@@ -574,12 +616,12 @@ export function RowEditor({ place, docId, text, onChange, linked, history, inlin
       <ZoomBadge zoom={zoom} />
       {aligned ? (
         <Zoomable zoom={zoom} data-place="src" className="h-full">
-          {blocks.map((b, i) => (
+          {order.map((i) => [blocks[i], i] as const).map(([b, i]) => (
             <section key={i} data-row={i} style={split.rows} className={cn(rowCls, 'grid')}>
-              <Gutter index={i} active={active?.index === i} />
+              <Gutter index={layout.number(i)} active={active?.index === i} group={layout.groups.get(i)} />
               <div data-src={i} data-col="a" className="min-w-0 px-6 py-4 @max-2xl:px-3">{source(b, i)}</div>
               <div data-col="b" className="min-w-0 cursor-text border-l px-6 py-4 @max-2xl:px-3" onClick={() => { if (!selection.justDragged() && window.getSelection()?.isCollapsed !== false) activate(i, -1) }}>
-                <Preview docId={docId} text={b} />
+                {near(i) && <Preview docId={docId} text={b} />}
               </div>
             </section>
           ))}
@@ -588,9 +630,9 @@ export function RowEditor({ place, docId, text, onChange, linked, history, inlin
       ) : (
         <div className="grid h-full" style={split.columns}>
           <div ref={sourceCol} data-place="src" data-col="a" className="min-h-0 overflow-auto">
-            {blocks.map((b, i) => (
+            {order.map((i) => [blocks[i], i] as const).map(([b, i]) => (
               <div key={i} data-src={i} className={cn('flex pr-6', lazy)}>
-                <Gutter index={i} active={active?.index === i} />
+                <Gutter index={layout.number(i)} active={active?.index === i} group={layout.groups.get(i)} />
                 <div className="min-w-0 flex-1 py-4" onClick={(e) => {
                   const editor = view.current
                   if (!clickLocation || active?.index !== i || !editor?.contentDOM.contains(e.target as Node) || selection.justDragged() || e.shiftKey || e.detail > 1 || !editor.state.selection.main.empty) return
@@ -602,9 +644,9 @@ export function RowEditor({ place, docId, text, onChange, linked, history, inlin
             <div className="h-24" />
           </div>
           <Zoomable ref={previewCol} zoom={zoom} expandable data-place="row" data-col="b" className="min-h-0 border-l">
-            {blocks.map((b, i) => (
+            {order.map((i) => [blocks[i], i] as const).map(([b, i]) => (
               <div key={i} data-row={i} className={cn('cursor-text px-6 py-4', lazy)} onClick={(e) => jumpSource(i, e)}>
-                <Preview docId={docId} text={b} />
+                {near(i) && <Preview docId={docId} text={b} />}
               </div>
             ))}
             <div className="h-24" />

@@ -69,20 +69,24 @@ export function firstHeading(markdown: string): string | undefined {
   return /^#[ \t]+(.+)$/m.exec(markdown)?.[1].trim()
 }
 
+/** 笔记也是 Markdown，但不是稿子：不能列进文档的文件里，更不能被当成正文打开。 */
+export const NOTES_FILE = 'yi-notes.md'
+
 const rank = (f: string) => (f.endsWith('_cleaned.md') ? 0 : f.endsWith('_source.md') ? 1 : f.endsWith('.partial.md') ? 4 : f.endsWith('_translated.md') ? 3 : 2) // 译文不能排到导入的稿子前面
 
 export async function listDocs(isActive: (id: string) => boolean, isTranslating: (id: string) => boolean = () => false): Promise<LibraryState> {
   const root = await libraryDir()
   await mkdir(root, { recursive: true })
   const out: DocRecord[] = []
-  for (const entry of await readdir(root, { withFileTypes: true })) {
-    if (!entry.isDirectory() || entry.name.startsWith('.')) continue
+  // 各篇一起读：逐篇等的话，文档一多启动就慢
+  await Promise.all((await readdir(root, { withFileTypes: true })).map(async (entry) => {
+    if (!entry.isDirectory() || entry.name.startsWith('.')) return
     const id = entry.name
     const folder = join(root, id)
     const names = await readdir(folder)
-    const files = names.filter((n) => n.toLowerCase().endsWith('.md')).sort((a, b) => rank(a) - rank(b) || a.localeCompare(b))
+    const files = names.filter((n) => n.toLowerCase().endsWith('.md') && n !== NOTES_FILE).sort((a, b) => rank(a) - rank(b) || a.localeCompare(b))
     const meta = await readMeta(id)
-    if (!meta && !files.length) continue
+    if (!meta && !files.length) return
     let stage = meta?.stage ?? 'imported'
     let error = meta?.error
     let reviewing = !!meta?.reviewing
@@ -118,11 +122,11 @@ export async function listDocs(isActive: (id: string) => boolean, isTranslating:
       translated: !!files[0] && names.includes(pairFiles(files[0]).translated),
       translating: isTranslating(id)
     })
-  }
+  }))
   const { folders, order } = await readIndex()
   const known = new Set(folders.map((f) => f.id))
   for (const d of out) if (d.folder && !known.has(d.folder)) d.folder = undefined // 文件夹已不存在 → 视为未分类
-  out.sort((a, b) => b.updated.localeCompare(a.updated))
+  out.sort((a, b) => b.updated.localeCompare(a.updated) || a.id.localeCompare(b.id))
   return { docs: out, folders: folders.sort((a, b) => a.name.localeCompare(b.name, 'zh')), order }
 }
 

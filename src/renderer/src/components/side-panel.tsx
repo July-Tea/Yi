@@ -1,0 +1,53 @@
+/** 右侧面板：解答和修改是两个互不相干的 Agent；批注和它们共用同一份内容。 */
+import { useState, type ComponentProps } from 'react'
+import { Check, Copy, RotateCcw } from 'lucide-react'
+import { toast } from 'sonner'
+import { ChatPanel, resetChat, useChatState } from '@/components/chat-panel'
+import { MarksPanel, marksMarkdown } from '@/components/marks-panel'
+import { Button } from '@/components/ui/button'
+import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
+import type { Mark } from '@shared/marks'
+import type { ChatMode } from '@shared/types'
+import { useMarks } from '@/lib/marks'
+import { setPanelTab, usePanelTab, type PanelTab } from '@/lib/panel'
+
+type Props = Omit<ComponentProps<typeof ChatPanel>, 'mode'> & { onMark(mark: Mark): void; onNote(mark: Mark): void; onSource(quote: string): void }
+
+export function SidePanel({ onMark, onNote, onSource, ...chat }: Props) {
+  const tab = usePanelTab()
+  const { docId, file, text, questionCount = 0 } = chat
+  return (
+    <aside className="bg-background flex h-full w-full min-w-0 flex-col" aria-label="右侧面板">
+      <div className="flex h-10 shrink-0 items-center justify-between gap-1 border-b pr-2 pl-2 select-none">
+        <Tabs value={tab} onValueChange={(v) => setPanelTab(v as PanelTab)}>
+          <TabsList variant="line" className="gap-0 p-0 group-data-[orientation=horizontal]/tabs:h-10">
+            {([['ask', '解答'], ['edit', '修改'], ['marks', '批注']] as const).map(([value, label]) => (
+              <TabsTrigger key={value} value={value} className="flex-none px-2 group-data-[orientation=horizontal]/tabs:after:-bottom-px group-data-[orientation=horizontal]/tabs:after:inset-x-2">
+                {label}
+                {value === 'edit' && questionCount > 0 && tab !== 'edit' && <span className="bg-signal absolute top-2.5 right-0.5 size-1.5 rounded-full" />}
+              </TabsTrigger>
+            ))}
+          </TabsList>
+        </Tabs>
+        {tab === 'marks' ? <MarkActions docId={docId} /> : <NewChat docId={docId} mode={tab} />}
+      </div>
+      {tab === 'marks' ? <MarksPanel key={docId} docId={docId} text={text ?? ''} onOpen={onMark} onNote={onNote} onQuote={onSource} />
+        : <ChatPanel key={tab + docId} mode={tab} {...chat} inputPlaceholder={tab === 'edit' ? chat.inputPlaceholder : undefined} />}
+    </aside>
+  )
+}
+
+function NewChat({ docId, mode }: { docId: string; mode: ChatMode }) {
+  const state = useChatState(docId, mode)
+  return <Button variant="ghost" size="icon" className="size-7" aria-label="新对话" disabled={state.busy || !state.msgs.length} onClick={() => resetChat(docId, mode)}><RotateCcw className="size-3.5" /></Button>
+}
+
+function CopyButton({ label, text }: { label: string; text(): string }) {
+  const [done, setDone] = useState(false)
+  return <Button variant="ghost" size="icon" className="size-7" aria-label={label} onClick={() => void navigator.clipboard.writeText(text()).then(() => { setDone(true); window.setTimeout(() => setDone(false), 1600) }, () => toast.error('复制失败'))}>{done ? <Check className="size-3.5" /> : <Copy className="size-3.5" />}</Button>
+}
+
+function MarkActions({ docId }: { docId: string }) {
+  const marks = useMarks(docId)
+  return marks.length ? <CopyButton label="复制全部批注" text={() => marksMarkdown(marks)} /> : null
+}

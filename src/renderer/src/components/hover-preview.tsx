@@ -5,6 +5,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react'
 import { createPortal } from 'react-dom'
 import { motion } from 'motion/react'
+import { stripSize, withoutMarkers } from '@shared/columns'
 import { buildIndex, citationNumbers, figureKey, findCitations, type RefIndex } from '@shared/references'
 import { Markdown } from '@/components/markdown'
 import { jumpTo } from '@/lib/flash'
@@ -19,7 +20,7 @@ type Card = { markdown: string }
 type Hit = { key: string; card: Card; rect: DOMRect; range?: Range }
 
 const cache = new WeakMap<string[], RefIndex>()
-const indexOf = (blocks: string[]) => cache.get(blocks) ?? cache.set(blocks, buildIndex(blocks)).get(blocks)!
+const indexOf = (blocks: string[]) => cache.get(blocks) ?? cache.set(blocks, buildIndex(withoutMarkers(blocks).map(stripSize))).get(blocks)!
 
 const noteCard = (index: RefIndex, label: string): Card | null => {
   const body = index.notes.get(label.toLowerCase())

@@ -1,4 +1,7 @@
+import type { NoteDraft, NoteView } from './notes'
 import type { FoundDoc, LibraryQuery } from './library-search'
+import type { Mark, MarkOp } from './marks'
+import type { NoteEdit, NoteVersion } from './notes'
 import type { OcrLanguage, OcrOptions, OcrStatus, PdfRect, PdfTextPage } from './pdf-location'
 /** PDF 提取引擎：云端 Datalab，或本机运行的 Marker */
 export type ExtractEngine = 'datalab' | 'marker'
@@ -80,6 +83,8 @@ export interface PaperCard {
 }
 
 export type DocStage = 'queued' | 'converting' | 'ready' | 'failed' | 'imported'
+
+export interface Refigured { after: string; restored: number; missed: number; /** 截下来的图片（相对路径），放弃时要删掉 */ files: string[] }
 
 export interface DocRecord {
   /** 文档文件夹名，同时作为唯一 id */
@@ -215,6 +220,8 @@ export interface StoredChatMessage {
   quote?: string
   remembered?: { preference: Preference; removed?: boolean }[]
   images?: { edit: ImageEdit; restored?: boolean }[]
+  captures?: Capture[]
+  wrote?: { what: 'note' | 'mark'; text: string; ref?: string }[]
   proposal?: { state: 'applied' | 'discarded' | 'expired' }
   error?: string
   activity?: ChatActivity[]
@@ -254,21 +261,42 @@ export interface ImageEdit {
   backup: string
 }
 
+/** ask：解答，只读稿子；edit：修改，给出改动由用户采纳。各有各的对话。 */
+export type ChatMode = 'ask' | 'edit'
+
 export interface ChatRequest {
   file?: string
   /** 发送时编辑器里的全文（Agent 在它的副本上改） */
   text: string
   /** 用户选中的内容（可选） */
   selection?: string
+  /** 在笔记页说的话：连同眼前的笔记和光标、选区一起给 */
+  note?: NoteView
   message: string
 }
 
-export type ChatEvent =
-  | { id: string; type: 'activity'; activity: ChatActivity }
-  | { id: string; type: 'text'; delta: string }
-  | { id: string; type: 'step'; doing: string }
-  | { id: string; type: 'remembered'; preference: Preference }
-  | { id: string; type: 'image'; edit: ImageEdit }
+/** 从 PDF 截下来的图 */
+export interface Capture { file: string; page: number; width: number; height: number }
+
+export type ChatEvent = { id: string; mode: ChatMode } & (
+  | { type: 'activity'; activity: ChatActivity }
+  | { type: 'text'; delta: string }
+  | { type: 'step'; doing: string }
+  /** 这一条处理完了，前面的事件都已发出 */
+  | { type: 'end' }
+  | { type: 'remembered'; preference: Preference }
+  | { type: 'image'; edit: ImageEdit }
+  | { type: 'capture'; capture: Capture }
+  | { type: 'wrote'; what: 'note' | 'mark'; text: string; ref?: string }
+)
+
+/** AI 动了批注或笔记，或正在评论里回复 */
+export type MarkEvent =
+  | { id: string; type: 'marks'; op: MarkOp }
+  | { id: string; type: 'notes'; edit: NoteEdit; before: string; after: string }
+  /** AI 正在往笔记里写、还没写完的内容；null 是写完或没写成 */
+  | { id: string; type: 'note-draft'; draft: NoteDraft | null }
+  | { id: string; type: 'reply'; mark: string; delta: string }
 
 export interface ChatResult {
   reply: string
@@ -292,16 +320,18 @@ export interface YiApi {
     onSmartZoom(listener: () => void): () => void
   }
   chat: {
-    active(id: string): Promise<boolean>
-    send(id: string, request: ChatRequest): Promise<ChatResult>
+    active(id: string, mode?: ChatMode): Promise<boolean>
+    send(id: string, request: ChatRequest, mode?: ChatMode): Promise<ChatResult>
     recovered(id: string): Promise<{ request: ChatRequest; result: ChatResult } | null>
     acknowledge(id: string): Promise<void>
-    cancel(id: string): Promise<void>
-    reset(id: string): Promise<void>
+    cancel(id: string, mode?: ChatMode): Promise<void>
+    reset(id: string, mode?: ChatMode): Promise<void>
     questions(id: string): Promise<ReviewQuestion[]>
-    history(id: string): Promise<StoredChatMessage[]>
+    history(id: string, mode?: ChatMode): Promise<StoredChatMessage[]>
     /** 空数组表示清空 */
-    save(id: string, messages: StoredChatMessage[]): Promise<void>
+    save(id: string, messages: StoredChatMessage[], mode?: ChatMode): Promise<void>
+    /** 放弃了改动：没用上的 PDF 截图一并清掉 */
+    dropCaptures(id: string, files: string[]): Promise<void>
     /** 采纳了 Agent 的改动：让「用户手改了几处」的基线跟着走 */
     adopt(id: string, before: string, after: string): Promise<void>
     /** 相对复核结果，用户手改了几处 */
@@ -311,6 +341,20 @@ export interface YiApi {
     /** 不给 index 就是全部忽略 */
     dismissQuestion(id: string, index?: number): Promise<ReviewQuestion[]>
     onEvent(listener: (event: ChatEvent) => void): () => void
+  }
+  marks: {
+    list(id: string): Promise<Mark[]>
+    change(id: string, op: MarkOp): Promise<void>
+    /** 请 AI 在这条评论下回复；text 是稿子现在的全文 */
+    ask(id: string, mark: string, text: string): Promise<void>
+    stop(id: string, mark: string): Promise<void>
+    onEvent(listener: (event: MarkEvent) => void): () => void
+  }
+  notes: {
+    read(id: string): Promise<string>
+    /** fresh：整篇换掉（恢复旧版本），单独记一版 */
+    write(id: string, text: string, fresh?: boolean): Promise<void>
+    versions(id: string): Promise<NoteVersion[]>
   }
   images: {
     /** op 见 main/images.ts 的 ImageOp：crop、trim、rotate、flip、resize */
@@ -329,7 +373,13 @@ export interface YiApi {
     remove(id: string): Promise<Preference[]>
   }
   settings: { get(): Promise<Settings>; set(value: Settings): Promise<Settings>; pickLibraryDir(): Promise<string | null> }
+  figures: {
+    /** 把误认成表格的图换回原页截图；只返回改好的全文，不写稿子 */
+    restore(id: string, text: string): Promise<Refigured>
+  }
   search: {
+    /** 预先读好正文，查的时候更快 */
+    warm(docs: { id: string; file: string }[]): Promise<void>
     /** 在这些文档的原文与译文里查找；又发起了新的查找时返回 null */
     library(docs: { id: string; file: string }[], query: LibraryQuery): Promise<FoundDoc[] | null>
   }

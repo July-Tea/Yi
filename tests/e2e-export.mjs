@@ -91,6 +91,12 @@ try {
   await page.getByRole('menuitem', { name: '复制译文' }).click(); await wait(300); assert.equal(await copied(), TRANSLATED)
   const batch = join(data, 'batch'); mkdirSync(batch); writeFileSync(join(batch, 'Growth Model.md'), 'mine')
   await dialogs(null, batch)
+  // 「导出」子菜单偶尔自己收起，原因还没找到：失败时打印这段时间的焦点与指针事件
+  await page.evaluate(() => {
+    window.__events = []
+    const name = (e) => (e instanceof Element ? `${e.tagName}[${e.getAttribute('role') ?? ''}] ${(e.textContent ?? '').trim().slice(0, 12)}` : 'window')
+    for (const type of ['focusin', 'blur', 'pointermove', 'pointerout', 'scroll', 'resize']) window.addEventListener(type, (e) => { window.__events.push(`${Math.round(performance.now())} ${type} ${name(e.target)} ${e.clientX ?? ''},${e.clientY ?? ''}`); if (window.__events.length > 60) window.__events.shift() }, true)
+  })
   const select = async () => { await page.locator('[data-doc="d1"] button').click(); await page.locator('[data-doc="d2"] button').click({ modifiers: ['Meta'] }); await page.locator('[data-doc="d2"] button').click({ button: 'right' }); await page.getByRole('menuitem', { name: '导出' }).hover() }
   await select(); await page.getByRole('menuitem', { name: '导出原文 2 篇…' }).waitFor(); await wait(200)
   await page.screenshot({ path: join(data, 'batch.png') })
@@ -110,5 +116,6 @@ try {
 } catch (e) {
   await page.screenshot({ path: join(data, 'failed.png') }).catch(() => {})
   console.log('现场', data, errors)
+  console.log((await page.evaluate(() => window.__events ?? []).catch(() => [])).join('\n'))
   throw e
 } finally { await app.close() }

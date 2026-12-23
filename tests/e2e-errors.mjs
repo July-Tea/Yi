@@ -29,7 +29,7 @@ page.setDefaultTimeout(8000)
 const errors = []
 page.on('pageerror', (e) => errors.push(e.message))
 const shot = (name) => page.screenshot({ path: join(data, name + '.png') })
-const panel = page.locator('aside[aria-label="Agent 对话"]')
+const panel = page.locator('aside[aria-label="右侧面板"]')
 const say = async (text) => { await panel.locator('textarea').fill(text); await panel.getByRole('button', { name: '发送' }).click() }
 const last = async (n) => { await page.waitForFunction((n) => document.querySelectorAll('aside [role="alert"]').length === n, n); return panel.getByRole('alert').last().innerText() }
 
@@ -42,7 +42,8 @@ try {
   await page.locator('[data-doc="d1"] button').click()
   await page.waitForSelector('role=tab[name="编辑"]')
   await page.waitForTimeout(800)
-  if (!(await panel.isVisible())) await page.locator('button[aria-label="Agent 对话"]').click()
+  if (!(await panel.isVisible())) await page.locator('button[aria-label="右侧面板"]').click()
+  await panel.getByRole('tab', { name: '修改' }).click()
   await say('把标题改短')
   assert.match(await last(1), /^模型接口出错\n+402 Insufficient Balance$/)
   assert.equal(await panel.getByText('执行失败').count(), 0, '没调用过工具时不再重复一行「执行失败」')

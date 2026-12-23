@@ -1,6 +1,8 @@
 /** 原文/译文按段落配对与译文校验（纯函数，不依赖 Electron）。 */
 import { createHash } from 'node:crypto'
 import type { PairRow } from '@shared/types'
+import { markerOf, stripSize } from '@shared/columns'
+import { copyLayout, stripLayout } from '@shared/table-layout'
 import { splitParagraphs } from './cleaner'
 
 export interface Entry {
@@ -18,7 +20,8 @@ export interface PairRecord {
   entries: (Entry | null)[]
 }
 
-export const hashOf = (text: string) => createHash('sha256').update(text).digest('hex').slice(0, 16)
+/** 表格的版式注释不算内容：改了合并方式，译文照样有效。 */
+export const hashOf = (text: string) => createHash('sha256').update(stripLayout(text)).digest('hex').slice(0, 16)
 
 /** 译文文件与配对记录的文件名：<原文名去掉 _cleaned>_translated.md / .yi.json */
 export function pairFiles(sourceFile: string) {
@@ -28,8 +31,8 @@ export function pairFiles(sourceFile: string) {
 
 /** 代码、独立公式、纯图片：原样保留。 */
 export function isVerbatim(block: string): boolean {
-  const t = block.trim()
-  return t.startsWith('```') || t.startsWith('~~~') || t.startsWith('$$') || /^!\[[^\]]*\]\([^)\n]+\)$/.test(t)
+  const t = stripSize(block.trim())
+  return !!markerOf(t) || t.startsWith('```') || t.startsWith('~~~') || t.startsWith('$$') || /^!\[[^\]]*\]\([^)\n]+\)$/.test(t)
 }
 
 /**
@@ -38,6 +41,11 @@ export function isVerbatim(block: string): boolean {
  * check 为假时不校验译文（全局查找只要文字，不看状态）。
  */
 export function buildRows(sourceText: string, record: PairRecord | null, check = true): PairRow[] {
+  // 表格译文的版式总是跟着原文走
+  return pairRows(sourceText, record, check).map((r) => (r.translation && !r.verbatim && r.source.includes('|') ? { ...r, translation: copyLayout(r.source, r.translation) } : r))
+}
+
+function pairRows(sourceText: string, record: PairRecord | null, check: boolean): PairRow[] {
   const paragraphs = splitParagraphs(sourceText)
   const entries = record?.entries ?? []
   const used = new Set<number>()
@@ -62,7 +70,7 @@ export function buildRows(sourceText: string, record: PairRecord | null, check =
     if (hit && problem && !softOk) return { index, source, translation: hit.text, status: 'stale', verbatim }
     if (hit) return { index, source, translation: hit.text, status: 'done', verbatim, manual: hit.manual, kept: hit.kept }
     const old = entries[index]
-    if (old && !used.has(index)) return { index, source, translation: old.text, status: 'stale', verbatim }
+    if (old && !used.has(index)) return { index, source, translation: old.text, status: 'stale', verbatim, ...(old.manual ? { manual: true } : {}) }
     return { index, source, translation: null, status: 'pending', verbatim }
   })
 }

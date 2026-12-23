@@ -4,6 +4,7 @@
  */
 import { isFootnoteBlock } from './footnotes'
 import { splitParagraphs } from './paragraphs'
+import { groupsOf, isImage, markerOf } from './columns'
 
 export type Point = { row: number; off: number }
 /** anchor 是起手的一端，focus 是跟着鼠标 / 方向键移动的一端。 */
@@ -19,7 +20,20 @@ export function orderedRange(order: number[], { anchor, focus }: Sel): { from: P
 
 export function selectionText(blocks: string[], order: number[], sel: Sel): string {
   const { from, to, rows } = orderedRange(order, sel)
-  return rows.map((row) => blocks[row].slice(row === from.row ? from.off : 0, row === to.row ? to.off : blocks[row].length)).join('\n\n')
+  const parts = new Map(rows.map((row) => [row, blocks[row].slice(row === from.row ? from.off : 0, row === to.row ? to.off : blocks[row].length)]))
+  const groups = groupsOf(blocks).filter((g) => g.columns.every((c) => c.every((i) => parts.has(i))))
+  if (!groups.length) return [...parts.values()].join('\n\n')
+  // 整组都选中了：并排的标记一起带走
+  return rows.flatMap((row) => {
+    const g = groups.find((g) => row > g.open && row < g.close)
+    if (!g) return [parts.get(row)!]
+    const out: string[] = []
+    let k = row - 1
+    while (k >= g.open && markerOf(blocks[k])) k--
+    out.push(...blocks.slice(k + 1, row), parts.get(row)!)
+    if (g.columns.flat().at(-1) === row) out.push(...blocks.slice(row + 1, g.close + 1))
+    return out
+  }).join('\n\n')
 }
 
 /** 把选中内容换成 insert，首尾两段接成一段。结果可能是空段——光标停在那里，离开时再清掉。 */
@@ -32,7 +46,7 @@ export function replaceSelection(blocks: string[], order: number[], sel: Sel, in
 }
 
 /** 这些段落拼到别的文字上就坏了：代码、公式、表格、图片、页底注释。 */
-const isSealed = (block: string) => /^\s*(```|~~~|\$\$|\\\[|<table\b|\||!\[[^\]]*\]\([^)\n]*\)\s*$)/i.test(block) || isFootnoteBlock(block)
+const isSealed = (block: string) => isImage(block) || /^\s*(```|~~~|\$\$|\\\[|<table\b|\||!\[[^\]]*\]\([^)\n]*\)\s*$)/i.test(block) || isFootnoteBlock(block)
 
 /**
  * 段首退格（或上一段段尾按 Delete）：把 row 并入显示顺序里的上一段。
@@ -43,7 +57,9 @@ export function mergeUp(blocks: string[], order: number[], row: number): { block
   if (at <= 0) return null
   const prev = order[at - 1]
   const end = { row: prev, off: blocks[prev].length }
-  if (blocks[row].trim() && blocks[prev].trim() && (isSealed(blocks[row]) || isSealed(blocks[prev]))) return { blocks, caret: end }
+  // 中间隔着并排的标记：不在同一栏，接起来版面就乱了
+  const apart = blocks.slice(prev + 1, row).some((b) => markerOf(b))
+  if (blocks[row].trim() && blocks[prev].trim() && (apart || isSealed(blocks[row]) || isSealed(blocks[prev]))) return { blocks, caret: end }
   return replaceSelection(blocks, order, { anchor: end, focus: { row, off: 0 } }, '')
 }
 

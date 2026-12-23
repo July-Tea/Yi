@@ -1,4 +1,5 @@
 import { isFootnoteBlock } from './footnotes'
+import { stripSize } from './columns'
 
 /** 一段源码在阅读版式里该按什么排：标题、注释、列表、引用、普通文字照渲染后的样子；表格、公式、代码、整段 HTML 是 raw，用等宽。 */
 export type SourceKind = 'h1' | 'h2' | 'h3' | 'h4' | 'note' | 'list' | 'quote' | 'text' | 'raw'
@@ -13,7 +14,7 @@ export function sourceKind(block: string): SourceKind {
   const heading = /^(#{1,6})[ \t]/.exec(text)
   if (heading && !text.trimEnd().includes('\n')) return heading[1].length > 4 ? 'text' : (`h${heading[1].length}` as SourceKind)
   if (isFootnoteBlock(text)) return 'note'
-  if (/^(?:```|~~~|\$\$|\\\[|\|)/.test(text) || DELIMITER.test(text) || IMAGES_ONLY.test(text)) return 'raw'
+  if (/^(?:```|~~~|\$\$|\\\[|\|)/.test(text) || DELIMITER.test(text) || IMAGES_ONLY.test(stripSize(text))) return 'raw'
   if (/^<[!/a-z]/i.test(text) && !INLINE_HTML.test(text) && !/^<(?:https?:|mailto:)/i.test(text)) return 'raw'
   if (/^(?:[-*+]|\d{1,9}[.)])[ \t]/.test(text)) return 'list'
   if (text.startsWith('>')) return 'quote'

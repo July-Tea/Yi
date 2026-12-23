@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer, webUtils } from 'electron'
-import type { ChatEvent, ConvertEvent, MarkerEvent, TranslateEvent, YiApi } from '@shared/types'
+import type { ChatEvent, ConvertEvent, MarkEvent, MarkerEvent, TranslateEvent, YiApi } from '@shared/types'
 
 const invoke = (channel: string, ...args: unknown[]) => ipcRenderer.invoke(channel, ...args)
 
@@ -21,15 +21,16 @@ const api: YiApi = {
     }
   },
   chat: {
-    active: (id) => invoke('chat:active', id),
-    send: (id, request) => invoke('chat:send', id, request),
+    active: (id, mode) => invoke('chat:active', id, mode),
+    send: (id, request, mode) => invoke('chat:send', id, request, mode),
     recovered: (id) => invoke('chat:recovered', id),
     acknowledge: (id) => invoke('chat:acknowledge', id),
-    cancel: (id) => invoke('chat:cancel', id),
-    reset: (id) => invoke('chat:reset', id),
+    cancel: (id, mode) => invoke('chat:cancel', id, mode),
+    reset: (id, mode) => invoke('chat:reset', id, mode),
     questions: (id) => invoke('chat:questions', id),
-    history: (id) => invoke('chat:history', id),
-    save: (id, messages) => invoke('chat:save', id, messages),
+    history: (id, mode) => invoke('chat:history', id, mode),
+    save: (id, messages, mode) => invoke('chat:save', id, messages, mode),
+    dropCaptures: (id, files) => invoke('chat:dropCaptures', id, files),
     adopt: (id, before, after) => invoke('chat:adopt', id, before, after),
     changes: (id, text) => invoke('chat:changes', id, text),
     learn: (id, text) => invoke('chat:learn', id, text),
@@ -39,6 +40,22 @@ const api: YiApi = {
       ipcRenderer.on('chat:event', handler)
       return () => ipcRenderer.removeListener('chat:event', handler)
     }
+  },
+  marks: {
+    list: (id) => invoke('marks:list', id),
+    change: (id, op) => invoke('marks:change', id, op),
+    ask: (id, mark, text) => invoke('marks:ask', id, mark, text),
+    stop: (id, mark) => invoke('marks:stop', id, mark),
+    onEvent: (listener) => {
+      const handler = (_: unknown, event: MarkEvent) => listener(event)
+      ipcRenderer.on('marks:event', handler)
+      return () => ipcRenderer.removeListener('marks:event', handler)
+    }
+  },
+  notes: {
+    read: (id) => invoke('notes:read', id),
+    write: (id, text, fresh) => invoke('notes:write', id, text, fresh),
+    versions: (id) => invoke('notes:versions', id)
   },
   images: {
     edit: (id, file, op) => invoke('images:edit', id, file, op),
@@ -62,7 +79,9 @@ const api: YiApi = {
     save: (docs, kind) => invoke('export:save', docs, kind),
     reveal: () => invoke('export:reveal')
   },
+  figures: { restore: (id, text) => invoke('figures:restore', id, text) },
   search: {
+    warm: (docs) => invoke('search:warm', docs),
     library: (docs, query) => invoke('search:library', docs, query)
   },
   library: {

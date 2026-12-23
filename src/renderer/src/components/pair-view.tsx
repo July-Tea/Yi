@@ -1,11 +1,15 @@
-import { memo, useCallback, useEffect, useImperativeHandle, useRef, useState } from 'react'
+import { memo, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react'
 import { AnimatePresence, motion } from 'motion/react'
 import { AlertCircle, Pencil, RefreshCw } from 'lucide-react'
 import type { DocRecord, PairRow } from '@shared/types'
 import type { Pairs } from '@/components/pair-controls'
 import { footnotesLast } from '@shared/footnotes'
 import { Markdown } from '@/components/markdown'
-import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '@/components/ui/alert-dialog'
+import { GroupIcon, GroupLine, useGroups, type InGroup } from '@/components/group-mark'
+import { confirmCover } from '@/components/cover-confirm'
+import { coveredByTranslation } from '@shared/covered'
+import type { Mark } from '@shared/marks'
+import { useMarks } from '@/lib/marks'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Progress } from '@/components/ui/progress'
@@ -36,11 +40,13 @@ const dot: Record<PairRow['status'], string> = {
 }
 
 /** 左侧栏：段号 + 状态点（青灰＝已译，琥珀＝原文已改，红＝失败，空心灰＝未译）。 */
-const Gutter = memo(function Gutter({ row }: { row: PairRow }) {
+const Gutter = memo(function Gutter({ row, n, group }: { row: PairRow; n: number; group?: InGroup }) {
   return (
-    <div className="flex w-12 shrink-0 flex-col items-center gap-2 pt-5 select-none">
-      <span className="text-muted-foreground/70 text-[11px] tabular-nums">{row.index + 1}</span>
+    <div className="relative flex w-12 shrink-0 flex-col items-center gap-2 pt-5 pl-2 select-none">
+      <span className="text-muted-foreground/70 text-[11px] tabular-nums">{n}</span>
       {!row.verbatim && <span className={cn('size-1.5 rounded-full', dot[row.status])} />}
+      <GroupIcon at={group} />
+      <GroupLine at={group} className="right-0" />
     </div>
   )
 })
@@ -102,15 +108,18 @@ const SourceCell = memo(function SourceCell({ docId, text }: { docId: string; te
 export function PairView({ doc, pairs, linked, reveal, zoom, actions }: { actions: React.RefObject<PairActions | null>; doc: DocRecord; pairs: Pairs; linked: boolean; reveal: { row: number } | null; zoom: Zoom }) {
   const { rows, running, stats } = pairs
   const wrap = useRef<HTMLDivElement>(null)
+  const layout = useGroups(useMemo(() => (rows ?? []).map((r) => r.source), [rows]))
   // 回调保持同一个引用，段落组件才能跳过无关的重绘
   const latest = useRef(pairs)
   latest.current = pairs
-  const [confirming, setConfirming] = useState<number | null>(null)
+  const marks = useRef<Mark[]>([])
+  marks.current = useMarks(doc.id)
   const [editing, setEditing] = useState<{ index: number } | null>(null)
   const retranslate = useCallback((index: number) => {
-    const row = latest.current.rows?.[index]
-    if (row?.manual && row.translation) setConfirming(index)
-    else void latest.current.start([index])
+    const { rows } = latest.current
+    if (!rows) return
+    const covered = coveredByTranslation(rows, marks.current, [index])
+    void confirmCover({ title: '重新翻译这一段？', what: covered.manual ? '这段译文你手动改过，重新翻译会覆盖它。' : '现在的译文会被换掉。', action: '重新翻译', covered }).then((ok) => { if (ok) void latest.current.start([index]) })
   }, [])
   useImperativeHandle(actions, () => ({ edit: (index) => setEditing({ index }), retranslate }), [retranslate])
   const saveOne = useCallback((index: number, text: string) => latest.current.saveRow(index, text), [])
@@ -141,7 +150,7 @@ export function PairView({ doc, pairs, linked, reveal, zoom, actions }: { action
   if (!rows.length) return <p className="text-muted-foreground p-8 text-sm">原文是空的，没有可对照的段落。</p>
 
   const source = (row: PairRow) => <SourceCell docId={doc.id} text={row.source} />
-  const ordered = footnotesLast(rows, (r) => r.source)
+  const ordered = footnotesLast(layout.hidden.size ? rows.filter((r) => !layout.hidden.has(r.index)) : rows, (r) => r.source)
   const translation = (row: PairRow) => (
     <div data-unit={row.index}>
       <TranslationCell row={row} docId={doc.id} busy={running} asSource={reveal?.row === row.index} editNow={editing?.index === row.index ? editing : null} onRetranslate={retranslate} onSave={saveOne} />
@@ -166,7 +175,7 @@ export function PairView({ doc, pairs, linked, reveal, zoom, actions }: { action
         <Zoomable zoom={zoom} data-place="pair" className="min-h-0 flex-1">
           {ordered.map((row) => (
             <section key={row.index} data-pos="" data-pair={row.index} style={split.rows} className="grid border-b border-dashed last:border-0">
-              <Gutter row={row} />
+              <Gutter row={row} n={layout.number(row.index)} group={layout.groups.get(row.index)} />
               <div data-col="a" className="min-w-0 px-6 py-4 @max-2xl:px-3">{source(row)}</div>
               <div data-col="b" className="min-w-0 border-l py-4 pr-10 pl-6 @max-2xl:pr-8 @max-2xl:pl-3">{translation(row)}</div>
             </section>
@@ -181,7 +190,7 @@ export function PairView({ doc, pairs, linked, reveal, zoom, actions }: { action
             <Zoomable expandable zoom={zoomA} data-place="pair" data-col="a" className="h-full">
               {ordered.map((row) => (
                 <div key={row.index} data-pos="" data-pair={row.index} className="flex pr-6">
-                  <Gutter row={row} />
+                  <Gutter row={row} n={layout.number(row.index)} group={layout.groups.get(row.index)} />
                   <div className="min-w-0 flex-1 py-4">{source(row)}</div>
                 </div>
               ))}
@@ -197,18 +206,6 @@ export function PairView({ doc, pairs, linked, reveal, zoom, actions }: { action
           </div>
         </div>
       )}
-      <AlertDialog open={confirming !== null} onOpenChange={(open) => !open && setConfirming(null)}>
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>重新翻译这一段？</AlertDialogTitle>
-            <AlertDialogDescription>这段译文你手动改过，重新翻译会覆盖它。</AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>取消</AlertDialogCancel>
-            <AlertDialogAction onClick={() => confirming !== null && void pairs.start([confirming])}>重新翻译</AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
     </div>
   )
 }

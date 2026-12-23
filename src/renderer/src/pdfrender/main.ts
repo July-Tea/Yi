@@ -16,7 +16,8 @@ let task: ReturnType<typeof pdfjs.getDocument> | null = null
 const api = {
   async open(id: string): Promise<number> {
     const bytes = await window.yi.library.readPdf(id)
-    task = pdfjs.getDocument({ ...pdfOptions, data: new Uint8Array(bytes) })
+    // 要字体的真名才认得出粗体
+    task = pdfjs.getDocument({ ...pdfOptions, fontExtraProperties: true, data: new Uint8Array(bytes) })
     doc = await task.promise
     return doc.numPages
   },
@@ -28,6 +29,42 @@ const api = {
   },
   /** 该页文字与坐标（0–1） */
   layout: (n: number): Promise<PdfTextPage> => readTextPage(doc!, n),
+  /** 该页用粗体排的文字 */
+  async bold(n: number): Promise<string[]> {
+    const page = await doc!.getPage(n)
+    await page.getOperatorList() // 字体的真名要等字体载入后才有
+    const { items } = await page.getTextContent()
+    const heavy = (id: string) => {
+      if (!page.commonObjs.has(id)) return false
+      const font = page.commonObjs.get(id) as { name?: string; bold?: boolean; black?: boolean }
+      return !!(font.bold || font.black) || /bold|black|heavy|semibold|demi|cmbx|-?BX\d|\.B$/i.test(font.name ?? '')
+    }
+    return items.flatMap((i) => ('str' in i && i.str.trim() && heavy(i.fontName) ? [i.str] : []))
+  },
+  /** 该页上的竖线（坐标 0–1）：连续的深色像素，够长才算，文字的竖笔不会这么长 */
+  async verticals(n: number): Promise<{ x: number; y0: number; y1: number }[]> {
+    const page = await doc!.getPage(n)
+    const viewport = page.getViewport({ scale: 1200 / page.getViewport({ scale: 1 }).width })
+    const canvas = document.createElement('canvas')
+    const [w, h] = [(canvas.width = Math.ceil(viewport.width)), (canvas.height = Math.ceil(viewport.height))]
+    await page.render({ canvas, viewport, background: '#fff' }).promise
+    const { data } = canvas.getContext('2d')!.getImageData(0, 0, w, h)
+    canvas.width = canvas.height = 0
+    const dark = (x: number, y: number) => data[(y * w + x) * 4] + data[(y * w + x) * 4 + 1] + data[(y * w + x) * 4 + 2] < 480
+    const found: { x: number; y0: number; y1: number }[] = []
+    for (let x = 0; x < w; x++)
+      for (let y = 0, from = -1; y <= h; y++) {
+        const on = y < h && dark(x, y)
+        if (on && from < 0) from = y
+        else if (!on && from >= 0) {
+          // 填色块不是线：左右几个像素外都得是空的
+          const mid = (from + y) >> 1
+          if (y - from >= 24 && !(x > 4 && dark(x - 5, mid) && x < w - 5 && dark(x + 5, mid))) found.push({ x: x / w, y0: from / h, y1: y / h })
+          from = -1
+        }
+      }
+    return found
+  },
   /** 截取页面的一块，裁掉四周白边，返回 PNG（data URL）；整块空白时返回空串 */
   async crop(n: number, rect: PdfRect): Promise<string> {
     const page = await doc!.getPage(n)

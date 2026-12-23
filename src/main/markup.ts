@@ -4,6 +4,7 @@
  */
 import { Parser } from 'htmlparser2'
 import { basename } from 'node:path'
+import { annotateTable, layoutComment, rowCells, type Merge } from '@shared/table-layout'
 
 const NUL = '\x00'
 
@@ -110,29 +111,51 @@ function formatFloats(markdown: string): string {
     )
 }
 
-function flattenPipeHeaders(markdown: string): string {
-  const cells = (line: string) => line.trim().replace(/^\|+/, '').replace(/\|+$/, '').split(/(?<!\\)\|/)
-  return markdown.replace(/^\|[^\n]*\n\|[ :|\-]+\|[^\n]*\n(?:\|[^\n]*(?:\n|$))+/gm, (whole) => {
-    const rows = lines(whole)
-    if (rows.length < 3) return whole
-    const upper = cells(rows[0]).map((v) => v.trim())
-    const lower = cells(rows[2]).map((v) => v.trim())
-    if (upper.length !== lower.length || lower[0] || !lower.some((c) => /^(?:Mean|SD|SE|均值|标准差)\b/i.test(c)))
-      return whole
-    const headers: string[] = []
-    let parent = ''
-    upper.forEach((a, i) => {
-      parent = a || parent
-      headers.push([parent, lower[i]].filter(Boolean).join(' / '))
-    })
-    rows[0] = '| ' + headers.join(' | ') + ' |'
-    return [rows[0], rows[1], ...rows.slice(3)].join('\n') + (whole.endsWith('\n') ? '\n' : '')
+/** 提取出来的两层表头：两行都留着，补上版式注释，显示时还原成原样。 */
+const annotateTables = (markdown: string): string =>
+  markdown.replace(/^\|[^\n]*\n\|[ :|\-]+\|[^\n]*\n(?:[ \t]*\|[^\n]*(?:\n|$))+/gm, (whole: string, at: number) => {
+    if (/^[ \t]*<!--[ \t]*table:/.test(markdown.slice(at + whole.length, at + whole.length + 40))) return whole // 已经有了
+    const tail = whole.endsWith('\n') ? '\n' : ''
+    return annotateTable(whole.trimEnd()) + tail
   })
+
+/**
+ * 表格里窄列换行留下的两种痕迹：
+ * 「Oper- ators」——合起来的词（或带连字符的词）在全文别处出现过才合，「High- minus」「pre- and」不动；
+ * 一格的后半句单独成了一行——上一行同一列停在 and / of 这类词上才接回去。有版式注释的表不动行，免得坐标错位。
+ */
+function mendCells(markdown: string): string {
+  if (!/^[ \t]*\|/m.test(markdown)) return markdown
+  const broken = /(\p{L}*\p{Ll})- (\p{Ll}+)/gu
+  let words: Set<string> | null = null
+  const known = (w: string) => (words ??= new Set(markdown.toLowerCase().match(/\p{L}+(?:-\p{L}+)*/gu) ?? [])).has(w.toLowerCase())
+  const out: string[] = []
+  let row = 0 // 在表里的第几行；0 为不在表里
+  const lines = markdown.split('\n')
+  let noted = false
+  lines.forEach((line, i) => {
+    if (!line.trimStart().startsWith('|')) { row = 0; out.push(line); return }
+    if (!row) { let e = i; while (lines[e]?.trimStart().startsWith('|')) e++; noted = /^[ \t]*<!--[ \t]*table:/.test(lines[e] ?? '') }
+    row++
+    line = line.replace(broken, (whole, a: string, b: string) => (known(a + b) ? a + b : known(a + '-' + b) ? a + '-' + b : whole))
+    if (row > 3 && !noted) {
+      const cells = rowCells(line)
+      const at = cells.findIndex(Boolean)
+      const before = rowCells(out[out.length - 1])
+      if (at > 0 && cells.filter(Boolean).length === 1 && /^\p{L}/u.test(cells[at]) && /\s(?:and|or|of|the|for|to|in|with)$/.test(before[at] ?? '')) {
+        before[at] += ' ' + cells[at]
+        out[out.length - 1] = '| ' + before.join(' | ') + ' |'
+        return
+      }
+    }
+    out.push(line)
+  })
+  return out.join('\n')
 }
 
 type Cell = { value: string; rowspan: number; colspan: number; header: boolean }
 
-/** HTML 表格 → Markdown 管道表格（含合并单元格展开、多层表头合并）。 */
+/** HTML 表格 → Markdown 管道表格；合并单元格和多层表头写进表格后面的版式注释（shared/table-layout.ts）。 */
 function renderTable(html: string): string {
   const rows: Cell[][] = []
   let row: Cell[] = []
@@ -194,15 +217,18 @@ function renderTable(html: string): string {
 
   if (!rows.length) return caption.join('').trim()
   const grid = new Map<string, string>()
+  const merges: Merge[] = []
   const key = (r: number, c: number) => r + ',' + c
   let headerCount = 0
   rows.forEach((cells, r) => {
     if (r === headerCount && cells.every((c) => c.header)) headerCount++
     let col = 0
-    for (const { value, rowspan, colspan, header } of cells) {
+    for (const { value, rowspan: tall, colspan, header } of cells) {
+      const rowspan = Math.min(tall, rows.length - r) // 写得比表还高的，到最后一行为止
       while (Array.from({ length: colspan }, (_, o) => grid.has(key(r, col + o))).some(Boolean)) col++
       for (let dr = 0; dr < rowspan; dr++)
-        for (let dc = 0; dc < colspan; dc++) grid.set(key(r + dr, col + dc), header || dc === 0 ? value : '')
+        for (let dc = 0; dc < colspan; dc++) grid.set(key(r + dr, col + dc), dr || dc ? '' : value)
+      if (rowspan > 1 || colspan > 1) merges.push({ r, c: col, rows: rowspan, cols: colspan })
       col += colspan
     }
   })
@@ -214,15 +240,12 @@ function renderTable(html: string): string {
     height = Math.max(height, r + 1)
   }
   headerCount = headerCount || 1
-  const headers: string[] = []
-  for (let c = 0; c < width; c++) {
-    const labels = [...new Set(Array.from({ length: headerCount }, (_, r) => grid.get(key(r, c)) ?? ''))]
-    headers.push(labels.filter(Boolean).join(' / '))
-  }
   const fmt = (values: string[]) => '| ' + values.map((v) => v.replace(/(?<!\\)\|/g, '\\|')).join(' | ') + ' |'
-  const out = [fmt(headers), fmt(Array(width).fill('---'))]
-  for (let r = headerCount; r < height; r++)
-    out.push(fmt(Array.from({ length: width }, (_, c) => grid.get(key(r, c)) ?? '')))
+  const line = (r: number) => fmt(Array.from({ length: width }, (_, c) => grid.get(key(r, c)) ?? ''))
+  const out = [line(0), fmt(Array(width).fill('---'))]
+  for (let r = 1; r < height; r++) out.push(line(r))
+  const layout = layoutComment({ header: headerCount, merges })
+  if (layout) out.push(layout)
   const cap = caption.join('').trim()
   return (cap ? cap + '\n\n' : '') + out.join('\n')
 }
@@ -264,7 +287,7 @@ export function cleanExtractionMarkup(input: string): string {
   for (const [tag, mark] of [['b', '**'], ['strong', '**'], ['i', '*'], ['em', '*']] as const)
     md = md.replace(new RegExp('</?' + tag + '\\b[^>]*>', 'gi'), () => mark)
   md = md.replace(/<br\s*\/?>/gi, '; ')
-  md = flattenPipeHeaders(formatFloats(md))
+  md = annotateTables(mendCells(formatFloats(md)))
   while (/\x00PROTECTED(\d+)\x00/.test(md)) {
     md = linesKeep(md)
       .map((line) => {

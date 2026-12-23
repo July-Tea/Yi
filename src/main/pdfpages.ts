@@ -43,6 +43,16 @@ export class PdfPages {
     return this.win.webContents.executeJavaScript(`window.__yiPdf.layout(${n})`)
   }
 
+  /** 该页上的竖线（坐标 0–1） */
+  verticals(n: number): Promise<{ x: number; y0: number; y1: number }[]> {
+    return this.win.webContents.executeJavaScript(`window.__yiPdf.verticals(${n})`)
+  }
+
+  /** 该页用粗体排的文字 */
+  bold(n: number): Promise<string[]> {
+    return this.win.webContents.executeJavaScript(`window.__yiPdf.bold(${n})`)
+  }
+
   /** 截取页面的一块（坐标 0–1），PNG；整块空白时返回 null */
   async crop(n: number, rect: PdfRect): Promise<Buffer | null> {
     const url = (await this.win.webContents.executeJavaScript(`window.__yiPdf.crop(${n}, ${JSON.stringify(rect)})`)) as string

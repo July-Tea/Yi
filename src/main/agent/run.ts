@@ -6,6 +6,7 @@ import { createReadTool } from 'pi-tools/read.js'
 import { isAbsolute, join } from 'node:path'
 import type { ModelConf } from '../llm'
 import { modelError } from '../reason'
+import { layoutTools } from './layout-tools'
 
 export type { AgentTool }
 
@@ -18,6 +19,8 @@ export interface RunInput {
   readable: string[]
   editable: string
   tools: AgentTool[]
+  /** 带上排版面的工具，改的是 editable 那一份 */
+  layout?: boolean
   maxTurns: number
   timeoutMs: number
   signal: AbortSignal
@@ -68,7 +71,7 @@ export const runAgent: Runner = async (input) => {
   const result: RunResult = { turns: 0, toolCalls: {} }
   const model = modelOf(conf)
   const agent = new Agent({
-    initialState: { systemPrompt: input.system, model, tools: [...fileTools(cwd), ...input.tools] },
+    initialState: { systemPrompt: input.system, model, tools: [...fileTools(cwd), ...(input.layout ? layoutTools(join(cwd, input.editable)) : []), ...input.tools] },
     streamFn: streamFor(conf),
     finishTurn: () => {
       if (result.turns + 1 < input.maxTurns) return undefined

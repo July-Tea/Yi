@@ -8,6 +8,8 @@ const ease = (k: number) => (k < 0.5 ? 4 * k ** 3 : 1 - (2 - 2 * k) ** 3 / 2)
 /** 侧栏停稳后在 window 上发出 */
 export const SLID = 'yi:slid'
 let running = 0
+/** 滑动时内容可以伸出面板之外 */
+const PANELS: Record<string, string> = { left: 'sidebar-panel', agent: 'agent-panel' }
 export const isSliding = () => running > 0
 
 /**
@@ -17,6 +19,7 @@ export const isSliding = () => running > 0
 function freeze(): () => void {
   const blocks = [...document.querySelectorAll<HTMLElement>('[data-doc-body] :is(.reading-column > .reading > *, .reading-column > [data-src], [data-pos], [data-row], [data-col] > [data-src])')]
     .filter((el) => el.tagName !== 'TABLE' && !el.contains(document.activeElement)) // 表格不支持跳过渲染；正在编辑的那段冻住会丢焦点
+    .filter((el) => getComputedStyle(el).contentVisibility !== 'auto') // 本来就跳过屏外排版的，浏览器记着原高度，不必再冻
     .map((el) => ({ el, r: el.getBoundingClientRect(), zoom: (el as { currentCSSZoom?: number }).currentCSSZoom ?? 1 }))
     .filter(({ r }) => r.bottom < -40 || r.top > window.innerHeight * 2)
   for (const { el, r, zoom } of blocks) { el.style.contentVisibility = 'hidden'; el.style.height = `${r.height / zoom}px` }
@@ -27,24 +30,27 @@ function freeze(): () => void {
  * 侧栏开合。begin 在开始时改状态，frame 按进度 p（0 收起，1 展开）直接写样式，end 收尾。
  * 滑到一半再点，从眼下的位置往回滑。期间 <html> 上有 data-slide-<name>，供样式用。
  */
-export function useSlide(name: string, open: boolean, steps: { begin(open: boolean, fresh: boolean): void; frame(p: number): void; end(open: boolean): void }) {
+export function useSlide(name: string, open: boolean, steps: { /** 要量的尺寸在这里量：之后样式就动了，再量会多排一遍版 */ read?(open: boolean): void; begin(open: boolean, fresh: boolean): void; frame(p: number): void; end(open: boolean): void }) {
   const latest = useRef({ open, steps })
   latest.current = { open, steps }
   const run = useRef({ p: 0, to: false, raf: 0, thaw: () => {} })
   return useCallback((next: boolean) => {
     const s = run.current
-    const root = document.documentElement
+    const mark = (on: boolean) => {
+      document.documentElement.toggleAttribute(`data-slide-${name}`, on)
+      document.getElementById(PANELS[name])?.toggleAttribute('data-sliding', on)
+    }
     const fresh = !s.raf
     if (fresh) { s.to = latest.current.open; s.p = s.to ? 1 : 0 }
     if (next === s.to) return
     s.to = next
-    if (fresh) { running++; s.thaw = freeze(); root.setAttribute(`data-slide-${name}`, '') }
+    if (fresh) { latest.current.steps.read?.(next); running++; s.thaw = freeze(); mark(true) }
     const { begin } = latest.current.steps
     begin(next, fresh)
     const finish = () => {
       s.raf = 0
       latest.current.steps.end(next)
-      root.removeAttribute(`data-slide-${name}`)
+      mark(false)
       s.thaw()
       running--
       window.dispatchEvent(new Event(SLID))

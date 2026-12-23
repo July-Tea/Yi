@@ -25,7 +25,7 @@ export type FindRequest = { n: number; seed: string }
 type Found = Hit & { key?: number; range?: Range }
 
 /** 不参与查找：段号与按钮、公式的隐藏副本、PDF 页面（只渲染了附近几页）。 */
-const SKIP = '.select-none, button, .katex-mathml, .react-pdf__Document'
+const SKIP = '.select-none, button, [data-side-cards], .katex-mathml, .react-pdf__Document'
 /** 按段匹配时，这些渲染出来的区域也顺带标出匹配处。 */
 const RENDERED = '[data-col="b"], [data-block]'
 export const TOAST = 'yi-replace'

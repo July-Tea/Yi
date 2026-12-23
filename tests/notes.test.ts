@@ -1,0 +1,78 @@
+import { describe, expect, it } from 'vitest'
+import { describeNote, editNote, insertBlock, nextVersions, noteEditOf, type NoteVersion } from '@shared/notes'
+
+const T = Date.parse('2026-01-01T00:00:00Z')
+const v = (by: NoteVersion['by'], text: string, at = T): NoteVersion => ({ by, text, at: new Date(at).toISOString() })
+
+describe('笔记的历史版本', () => {
+  it('第一次写就留一版', () => expect(nextVersions([], '', 'a', 'me', T)).toEqual([v('me', 'a')]))
+  it('以前没有历史的笔记，先把原样留下', () => expect(nextVersions([], 'old', 'old new', 'ai', T)!.map((x) => x.text)).toEqual(['old', 'old new']))
+  it('连续打字算同一版，不落盘', () => expect(nextVersions([v('me', 'a')], 'ab', 'abc', 'me', T + 60_000)).toBeNull())
+  it('隔久了、换了人写，另起一版；前一版以动笔前的内容为准', () => {
+    expect(nextVersions([v('me', 'a')], 'abc', 'abcd', 'me', T + 11 * 60_000)!.map((x) => x.text)).toEqual(['abc', 'abcd'])
+    expect(nextVersions([v('me', 'a')], 'abc', 'abc AI', 'ai', T + 1000)!.map((x) => [x.by, x.text])).toEqual([['me', 'abc'], ['ai', 'abc AI']])
+  })
+  it('一下删掉大半，删之前的那份找得回来', () => {
+    expect(nextVersions([v('me', 'x')], 'long long text', 'l', 'me', T + 1000)!.map((x) => x.text)).toEqual(['long long text', 'l'])
+    expect(nextVersions([v('me', 'x')], 'text', '', 'me', T + 1000)!.map((x) => x.text)).toEqual(['text', ''])
+  })
+  it('恢复旧版本单独算一版；没变化不记', () => {
+    expect(nextVersions([v('me', 'a')], 'b', 'a', 'me', T + 1, true)).toHaveLength(2)
+    expect(nextVersions([v('me', 'a')], 'a', 'a', 'me', T)).toBeNull()
+  })
+  it('不会越攒越多', () => {
+    let list: NoteVersion[] = []
+    for (let i = 0; i < 90; i++) list = nextVersions(list, 'n' + i, 'n' + (i + 1), i % 2 ? 'me' : 'ai', T + i) ?? list
+    expect(list).toHaveLength(40)
+    expect(list.at(-1)!.text).toBe('n90')
+  })
+})
+
+describe('放进笔记', () => {
+  it('没有光标放末尾', () => expect(insertBlock('a\n', '> q')).toEqual({ text: 'a\n\n> q\n', end: 6 }))
+  it('空笔记', () => expect(insertBlock('', '> q').text).toBe('> q\n'))
+  it('接在光标那一段后面', () => {
+    const r = insertBlock('one\n\ntwo\n\nthree\n', '> q', 6)
+    expect(r.text).toBe('one\n\ntwo\n\n> q\n\nthree\n')
+    expect(r.text.slice(0, r.end).endsWith('> q')).toBe(true)
+  })
+  it('光标在最后一段、或越界', () => { expect(insertBlock('one\n\ntwo', 'q', 7).text).toBe('one\n\ntwo\n\nq\n'); expect(insertBlock('one', 'q', 99).text).toBe('one\n\nq\n') })
+})
+
+describe('AI 改笔记的某一处', () => {
+  const note = '# 笔记\n\n## 方法\n用了双重差分。\n第二行。\n\n- 企业\n- 职业\n\n```\na\n\nb\n```\n\n## 发现\n\n需求下降。\n'
+  const run = (args: Parameters<typeof noteEditOf>[0], from = note) => { const r = editNote(from, noteEditOf(args)); return 'error' in r ? r.error : r.text }
+  it('插在某一段后面、前面，段落不被劈开', () => {
+    expect(run({ after: '双重差分', text: '新的' })).toContain('第二行。\n\n新的\n\n- 企业')
+    expect(run({ before: '第二行', text: '新的' })).toContain('## 方法\n新的\n\n用了双重差分')
+  })
+  it('标题后面、文末、最前面', () => {
+    expect(run({ after: '## 方法', text: '新的' })).toContain('## 方法\n\n新的\n\n用了双重差分')
+    expect(run({ after: '需求下降', text: '新的' })).toBe(note + '\n新的\n')
+    expect(run({ before: '# 笔记', text: '新的' }).startsWith('新的\n\n# 笔记')).toBe(true)
+  })
+  it('列表里加一条不隔开；代码块不从中间插', () => {
+    expect(run({ after: '- 企业', text: '- 年份' })).toContain('- 企业\n- 年份\n- 职业\n\n')
+    expect(run({ after: 'a', text: '新的' }, '```\na\n\nb\n```\n\n尾\n')).toBe('```\na\n\nb\n```\n\n新的\n\n尾\n')
+  })
+  it('换一段、整段删掉；空白不一致、抄了记号也认得', () => {
+    expect(run({ find: '需求下降', text: '需求上升' })).toContain('需求上升。')
+    expect(run({ find: '- 企业\n- 职业', text: '' })).toContain('第二行。\n\n```')
+    expect(run({ find: '用了双重差分。 第二行。', text: 'X' })).toContain('## 方法\nX\n\n')
+    expect(run({ find: '⟦选中⟧需求下降⟦/选中⟧', text: 'X' })).toContain('X。')
+  })
+  it('认不出或不止一处时说原因', () => {
+    expect(run({ find: '没有的', text: 'x' })).toMatch(/没有这段/)
+    expect(run({ after: '同', text: 'x' }, '同\n\n同\n')).toMatch(/不止一处/)
+    expect(run({ text: '' })).toMatch(/空的/)
+  })
+  it('光标和选区标在原处；太长时只给附近', () => {
+    expect(describeNote({ text: 'ab\n\ncd\n', from: 2, to: 2 })).toBe('ab⟦光标⟧\n\ncd')
+    expect(describeNote({ text: 'ab\n\ncd\n', from: 4, to: 6 })).toBe('ab\n\n⟦选中⟧cd⟦/选中⟧')
+    expect(describeNote({ text: ' \n' })).toMatch(/空的/)
+    const long = '## 开头\n\n' + '字'.repeat(20000) + '\n\n## 结尾\n\n完\n'
+    const seen = describeNote({ text: long, from: 10000, to: 10000 })
+    expect(seen.length).toBeLessThan(12300)
+    expect(seen).toMatch(/## 结尾[\s\S]*⟦光标⟧/)
+  })
+})

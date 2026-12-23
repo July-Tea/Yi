@@ -65,14 +65,14 @@ const during = async (act, ms = 900) => {
   const after = await read()
   return { before, after, frames: log.length, drift: Math.max(...log.map((l) => Math.abs(l.at - before.at) * l.h)), snap: Math.max(0, ...log.slice(1).map((l, i) => Math.abs(l.w - log[i].w))) }
 }
-const agent = () => page.locator('button[aria-label="Agent 对话"]').click()
+const agent = () => page.locator('button[aria-label="右侧面板"]').click()
 const say = (name, r) => console.log(name, `第 ${r.before.at.toFixed(3)} → ${r.after.at.toFixed(3)} 页，页宽 ${Math.round(r.before.w)} → ${Math.round(r.after.w)}，途中最大偏移 ${r.drift.toFixed(1)}px，单帧页宽最多变 ${r.snap.toFixed(1)}px，${r.frames} 帧`)
 
 try {
   await page.locator('[data-doc="d1"] button').click()
   await page.getByRole('tab', { name: '原文' }).click()
   await page.locator('[data-page="1"] .textLayer span').first().waitFor()
-  if (await page.locator('aside[aria-label="Agent 对话"]').isVisible()) { await agent(); await page.waitForTimeout(800) }
+  if (await page.locator('aside[aria-label="右侧面板"]').isVisible()) { await agent(); await page.waitForTimeout(800) }
   const scrollTo = (at) => page.evaluate((at) => { const p = document.querySelector(`[data-page="${Math.floor(at)}"]`), el = p.closest('.overflow-auto'); el.scrollTop += p.getBoundingClientRect().top - el.getBoundingClientRect().top + (at % 1) * p.getBoundingClientRect().height }, at)
   await page.mouse.move(700, 500); await page.mouse.wheel(0, 40)
   await scrollTo(8.4); await page.waitForTimeout(500)

@@ -6,6 +6,8 @@
  * 所以合法的版式整理（合并断段、表格重排、清除抽取噪声）不会被误判。
  */
 
+import { isImage, markerOf } from '@shared/columns'
+
 export type IssueKind = 'lost' | 'coverage' | 'numbers' | 'added' | 'duplicated' | 'table' | 'image' | 'footnote'
 
 export interface Issue {
@@ -67,6 +69,7 @@ export function plainText(md: string): string {
     .replace(/-\n(?=\p{Ll})/gu, '') // 行尾连字符断词
     .replace(/<sup\b[^>]*>[\s\S]*?<\/sup\s*>/gi, ' ') // 上标脚注 / 作者单位序号
     .replace(/<a\b[^>]*>\s*<\/a\s*>/gi, ' ')
+    .replace(/<!--[\s\S]*?-->/g, ' ') // 注释（表格的版式）
     .replace(/!\[[^\]]*\]\([^)]*\)/g, ' ') // 图片
     .replace(/\[([^\]]*)\]\([^)]*\)/g, '$1') // 链接只留文字
     .replace(/\(\s*#block-[^)]*\)/g, ' ')
@@ -132,7 +135,7 @@ export function verify(source: string, cleaned: string, opt: VerifyOptions = {})
   const floor = opt.paragraphFloor ?? 0.55
   for (const para of source.split(/\n[ \t]*\n/)) {
     const trimmed = para.trim()
-    if (!trimmed || /^!\[[^\]]*\]\([^)]*\)$/.test(trimmed) || trimmed.startsWith('|') || /^<table/i.test(trimmed)) continue
+    if (!trimmed || isImage(trimmed) || markerOf(trimmed) || trimmed.startsWith('|') || /^<table/i.test(trimmed)) continue
     // 通讯作者、邮箱这类联系方式按规则本来就要删除，不算丢内容。
     if (/corresponding author|e-?mail address|correspondence (?:to|should)|通讯作者|通讯地址/i.test(trimmed) && tokens(trimmed).length < 60) continue
     const toks = tokens(trimmed)
@@ -189,7 +192,7 @@ export function verify(source: string, cleaned: string, opt: VerifyOptions = {})
   // 正文里紧挨着一行短说明文字（无句末标点、12 词以内）的图片，也是带说明的插图；文首前 6 段的 logo、图标不算。
   const shortCaption = (b: string) => !!b && !b.startsWith('!') && !/[.!?。]$/.test(b) && b.split(/\s+/).length <= 12
   blocks.forEach((b, i) => {
-    if (i < 6 || !/^!\[[^\]]*\]\([^)\s]+\)$/.test(b)) return
+    if (i < 6 || !isImage(b)) return
     if (shortCaption(blocks[i + 1] ?? '') || shortCaption(blocks[i - 1] ?? '')) imgOf(b).forEach((u) => wanted.add(u))
   })
   const images = [...wanted].filter((u) => !cleaned.includes(u))

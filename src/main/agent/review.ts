@@ -22,6 +22,8 @@ export interface PageSource {
   text(n: number): Promise<string>
   /** data:image/...;base64,… */
   image(n: number, width?: number): Promise<string>
+  /** 用到时才打开的 PDF：先等它开好，pages 才有数 */
+  ready?(): Promise<unknown>
 }
 
 export interface ReviewOptions {
@@ -35,6 +37,8 @@ export interface ReviewOptions {
   concurrency?: number
   /** 用户偏好（已拼好的提示词片段），追加在各 Agent 的系统提示词后 */
   preferences?: string
+  /** 终审前看一遍版面：哪些图表在原页上是并排的，返回附在任务后面的话 */
+  layoutHints?: (markdown: string) => Promise<string>
   /** 上次没跑成的部分；给了就只补跑它们，再终审全篇 */
   resume?: Pending
   /** 临时错误的重试间隔（测试里调小） */
@@ -153,6 +157,7 @@ export function pageTools(pdf: PageSource, cache: Map<number, Promise<string>>):
       execute: async (_id, params) => {
         const needle = squash(String((params as { text: string }).text)).slice(0, 60)
         const hits: number[] = []
+        await pdf.ready?.()
         if (needle.length >= 8) for (let n = 1; n <= pdf.pages; n++) if (squash(await pageText(n)).includes(needle)) hits.push(n)
         return text(hits.length ? `第 ${hits.join('、')} 页` : `没找到（全文共 ${pdf.pages} 页，扫描件没有文本层）`)
       }
@@ -160,10 +165,11 @@ export function pageTools(pdf: PageSource, cache: Map<number, Promise<string>>):
     {
       name: 'view_page',
       label: '看页面',
-      description: `查看 PDF 某一页的图片（1–${pdf.pages}）`,
+      description: pdf.pages ? `查看 PDF 某一页的图片（1–${pdf.pages}）` : '查看 PDF 某一页的图片（页码从 1 数起）',
       parameters: { type: 'object', properties: { n: { type: 'integer' } }, required: ['n'] },
       execute: async (_id, params) => {
         const n = Number((params as { n: number }).n)
+        await pdf.ready?.()
         if (!Number.isInteger(n) || n < 1 || n > pdf.pages) throw new Error(`页码应在 1–${pdf.pages}`)
         const m = /^data:([^;]+);base64,(.*)$/s.exec(await pdf.image(n))
         if (!m) throw new Error('页面图片渲染失败')
@@ -181,6 +187,15 @@ export function describeStep(tool?: string, args?: unknown): string {
   if (tool === 'find_page') return '查找对应页码'
   if (tool === 'view_page') return `查看第 ${a.n} 页`
   if (tool === 'check') return '自检'
+  if (tool === 'find_figure') return '在 PDF 里找图'
+  if (tool === 'capture_figure') return '从 PDF 截图'
+  if (tool === 'arrange') return '并排图文'
+  if (tool === 'unarrange') return '取消并排'
+  if (tool === 'set_image_width') return '调图片大小'
+  if (tool === 'read_marks') return '看你的批注'
+  if (tool === 'add_mark') return '在原文上批注'
+  if (tool === 'read_notes') return '看笔记'
+  if (tool === 'write_notes') return '写笔记'
   return '思考中'
 }
 
@@ -210,6 +225,7 @@ export async function reviewWithAgents(markdown: string, opt: ReviewOptions): Pr
   await writeFile(join(workdir, 'raw.md'), raw, 'utf8')
   const tools = pageTools(opt.pdf, new Map())
   const agents: AgentStat[] = []
+  let hints = ''
   const total = targets.length + 1
   let done = 0
   const activity: AgentActivity[] = []
@@ -234,7 +250,8 @@ export async function reviewWithAgents(markdown: string, opt: ReviewOptions): Pr
         const r = await opt.run({
           conf: opt.conf,
           system: system + (opt.preferences ?? ''),
-          prompt: name === 'full.md' ? FINAL_GOAL : `请复核 ${name}。`,
+          prompt: name === 'full.md' ? FINAL_GOAL + hints : `请复核 ${name}。`,
+          layout: name === 'full.md',
           cwd: workdir,
           readable: [name, ...extra.readable],
           editable: name,
@@ -291,6 +308,8 @@ export async function reviewWithAgents(markdown: string, opt: ReviewOptions): Pr
   await Promise.all(Array.from({ length: Math.min(opt.concurrency ?? 3, targets.length) }, lane))
 
   const joined = results.join('')
+  hints = (await opt.layoutHints?.(joined).catch(() => '')) ?? ''
+  signal.throwIfAborted()
   const final = await work('full.md', FINAL_SYSTEM, joined, (current) => [...gate(joined, current, raw), ...formatProblems(current, raw)], { readable: ['raw.md'], maxTurns: 40 })
   await rm(workdir, { recursive: true, force: true })
   const finalFailed = !!agents.find((a) => a.name === 'full.md')?.failed

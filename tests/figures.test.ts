@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { looksLikeChart } from '../src/main/charts'
-import { PageFinder, needsRestore, regionOf, residueLines, restoreFigures, type FigureShot } from '../src/main/figures'
+import { hasImageNear, looksLikeChart } from '../src/shared/charts'
+import { PageFinder, figureAbove, needsRestore, regionOf, residueLines, restoreFigures, type FigureShot } from '../src/main/figures'
 import { describe as explain, locate, stillThere } from '../src/main/unresolved'
 import { verify } from '../src/main/verify'
 import type { PdfTextPage } from '../src/shared/pdf-location'
@@ -24,6 +24,31 @@ const PAGES = [page('Figure C.3', BODY[0]), page('Figure C.4', BODY[1]), page('F
 const cap = (n: string) => `Figure C.${n}: Employment changes by age and exposure quintile for all workers.`
 
 describe('认出被抽成表格的图', () => {
+  it('格子里夹着一串等距刻度、图注旁的森林图：是图；紧挨 Table 题注的置信区间表：不是', () => {
+    const ticks = '| Effect on wages −0.2 −0.1 0.0 0.1 0.2 | |\n|---|---|\n| | Months to treatment |'
+    const forest = '| Study | Estimate [95% CI] |\n|---|---|\n| Chile | 0.60 [0.55, 0.66] |\n| Peru | 0.58 [0.52, 0.63] |'
+    expect(looksLikeChart(['(d) Wages', ticks, 'Text.'], 1)).toBe(true)
+    expect(looksLikeChart(['Figure 3: Estimates by country', forest], 1)).toBe(true)
+    expect(looksLikeChart(['Table 3: Estimates by country', forest, 'Figure 4: Trends'], 1)).toBe(false)
+  })
+  it('时间轴的轴名落在表身里：是图；第一列叫 Year 的正常表：不是', () => {
+    const axis = '| | (a) Employment | (b) Share |\n|---|---|---|\n| Estimate | | 0.0025 |\n| | 2021 2022 Date | 2021 2022 Date |\n| −0.06 | | |'
+    const real = '| Year | Firms | Workers |\n|---|---|---|\n| 2021 | 120 | 3400 |\n| 2022 | 131 | 3520 |'
+    expect(looksLikeChart(['Figure 7: Trends', axis, 'Notes: x.'], 1)).toBe(true)
+    expect(looksLikeChart(['Text.', real, 'Figure 7: Trends'], 1)).toBe(false)
+    expect(looksLikeChart(['Figure 7: Trends', REGRESSION.replace('| Observations', '| R2 | 0.1 | 0.2 |\n| Observations'), 'Notes: x.'], 1)).toBe(false)
+  })
+  it('一连几张图：隔着各自图注的图片不算同一张，紧挨着的才算', () => {
+    const list = ['Figure 1: Alpha', '![](assets/a.png)', 'Notes: first.', 'Figure 2: Beta', CHART, 'Notes: second.']
+    expect(hasImageNear(list, 4)).toBe(false)
+    expect(hasImageNear(['Figure 1: Alpha', '![](assets/a.png)', CHART, 'Notes: first.'], 2)).toBe(true)
+    expect(needsRestore(list.join('\n\n'))).toBe(true)
+  })
+  it('「Figure 5 shows…」是正文，不会和真图注混淆', async () => {
+    const pages = [page('Figure 1', BODY[0]), { ...PAGES[1], runs: [...PAGES[1].runs, run('Figure 1 shows how employment changes by age and exposure quintile for all workers.', 0.12, 0.7, 0.76)] }]
+    expect((await finderOf(...pages).caption('Figure 1: Employment changes by age and exposure quintile for all workers.'))?.page).toBe(1)
+    expect(await finderOf(...pages).caption('Figure 1 shows how employment changes.')).toBeUndefined()
+  })
   it('坐标轴和年份散在空格子里：是图；回归表、挨着表题的：不是', () => {
     expect(looksLikeChart([CHART, 'Figure 1: Trends'], 0)).toBe(true)
     expect(looksLikeChart([REGRESSION, 'Figure 1: Trends'], 0)).toBe(false)
@@ -112,4 +137,15 @@ describe('待确认的地方', () => {
     expect(hit.rect!.y).toBeCloseTo(0.1)
     expect(stillThere('别的内容', [q])).toEqual([])
   })
+})
+
+describe('按题注估计图的范围', () => {
+  it('从上一段正文下沿到题注上沿，图里的刻度都在内', () => {
+    const r = figureAbove(PAGES[0], 0.58)!
+    expect(r.y).toBeGreaterThan(0.11)
+    expect(r.y).toBeLessThan(0.3)
+    expect(r.y + r.h).toBeGreaterThan(0.53)
+    expect(r.y + r.h).toBeLessThan(0.58)
+  })
+  it('那个高度没有题注：不猜', () => expect(figureAbove(PAGES[0], 0.2)).toBeNull())
 })

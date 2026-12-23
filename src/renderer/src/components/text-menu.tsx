@@ -4,14 +4,20 @@
  */
 import { useRef, useState, type ReactElement, type ReactNode, type RefObject } from 'react'
 import { EditorView } from '@codemirror/view'
-import { ArrowDownToLine, ArrowUpToLine, ClipboardPaste, Copy, ExternalLink, FilePenLine, FolderSearch, Image, Languages, Link, ListCollapse, MessageSquareQuote, Pencil, RefreshCw, Scissors, Search, Sigma, Table, Trash2, ZoomIn } from 'lucide-react'
+import { ArrowDownToLine, ArrowUpToLine, Bold, ClipboardPaste, Copy, ExternalLink, FilePenLine, FolderSearch, Highlighter, Image, Languages, Link, ListCollapse, MessageSquareQuote, MessageSquareText, NotebookPen, Pencil, RefreshCw, Scissors, Search, Sigma, Grid3x3, Table, TableCellsMerge, TableCellsSplit, Trash2, ZoomIn } from 'lucide-react'
 import { toast } from 'sonner'
 import type { PairRow } from '@shared/types'
 import type { RowActions } from '@/components/row-editor'
 import type { PairActions } from '@/components/pair-view'
 import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuSeparator, ContextMenuTrigger } from '@/components/ui/context-menu'
+import type { ArrangeActions } from '@/components/arrange-layer'
+import { layoutItems } from '@/lib/layout-items'
+import type { MarkActions } from '@/components/mark-layer'
 import { isSecondary } from '@/lib/keys'
-import { formulaAt, joinLines, readableText, tableGrid, tableHtml, tableMarkdown, tableText, underPoint } from '@/lib/text-target'
+import { removeMark } from '@/lib/marks'
+import { cellIndex } from '@/lib/tables'
+import { mergeAt, mergeCells, pipeGrid, setLooks, shownLayout, splitCell } from '@shared/table-layout'
+import { formulaAt, joinLines, layoutFrom, readableText, tableGrid, tableHtml, tableMarkdown, tableText, underPoint } from '@/lib/text-target'
 
 type Item = { label: string; icon: ReactNode; run(): void | Promise<void>; danger?: boolean }
 /** 右键时的焦点与选区。 */
@@ -52,7 +58,11 @@ const setNative = (range: Range | null) => {
   if (range) native.addRange(range)
 }
 
-export function TextMenu({ docId, onViewImage, root, rows, pairs, pairRows, running, onQuote, onFind, onEditSource, translated, onToggleTranslated, children }: {
+export function TextMenu({ marks, arrange, docId, onViewImage, root, rows, pairs, pairRows, running, onQuote, onRedoTable, onFind, onEditSource, translated, onToggleTranslated, children }: {
+  /** 预览页才有：高亮、评论 */
+  marks?: RefObject<MarkActions | null>
+  /** 预览页才有：排版面 */
+  arrange?: RefObject<ArrangeActions | null>
   docId: string
   onViewImage(src: string): void
   root: RefObject<HTMLDivElement | null>
@@ -61,6 +71,8 @@ export function TextMenu({ docId, onViewImage, root, rows, pairs, pairRows, runn
   pairRows: PairRow[] | null
   running: boolean
   onQuote(text: string): void
+  /** 有 PDF 且显示的是原文时才给：让 AI 对照 PDF 重做这张表 */
+  onRedoTable?(source: string): void
   onFind(text: string): void
   /** 翻译页：到编辑页改这一段原文 */
   onEditSource(row: PairRow): void
@@ -140,11 +152,23 @@ export function TextMenu({ docId, onViewImage, root, rows, pairs, pairRows, runn
       // 带段落换行的文字；执行时选区已经放回去了
       const text = () => window.getSelection()?.toString() ?? ''
       const inPdf = !!el.closest('.react-pdf__Document')
-      return picked(inPdf ? () => joinLines(text()) : text, inPdf || (blockOf(range.startContainer) && blockOf(range.startContainer) === blockOf(range.endContainer)) ? text() : '', command('copy'))
+      const groups = picked(inPdf ? () => joinLines(text()) : text, inPdf || (blockOf(range.startContainer) && blockOf(range.startContainer) === blockOf(range.endContainer)) ? text() : '', command('copy'))
+      const m = marks?.current
+      const together = (arrange?.current?.selected(range) ?? []).map((x): Item => ({ label: x.label, icon: x.icon, run: () => arrange!.current?.apply(x.next) }))
+      return m ? [groups[0], [
+        { label: '高亮', icon: <Highlighter />, run: () => void m.highlight() },
+        { label: '评论', icon: <MessageSquareText />, run: () => void m.comment() },
+        { label: '记笔记', icon: <NotebookPen />, run: () => void m.note() }
+      ], together, ...groups.slice(1)] : groups
     }
 
     // ── 没选文字：先是指针下的图片、公式、链接、表格，再是这一段 ──
     const out: Item[][] = []
+    const own = marks?.current?.at(x, y)
+    if (own) out.push([
+      { label: own.comments.length ? '查看评论' : '评论', icon: <MessageSquareText />, run: () => marks!.current?.open(own.id) },
+      { label: own.comments.length ? '删除高亮和评论' : '删除高亮', icon: <Trash2 />, run: () => removeMark(docId, own), danger: true }
+    ])
     if (el instanceof HTMLImageElement && el.closest('.reading') && el.naturalWidth) {
       const path = assetPath(el, docId)
       out.push([
@@ -167,7 +191,12 @@ export function TextMenu({ docId, onViewImage, root, rows, pairs, pairRows, runn
     if (table) {
       out.push([
         { label: '复制表格', icon: <Table />, run: () => copyTable(table) },
-        { label: '复制为 Markdown 表格', icon: <Copy />, run: () => copyText(tableMarkdown(tableGrid(table))) }
+        { label: '复制为 Markdown 表格', icon: <Copy />, run: () => copyText(tableMarkdown(tableGrid(table), layoutFrom(table))) },
+        ...(onRedoTable ? [{ label: '对照 PDF 重做', icon: <RefreshCw />, run: () => {
+          const i = el.closest('[data-src], [data-row]')
+          const own = i && rows.current?.blocks[Number(i.getAttribute('data-src') ?? i.getAttribute('data-row'))]
+          onRedoTable(own || tableMarkdown(tableGrid(table), layoutFrom(table)))
+        } }] : [])
       ])
     }
 
@@ -211,6 +240,24 @@ export function TextMenu({ docId, onViewImage, root, rows, pairs, pairRows, runn
         ...(api.editing === i ? (view ? [{ label: '粘贴', icon: <ClipboardPaste />, run: paste }] : []) : [{ label: table && el.closest('.yi-inline') ? '编辑表格源码' : '编辑此段', icon: <Pencil />, run: act((a) => a.edit(i)) }]),
         ...(text.trim() ? [{ label: '复制此段 Markdown', icon: <Copy />, run: () => copyText(text) }, quote(text)] : [])
       ])
+      // 合并、拆分单元格：只改表格后面的版式注释，表格还是原生 Markdown
+      const td = el.closest<HTMLElement>('.reading [data-cell]')
+      const grid = td && pipeGrid(text)
+      const at = td && grid && cellIndex(td.closest<HTMLElement>('.reading')!, td)
+      if (grid && at && at.count === grid.length * grid[0].length) {
+        const [r, c] = [Math.floor(at.n / grid[0].length), at.n % grid[0].length]
+        const now = mergeAt(shownLayout(text), r, c)
+        const join = (dr: number, dc: number) => mergeCells(text, r, c, dr, dc)
+        const [right, down] = [join(0, 1), join(1, 0)]
+        out.push([
+          ...(right ? [{ label: '与右边的格子合并', icon: <TableCellsMerge />, run: act((a) => a.replace(i, right)) }] : []),
+          ...(down ? [{ label: '与下面的格子合并', icon: <TableCellsMerge />, run: act((a) => a.replace(i, down)) }] : []),
+          ...(now.rows * now.cols > 1 ? [{ label: '拆分单元格', icon: <TableCellsSplit />, run: act((a) => a.replace(i, splitCell(text, r, c))) }] : []),
+          { label: shownLayout(text)?.lines ? '改成三线表' : '显示网格线', icon: <Grid3x3 />, run: act((a) => a.replace(i, setLooks(text, { lines: shownLayout(text)?.lines ? null : 'grid' }))) },
+          ...(td.tagName === 'TH' ? [{ label: shownLayout(text)?.bold ? '表头不加粗' : '表头加粗', icon: <Bold />, run: act((a) => a.replace(i, setLooks(text, { bold: !shownLayout(text)?.bold }))) }] : [])
+        ])
+      }
+      if (!api.caret()) out.push(layoutItems(api.blocks, i).map((x) => ({ label: x.label, icon: x.icon, run: act((a) => a.relayout(x.next)) })))
       out.push([
         { label: '在上方插入段落', icon: <ArrowUpToLine />, run: act((a) => a.insert(i, 0)) },
         { label: '在下方插入段落', icon: <ArrowDownToLine />, run: act((a) => a.insert(i, 1)) },
@@ -228,6 +275,8 @@ export function TextMenu({ docId, onViewImage, root, rows, pairs, pairRows, runn
       out.push([{ label: '复制此段', icon: <Copy />, run: () => copyText(text) }, quote(text)])
     }
     if (onToggleTranslated) out.push([{ label: translated ? '显示原文' : '显示译文', icon: <Languages />, run: onToggleTranslated }])
+    const beside = arrange?.current?.at(el) ?? []
+    if (beside.length) out.push(beside.map((x) => ({ label: x.label, icon: x.icon, run: () => arrange!.current?.apply(x.next) })))
     return out
   }
 

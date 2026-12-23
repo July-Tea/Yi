@@ -4,7 +4,7 @@
  */
 import { words, type PdfRect, type PdfRun, type PdfTextPage } from '@shared/pdf-location'
 import { splitParagraphs } from '@shared/paragraphs'
-import { findCharts } from './charts'
+import { fakeTables, findCharts, hasImageNear } from '@shared/charts'
 
 export interface Pages {
   pages: number
@@ -18,8 +18,10 @@ const plain = (s: string) => words(s.replace(/!\[[^\]]*\]\([^)]*\)/g, ' ').repla
 
 /** 题注开头的图号，如「figure a26」；不是题注返回 undefined。 */
 function figureLabel(block: string): string | undefined {
-  const m = /^(?:figure|fig\.?|图)\s*([a-z]{0,2}[.-]?\d+(?:[.-]\d+)?)(?=\s*[:：.|]|\s*$|\s+\p{Lu}|\s*\p{Script=Han})/iu.exec(block.replace(/<[^>]+>|[*_#>]/g, '').trim())
-  return m ? 'figure ' + m[1].toLowerCase() : undefined
+  const text = block.replace(/<[^>]+>|[*_#>]/g, '').trim()
+  const m = /^(?:figure|fig\.?|图)\s*([a-z]{0,2}[.-]?\d+(?:[.-]\d+)?)/iu.exec(text)
+  // 图号后面是冒号、句点、行尾或大写开头的标题；「Figure 5 shows…」是正文。这一步要分大小写
+  return m && /^(?:\s*[:：.|]|\s*$|\s+\p{Lu}|\s*\p{Script=Han})/u.test(text.slice(m[0].length)) ? 'figure ' + m[1].toLowerCase() : undefined
 }
 
 /** 按内容找页码。每页文字只取一次。 */
@@ -68,15 +70,21 @@ export class PageFinder {
     const label = figureLabel(block)
     if (!label) return undefined
     const text = plain(block)
-    const found: { page: number; y: number; score: number }[] = []
+    const found: { page: number; y: number; score: number; rank: number }[] = []
     for (let n = 1; n <= this.src.pages; n++) {
       const p = await this.page(n)
-      const captions = linesOf(p.layout).flatMap((l) => (figureLabel(l.text) ? [{ y: l.y, label: figureLabel(l.text) }] : []))
+      const captions = linesOf(p.layout).flatMap((l) => (figureLabel(l.text) ? [{ y: l.y, label: figureLabel(l.text), words: plain(l.text) }] : []))
       if (captions.length >= 5) continue // 图目录
-      for (const c of captions) if (c.label === label) found.push({ page: n, y: c.y, score: text.filter((w) => p.bag.has(w)).length / text.length })
+      for (const c of captions) {
+        if (c.label !== label) continue
+        const score = text.filter((w) => p.bag.has(w)).length / text.length
+        // 正文折行后也可能以「Figure 5.」开头：这一行后面接着的就是图题的，才更像图注
+        const same = text.slice(0, 8).filter((w, i) => c.words[i] === w).length / Math.min(8, text.length)
+        found.push({ page: n, y: c.y, score, rank: score + same * 0.4 })
+      }
     }
-    found.sort((a, b) => b.score - a.score)
-    return found.length && found[0].score > 0.8 && !(found[1] && found[0].score - found[1].score < 0.1) ? found[0] : undefined
+    found.sort((a, b) => b.rank - a.rank)
+    return found.length && found[0].score > 0.8 && !(found[1] && found[0].rank - found[1].rank < 0.1) ? found[0] : undefined
   }
 
   /** 这段内容落在哪几页（最多 max 页，按页码排）；找不准返回空。 */
@@ -98,7 +106,7 @@ interface Line { runs: PdfRun[]; text: string; h: number; y: number; bottom: num
 
 const CAPTION = /^\s*(?:Figure|Fig\.|Table|Notes?\s*[:.]|Source|图|表|注)\s*[:：.]?\s*(?:\w{0,2}\.?\d|\p{L})/iu
 
-function linesOf(page: PdfTextPage): Line[] {
+export function linesOf(page: PdfTextPage): Line[] {
   const sorted = [...page.runs].sort((a, b) => a.y - b.y || a.x - b.x)
   // 同一基线上的碎片并成行，中间隔得开的（分栏、并排的小图）各算各的，才看得出哪些是正文
   const rows: PdfRun[][] = []
@@ -120,6 +128,47 @@ function linesOf(page: PdfTextPage): Line[] {
       x: runs[0].x, right: Math.max(...runs.map((r) => r.x + r.w))
     }))
   })
+}
+
+/** 正文是不是分成左右两栏排的。 */
+export function isTwoColumn(page: PdfTextPage, lines = linesOf(page)): boolean {
+  const half = lines.filter((l) => isProse(l.text))
+  return half.length > 6 && half.filter((l) => l.right < 0.54 || l.x > 0.46).length > half.length * 0.8
+}
+
+/**
+ * 题注上方（within 之内）的图大致占哪一块：往上找到最近的一段正文为止，左右取题注所在的那一栏。
+ * 只是估计，截下来还要看一眼。
+ */
+export function figureAbove(page: PdfTextPage, captionY: number): PdfRect | null {
+  const lines = linesOf(page)
+  const caption = lines.find((l) => Math.abs(l.y - captionY) < 0.004 && CAPTION.test(l.text))
+  if (!caption) return null
+  const size = Math.max(0, ...lines.filter((l) => isProse(l.text)).map((l) => l.h))
+  const prose = lines.filter((l) => l.bottom <= caption.y + 0.002 && isProse(l.text) && l.h > size * 0.6)
+  // 分栏的页面里，题注整条落在半边，图也在这半边
+  const columns = isTwoColumn(page, lines)
+  const wide = !columns || (caption.x < 0.42 && caption.right > 0.58)
+  const [x, right] = wide ? [0.04, 0.96] : caption.x < 0.46 ? [0.04, 0.505] : [0.495, 0.96]
+  const top = Math.max(0.04, ...prose.filter((l) => l.x < right && l.right > x).map((l) => l.bottom + 0.004))
+  const h = caption.y - 0.003 - top
+  return h > 0.04 ? { x, y: top, w: right - x, h } : null
+}
+
+/** 题注下方的图占哪一块：从题注末行到下面的说明、下一条题注或正文为止。 */
+export function figureBelow(page: PdfTextPage, captionY: number): PdfRect | null {
+  const lines = linesOf(page)
+  let last = lines.find((l) => Math.abs(l.y - captionY) < 0.004 && CAPTION.test(l.text))
+  if (!last) return null
+  const height = last.h
+  // 题注折下来的几行
+  for (const l of lines) if (l.y > last.y && l.y - last.bottom < height * 0.9 && Math.abs(l.h - height) < height * 0.1) last = l
+  const size = Math.max(0, ...lines.filter((l) => isProse(l.text)).map((l) => l.h))
+  const next = lines.find((l) => l.y > last!.bottom + 0.004 && (CAPTION.test(l.text) || (isProse(l.text) && l.h > size * 0.6)))
+  if (!next) return null
+  const y = last.bottom + 0.006
+  const h = next.y - 0.006 - y
+  return h > 0.1 ? { x: 0.04, y, w: 0.92, h } : null
 }
 
 /** 图在这页上的范围；和文字对不上、或圈进了大段正文就返回 null。within 限定纵向范围。 */
@@ -201,26 +250,9 @@ export interface FigureShot {
   rect: PdfRect
 }
 
-/** 相邻的几块假表格多半是同一张图拆出来的：中间只隔着零碎短语时并在一起。 */
-function groupCharts(blocks: string[], charts: Set<string>): number[][] {
-  const groups: number[][] = []
-  const loose = (b: string) => !HEADING.test(b) && !IMAGE.test(b) && !b.startsWith('|') && b.length < 60 && !/(?:Figure|Fig\.|Table|图|表)\s*\w?\d/i.test(b)
-  blocks.forEach((b, i) => {
-    if (!charts.has(b)) return
-    const g = groups.at(-1)
-    if (g && i - g.at(-1)! <= 6 && blocks.slice(g.at(-1)! + 1, i).every(loose)) g.push(i)
-    else groups.push([i])
-  })
-  return groups
-}
-
-export const hasImageNear = (blocks: string[], i: number) => blocks.slice(Math.max(0, i - 4), i + 5).some((b) => IMAGE.test(b))
-
 /** 有没有需要从原页截回来的图（没有就不必打开 PDF）。 */
 export function needsRestore(raw: string): boolean {
-  const blocks = splitParagraphs(raw)
-  const charts = findCharts(blocks)
-  return blocks.some((b, i) => charts.has(b) && !hasImageNear(blocks, i))
+  return fakeTables(splitParagraphs(raw)).length > 0
 }
 
 /** 旁边已有图片的假表格：多半是那张图的重复文字，删掉、留着都对。返回这些表格的各行。 */
@@ -236,7 +268,7 @@ export function residueLines(raw: string): Set<string> {
  */
 export async function restoreFigures(raw: string, finder: PageFinder, shoot: (s: FigureShot) => Promise<string | null>, onProgress?: (done: number, total: number) => void): Promise<{ markdown: string; restored: number; missed: number }> {
   const blocks = splitParagraphs(raw)
-  const groups = groupCharts(blocks, findCharts(blocks)).filter((g) => !g.some((i) => hasImageNear(blocks, i)))
+  const groups = fakeTables(blocks)
   const out: (string | null)[] = [...blocks]
   // 附录里常有一串标签完全相同的图，光看图里的字分不清是哪一页：用前后正文、题注所在的页来限定范围
   const anchors = new Map<number, Promise<number | undefined>>()
@@ -257,6 +289,8 @@ export async function restoreFigures(raw: string, finder: PageFinder, shoot: (s:
   }
   const used: FigureShot[] = []
   let restored = 0
+  let merged = 0
+  const overlaps = (page: number, rect: PdfRect) => used.some((u) => u.page === page && u.rect.y < rect.y + rect.h * 0.6 && rect.y < u.rect.y + u.rect.h * 0.6)
   for (const [k, group] of groups.entries()) {
     onProgress?.(k, groups.length)
     const texts = group.map((i) => blocks[i])
@@ -270,19 +304,40 @@ export async function restoreFigures(raw: string, finder: PageFinder, shoot: (s:
     let candidates = (await finder.rank(texts.join('\n'))).filter((c) => c.score >= 0.55 && allowed(c.page)).slice(0, 3)
     // 没有图号可依，又有两页差不多像：不猜
     if (!capBefore && !capAfter && candidates[1] && candidates[0].score - candidates[1].score < 0.05) candidates = []
+    let done = false
     for (const { page } of candidates) {
       const within: [number, number] = [capBefore?.page === page ? capBefore.y : 0, capAfter?.page === page ? capAfter.y : 1]
       const rect = regionOf(texts, (await finder.page(page)).layout, within)
       // 同一处不截两次
-      if (!rect || used.some((u) => u.page === page && u.rect.y < rect.y + rect.h * 0.6 && rect.y < u.rect.y + u.rect.h * 0.6)) continue
+      if (!rect) continue
+      // 整块都在刚截过的那张图里：是同一张图拆出来的零头，去掉就好
+      if (used.some((u) => u.page === page && rect.x >= u.rect.x - 0.03 && rect.y >= u.rect.y - 0.02 && rect.x + rect.w <= u.rect.x + u.rect.w + 0.03 && rect.y + rect.h <= u.rect.y + u.rect.h + 0.02)) {
+        group.forEach((i) => (out[i] = null))
+        merged++
+        done = true
+        break
+      }
+      if (overlaps(page, rect)) continue
       const path = await shoot({ page, rect })
       if (!path) continue
       group.forEach((i, n) => (out[i] = n ? null : `![](${path})`))
       used.push({ page, rect })
       restored++
+      done = true
       break
+    }
+    // 图里的字对不上（多半是位图）：紧挨着上面就是图注、下面就是说明的，截两者之间
+    if (!done && blocks[first - 1] && blocks[last + 1] && /^[>*#\s]*(?:Notes?|注|说明)\s*[:：.]/i.test(blocks[last + 1])) {
+      const cap = await finder.caption(blocks[first - 1])
+      const rect = cap && figureBelow((await finder.page(cap.page)).layout, cap.y)
+      const path = cap && rect && !overlaps(cap.page, rect) ? await shoot({ page: cap.page, rect }) : null
+      if (cap && rect && path) {
+        group.forEach((i, n) => (out[i] = n ? null : `![](${path})`))
+        used.push({ page: cap.page, rect })
+        restored++
+      }
     }
   }
   onProgress?.(groups.length, groups.length)
-  return { markdown: restored ? out.filter((b) => b !== null).join('\n\n') + '\n' : raw, restored, missed: groups.length - restored }
+  return { markdown: restored ? out.filter((b) => b !== null).join('\n\n') + '\n' : raw, restored, missed: groups.length - restored - merged }
 }

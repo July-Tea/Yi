@@ -2,12 +2,15 @@
  * 对话 Agent 的会话管理（依赖 Electron：文档库路径、设置、PDF 页面）。
  * 日志只记轮数、工具次数、耗时与状态，不记对话和稿子的内容。
  */
+import type { NoteDraft } from '@shared/notes'
 import { reasonOf } from '../reason'
-import { mkdir, mkdtemp, readFile, readdir, rm, stat } from 'node:fs/promises'
+import { randomUUID } from 'node:crypto'
+import { mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { extname, join } from 'node:path'
 import { pairChanges, paragraphDiff, rebase } from '@shared/diff'
-import type { ChatEvent, ChatRequest, ChatResult, LearnResult, Preference, StoredChatMessage } from '@shared/types'
+import type { Mark } from '@shared/marks'
+import type { Capture, ChatEvent, ChatMode, ChatRequest, ChatResult, LearnResult, MarkEvent, Preference, StoredChatMessage } from '@shared/types'
 import { configured } from '../llm'
 import { logger } from '../log'
 import { atomicWrite, docPath, libraryDir } from '../library'
@@ -18,9 +21,12 @@ import { agentOf } from '../models'
 import { getSettings } from '../settings'
 import { PdfPages } from '../pdfpages'
 import { rememberTool } from './chat-tools'
-import { CHAT_SYSTEM, LEARN_SYSTEM, createChatAgent, learnPrompt, resumeNote, runTurn, type ChatAgent } from './chat-core'
+import { applyNote, changeMarks, listMarks, readNotes } from '../marks'
+import { PageFinder, figureAbove } from '../figures'
+import { captureTools, describeMarks, studyTools } from './study-tools'
+import { ASK_SYSTEM, CHAT_SYSTEM, LEARN_SYSTEM, REPLY_SYSTEM, createChatAgent, learnPrompt, resumeNote, runTurn, type ChatAgent } from './chat-core'
 import { runAgent } from './run'
-import { pageTools } from './review'
+import { pageTools, type PageSource } from './review'
 import { imageTools } from './image-tools'
 import { MIME, VIEWABLE, applyImage, assetFile, listImages, undoImage } from '../images'
 import { imageEngine } from '../image-engine'
@@ -37,25 +43,28 @@ interface Session {
   busy: boolean
 }
 
+/** 解答和修改各有各的对话，互不影响，也能同时进行。 */
+const keyOf = (id: string, mode: ChatMode) => id + '|' + mode
 const sessions = new Map<string, Session>()
 
 export interface ChatDeps {
   /** 这篇文档正在转换、复核或翻译时不能改稿 */
   busy(id: string): boolean
   emit(event: ChatEvent): void
+  emitMark(event: MarkEvent): void
 }
 
-const chatDir = async (id: string) => join(await docPath(id), '.chat')
+const chatDir = async (id: string, mode: ChatMode = 'edit') => join(await docPath(id), mode === 'edit' ? '.chat' : '.chat-ask')
 
-async function open(id: string, deps: ChatDeps): Promise<Session> {
-  const existing = sessions.get(id)
+async function open(id: string, deps: ChatDeps, mode: ChatMode): Promise<Session> {
+  const existing = sessions.get(keyOf(id, mode))
   if (existing) return existing
   const conf = agentOf(await getSettings())
   if (!configured(conf)) throw new Error('请先在设置中配置 Agent 模型')
-  const dir = await chatDir(id)
-  const prefs = preferenceSection(await listPreferences())
-  const remember = rememberTool((text) => rememberPreference(text, 'chat'), (preference) => deps.emit({ id, type: 'remembered', preference }))
-  const resume = resumeNote(await history(id))
+  const dir = await chatDir(id, mode)
+  const prefs = mode === 'edit' ? preferenceSection(await listPreferences()) : '' // 偏好管的是怎么整理稿子，解答用不上
+  const remember = rememberTool((text) => rememberPreference(text, 'chat'), (preference) => deps.emit({ id, mode, type: 'remembered', preference }))
+  const resume = resumeNote(await history(id, mode))
   const folder = await docPath(id)
   const images = imageTools({
     list: async () => listImages(folder, await readFile(join(dir, 'doc.md'), 'utf8').catch(() => '')),
@@ -69,10 +78,27 @@ async function open(id: string, deps: ChatDeps): Promise<Session> {
     },
     edit: (file, op) => applyImage(folder, file, op, imageEngine),
     undo: (file) => undoImage(folder, file, imageEngine),
-    onEdited: (edit) => deps.emit({ id, type: 'image', edit })
+    onEdited: (edit) => deps.emit({ id, mode, type: 'image', edit })
   })
-  const session: Session = { conf, chat: createChatAgent(conf, dir, prefs, [remember, ...images]), prefs, resume: resume || undefined, busy: false }
-  sessions.set(id, session)
+  const study = studyTools({
+    id: randomUUID,
+    doc: () => readFile(join(dir, 'doc.md'), 'utf8'),
+    marks: () => listMarks(id),
+    addMark: async (mark) => {
+      await changeMarks(id, { type: 'add', mark })
+      deps.emitMark({ id, type: 'marks', op: { type: 'add', mark } })
+      deps.emit({ id, mode, type: 'wrote', what: 'mark', text: mark.quote.slice(0, 200), ref: mark.id })
+    },
+    notes: () => readNotes(id),
+    editNotes: async (edit) => {
+      const r = await applyNote(id, edit)
+      deps.emitMark({ id, type: 'notes', edit, ...r })
+      deps.emit({ id, mode, type: 'wrote', what: 'note', text: edit.text.slice(0, 200) })
+    }
+  })
+  const base = mode === 'edit' ? [remember, ...images, ...study] : [...images.filter((t) => t.name === 'list_images' || t.name === 'view_image'), ...study]
+  const session: Session = { conf, chat: createChatAgent(conf, dir, prefs, base, mode === 'edit' ? CHAT_SYSTEM : ASK_SYSTEM), prefs, resume: resume || undefined, busy: false }
+  sessions.set(keyOf(id, mode), session)
   return session
 }
 
@@ -81,7 +107,36 @@ const checkpointFile = async (id: string) => join(await chatDir(id), 'workflow.j
 const readCheckpoint = async (id: string): Promise<Checkpoint | undefined> => readFile(await checkpointFile(id), 'utf8').then(JSON.parse).catch(() => undefined)
 const running = new Map<string, Promise<ChatResult>>()
 const controllers = new Map<string, AbortController>()
-export const isActive = (id: string) => running.has(id)
+export const isActive = (id: string, mode: ChatMode = 'edit') => running.has(keyOf(id, mode))
+
+/** 看 PDF 要开一个隐藏窗口（几百毫秒）：等 Agent 真要看时才开，这条消息处理完就关。 */
+function lazyPages(id: string) {
+  let opening: Promise<PdfPages> | undefined
+  let opened: PdfPages | undefined
+  let finder: PageFinder | undefined
+  const ready = () => (opening ??= PdfPages.open(id).then((p) => (opened = p), (e) => { opening = undefined; throw e }))
+  const source: PageSource = {
+    get pages() { return opened?.pages ?? 0 },
+    ready,
+    text: async (n) => (await ready()).text(n),
+    image: async (n, width) => (await ready()).image(n, width)
+  }
+  return {
+    source, ready,
+    finder: async () => { const p = await ready(); return (finder ??= new PageFinder({ pages: p.pages, layout: (n) => p.layout(n) })) },
+    close: async () => { const p = await opening?.catch(() => undefined); await p?.close().catch(() => {}) }
+  }
+}
+
+const CAPTURED = /^assets\/pdf-p\d+-\d+\.png$/
+/** 截了却没用上的图删掉；只认自己起的文件名，稿子里引用着的不动。 */
+export async function dropCaptures(id: string, files: string[], keep = '') {
+  const folder = await docPath(id)
+  const names = (await readdir(folder)).filter((n) => n.toLowerCase().endsWith('.md'))
+  const texts = [keep, ...(await Promise.all(names.map((n) => readFile(join(folder, n), 'utf8').catch(() => ''))))]
+  for (const file of Array.isArray(files) ? files : []) if (CAPTURED.test(file) && !texts.some((t) => t.includes(file))) await rm(join(folder, file), { force: true })
+}
+
 
 async function versionOf(id: string, file?: string) {
   if (!file || file.includes('/') || file.includes(String.fromCharCode(92)) || !file.toLowerCase().endsWith('.md')) return ''
@@ -93,28 +148,41 @@ async function versionOf(id: string, file?: string) {
   return text === null ? '' : digest(JSON.stringify([text, raw, pdf?.size, pdf?.mtimeMs]))
 }
 
-export function send(id: string, req: ChatRequest, deps: ChatDeps, resume?: Checkpoint): Promise<ChatResult> {
-  if (running.has(id)) return Promise.reject(new Error('上一条还在处理'))
+export function send(id: string, req: ChatRequest, deps: ChatDeps, chatMode: ChatMode = 'edit', resume?: Checkpoint): Promise<ChatResult> {
+  const key = keyOf(id, chatMode)
+  if (running.has(key)) return Promise.reject(new Error('上一条还在处理'))
   const controller = new AbortController()
-  controllers.set(id, controller)
-  const run = execute(id, req, deps, controller, resume).finally(() => {
-    running.delete(id)
-    controllers.delete(id)
+  controllers.set(key, controller)
+  const run = execute(id, req, deps, controller, chatMode, resume).finally(() => {
+    running.delete(key)
+    controllers.delete(key)
+    deps.emit({ id, mode: chatMode, type: 'end' })
   })
-  running.set(id, run)
+  running.set(key, run)
   return run
 }
 
-async function execute(id: string, req: ChatRequest, deps: ChatDeps, controller: AbortController, resume?: Checkpoint): Promise<ChatResult> {
-  if (deps.busy(id)) throw new Error('这篇文档正在转换、复核或翻译，稍后再和 Agent 对话')
+async function execute(id: string, req: ChatRequest, deps: ChatDeps, controller: AbortController, chatMode: ChatMode, resume?: Checkpoint): Promise<ChatResult> {
+  const editing = chatMode === 'edit'
+  if (editing && deps.busy(id)) throw new Error('这篇文档正在转换、复核或翻译，稍后再和 Agent 对话')
   if (!req.message.trim()) throw new Error('请输入内容')
-  const session = await open(id, deps)
+  const session = await open(id, deps, chatMode)
   if (controller.signal.aborted) return { reply: '', stopped: '已停止' }
   if (session.busy) throw new Error('上一条还在处理')
   session.busy = true
   const t = performance.now()
-  // 看 PDF 页面要开一个隐藏窗口，只在这条消息处理期间开着
-  let pages: PdfPages | null = null
+  const pages = lazyPages(id)
+  const captured: Capture[] = []
+  // 写笔记的草稿：每 60ms 最多推一次；写完、出错或停止都要撤掉
+  let drafting = false
+  let draftAt = 0
+  const onNoteDraft = (draft: NoteDraft | null) => {
+    const now = performance.now()
+    if (draft ? now - draftAt < 60 : !drafting) return
+    draftAt = draft ? now : 0
+    drafting = !!draft
+    deps.emitMark({ id, type: 'note-draft', draft })
+  }
   let checkpoint = resume
   try {
     if (resume && await versionOf(id, req.file) !== resume.version) {
@@ -122,20 +190,19 @@ async function execute(id: string, req: ChatRequest, deps: ChatDeps, controller:
       await atomicWrite(await checkpointFile(id), JSON.stringify({ ...resume, state: 'done', result }))
       return result
     }
-    pages = await PdfPages.open(id).catch(() => null)
-    const prefs = preferenceSection(await listPreferences())
+    const prefs = editing ? preferenceSection(await listPreferences()) : ''
     // 用户在设置里改过偏好：告诉 Agent 最新的
     const note = (session.resume ?? '') + (prefs !== session.prefs ? `（用户当前启用的偏好已更新：${prefs.trim() || '没有偏好'}）\n\n` : '')
     session.resume = undefined
     session.prefs = prefs
     const folder = await docPath(id)
     const source = (await readdir(folder)).find((n) => n.endsWith('_source.md'))
-    const mode = resume?.mode ?? await routeWorkflow(session.conf, req.message.trim(), resumeNote(await history(id)), !!req.selection, controller.signal).catch(() => 'plain' as const)
+    const mode = resume?.mode ?? (!editing ? 'plain' as const : await routeWorkflow(session.conf, req.message.trim(), resumeNote(await history(id)), !!req.selection, controller.signal).catch(() => 'plain' as const))
     controller.signal.throwIfAborted()
     const dir = session.chat.dir
     const sessionFile = join(dir, 'workflow.jsonl')
-    const version = resume?.version ?? await versionOf(id, req.file)
-    if (!resume) {
+    const version = resume?.version ?? (editing ? await versionOf(id, req.file) : '')
+    if (!resume && editing) {
       await mkdir(dir, { recursive: true })
       await rm(sessionFile, { force: true })
       await rm(await checkpointFile(id), { force: true })
@@ -145,7 +212,29 @@ async function execute(id: string, req: ChatRequest, deps: ChatDeps, controller:
         await atomicWrite(await checkpointFile(id), JSON.stringify(checkpoint))
       }
     }
-    const tools = pages ? pageTools(pages, new Map()) : []
+    const hasPdf = await stat(join(folder, '00_original.pdf')).then(() => true, () => false)
+    const tools = !hasPdf ? [] : [...pageTools(pages.source, new Map()), ...(editing ? captureTools({
+      ready: pages.ready,
+      find: async (caption) => {
+        const finder = await pages.finder()
+        const hit = await finder.caption(caption)
+        if (!hit) return null
+        return { page: hit.page, rect: figureAbove((await finder.page(hit.page)).layout, hit.y) ?? undefined }
+      },
+      shoot: async (page, rect) => {
+        const png = await (await pages.ready()).crop(page, rect)
+        if (!png) return null
+        await mkdir(join(folder, 'assets'), { recursive: true })
+        for (let n = 1; ; n++) {
+          const file = `assets/pdf-p${page}-${n}.png`
+          const taken = await writeFile(join(folder, file), png, { flag: 'wx' }).then(() => false, (e: NodeJS.ErrnoException) => { if (e.code === 'EEXIST') return true; throw e })
+          if (taken) continue
+          const seen = await imageEngine.run(png, '.png', { op: 'view', maxEdge: 1200 })
+          return { capture: { file, page, width: seen.srcWidth, height: seen.srcHeight }, data: seen.data.toString('base64') }
+        }
+      },
+      onCaptured: (capture) => { captured.push(capture) }
+    }) : [])]
     let result = await runTurn(session.chat, {
       req,
       note: mode === 'plain' ? note : resumeNote(await history(id)),
@@ -156,17 +245,21 @@ async function execute(id: string, req: ChatRequest, deps: ChatDeps, controller:
         conf: session.conf, cwd: dir, sessionFile, system: CHAT_SYSTEM + prefs,
         prompt, objective: req.message.trim(), mode, readable: source ? ['doc.md', 'raw.md'] : ['doc.md'], editable: 'doc.md',
         tools: [...session.chat.base.filter((tool) => !['read', 'edit'].includes(tool.name)), ...tools],
-        signal: controller.signal, onEvent, onStatus: (doing) => deps.emit({ id, type: 'step', doing })
+        signal: controller.signal, onEvent, onStatus: (doing) => deps.emit({ id, mode: chatMode, type: 'step', doing })
       }),
       signal: controller.signal,
-      onText: (delta) => deps.emit({ id, type: 'text', delta }),
-      onStep: (doing) => deps.emit({ id, type: 'step', doing }),
-      onActivity: (activity) => deps.emit({ id, type: 'activity', activity })
+      onText: (delta) => deps.emit({ id, mode: chatMode, type: 'text', delta }),
+      onStep: (doing) => deps.emit({ id, mode: chatMode, type: 'step', doing }),
+      onActivity: (activity) => deps.emit({ id, mode: chatMode, type: 'activity', activity }),
+      onNoteDraft
     })
     if (checkpoint && version && result.proposal !== undefined && await versionOf(id, req.file) !== version) {
       result = { ...result, proposal: undefined, stopped: '文档版本已变化，改动已过期' }
     }
-    log.info(`对话 ${Math.round(performance.now() - t)}ms：${result.turns} 轮，工具 ${JSON.stringify(result.toolCalls)}，${result.proposal ? '有改动' : '无改动'}${result.stopped ? '，' + result.stopped.split('：')[0] : ''}`) // 接口返回的原因可能带着对话内容，不进日志
+    // 试截的、没插进稿子的图不留着
+    const used = captured.filter((c) => result.proposal?.includes(c.file))
+    for (const capture of used) deps.emit({ id, mode: chatMode, type: 'capture', capture })
+    log.info(`${editing ? '修改' : '解答'}对话 ${Math.round(performance.now() - t)}ms：${result.turns} 轮，工具 ${JSON.stringify(result.toolCalls)}，${result.proposal ? '有改动' : '无改动'}${result.stopped ? '，' + result.stopped.split('：')[0] : ''}`) // 接口返回的原因可能带着对话内容，不进日志
     const { turns: _t, toolCalls: _c, ...out } = result
     if (checkpoint && !controller.signal.aborted) {
       await atomicWrite(await checkpointFile(id), JSON.stringify({ ...checkpoint, state: 'done', result: out }))
@@ -178,7 +271,9 @@ async function execute(id: string, req: ChatRequest, deps: ChatDeps, controller:
     log.warn('对话出错')
     throw new Error(reasonOf(e))
   } finally {
-    await pages?.close().catch(() => {})
+    onNoteDraft(null)
+    if (captured.length) await dropCaptures(id, captured.map((c) => c.file), await readFile(join(session.chat.dir, 'doc.md'), 'utf8').catch(() => '')).catch(() => {})
+    await pages.close()
     session.busy = false
   }
 }
@@ -193,7 +288,7 @@ export async function recover(deps: ChatDeps) {
       await atomicWrite(await checkpointFile(dir.name), JSON.stringify({ ...saved, state: 'done', result: { reply: '', stopped: '文档版本已变化，未恢复任务' } })).catch(() => {})
       continue
     }
-    void send(dir.name, saved.req, deps, saved).catch(() => {})
+    void send(dir.name, saved.req, deps, 'edit', saved).catch(() => {})
   }
 }
 
@@ -201,7 +296,7 @@ export async function recovered(id: string) {
   const saved = await readCheckpoint(id)
   if (!saved) return null
   if (saved.state === 'running') {
-    const active = running.get(id)
+    const active = running.get(keyOf(id, 'edit'))
     if (active) await active.catch(() => {})
     else return null
   }
@@ -216,26 +311,28 @@ export async function acknowledge(id: string) {
   if ((await readCheckpoint(id))?.state === 'done') await rm(await checkpointFile(id), { force: true })
 }
 
-export async function cancel(id: string) {
-  controllers.get(id)?.abort()
-  learners.get(id)?.abort()
-  await running.get(id)?.catch(() => {})
+export async function cancel(id: string, mode: ChatMode = 'edit') {
+  controllers.get(keyOf(id, mode))?.abort()
+  if (mode === 'edit') learners.get(id)?.abort()
+  await running.get(keyOf(id, mode))?.catch(() => {})
+  if (mode !== 'edit') return
   const saved = await readCheckpoint(id)
   if (saved?.state === 'running') await atomicWrite(await checkpointFile(id), JSON.stringify({ ...saved, state: 'stopped', result: { reply: '', stopped: '已停止' } }))
 }
 
 /** 开始新对话：丢掉这篇的会话历史、对话记录和工作副本。 */
-export async function reset(id: string) {
-  await dispose(id)
-  await rm(await chatDir(id), { recursive: true, force: true }).catch(() => {})
-  await saveHistory(id, [])
+export async function reset(id: string, mode: ChatMode = 'edit') {
+  await cancel(id, mode)
+  sessions.delete(keyOf(id, mode))
+  await rm(await chatDir(id, mode), { recursive: true, force: true }).catch(() => {})
+  await saveHistory(id, [], mode)
 }
 
-const historyFile = (id: string) => docPath(id, 'chat.json')
+const historyFile = (id: string, mode: ChatMode) => docPath(id, mode === 'edit' ? 'chat.json' : 'chat-ask.json')
 
-export async function history(id: string): Promise<StoredChatMessage[]> {
+export async function history(id: string, mode: ChatMode = 'edit'): Promise<StoredChatMessage[]> {
   try {
-    const list = JSON.parse(await readFile(await historyFile(id), 'utf8'))
+    const list = JSON.parse(await readFile(await historyFile(id, mode), 'utf8'))
     return Array.isArray(list) ? list.filter((m) => (m?.role === 'user' || m?.role === 'agent') && typeof m.text === 'string') : []
   } catch {
     return []
@@ -243,9 +340,60 @@ export async function history(id: string): Promise<StoredChatMessage[]> {
 }
 
 /** 界面把对话记录交过来落盘；空数组表示清空。 */
-export async function saveHistory(id: string, messages: StoredChatMessage[]) {
-  if (messages.length) await atomicWrite(await historyFile(id), JSON.stringify(messages))
-  else await rm(await historyFile(id), { force: true })
+export async function saveHistory(id: string, messages: StoredChatMessage[], mode: ChatMode = 'edit') {
+  if (messages.length) await atomicWrite(await historyFile(id, mode), JSON.stringify(messages))
+  else await rm(await historyFile(id, mode), { force: true })
+}
+
+// ── 评论里请 AI 回复 ──
+const replies = new Map<string, AbortController>()
+export const stopReply = (id: string, mark: string) => { replies.get(id + '/' + mark)?.abort() }
+
+const thread = (mark: Mark, all: Mark[]) => {
+  const near = all.filter((m) => m.id !== mark.id && Math.abs(m.pos - mark.pos) < 0.05).slice(0, 8)
+  return `用户划中的原话：\n\"\"\"\n${mark.quote}\n\"\"\"\n（前文：…${mark.prefix} ；后文：${mark.suffix}…）\n\n评论：\n${mark.comments.map((c) => `${c.by === 'me' ? '用户' : '你'}：${c.text}`).join('\n')}${near.length ? `\n\n附近的其他批注，供参考：\n${describeMarks(near)}` : ''}\n\n请回复最后一条评论。`
+}
+
+/** 只看稿子和原页，答完把回复接在评论后面；每次都是新的一问，不占用右边的对话。 */
+export async function reply(id: string, markId: string, text: string, deps: ChatDeps): Promise<void> {
+  const key = id + '/' + markId
+  if (replies.has(key)) throw new Error('正在回复，请稍等')
+  const controller = new AbortController()
+  replies.set(key, controller)
+  const pages = lazyPages(id)
+  const t = performance.now()
+  let dir = ''
+  try {
+    const conf = agentOf(await getSettings())
+    if (!configured(conf)) throw new Error('请先在设置中配置 Agent 模型')
+    const all = await listMarks(id)
+    const mark = all.find((m) => m.id === markId)
+    if (!mark) throw new Error('这条批注已经不在了')
+    dir = await mkdtemp(join(tmpdir(), 'yi-reply-'))
+    const hasPdf = await stat(await docPath(id, '00_original.pdf')).then(() => true, () => false)
+    const chat = createChatAgent(conf, dir, '', hasPdf ? pageTools(pages.source, new Map()) : [], REPLY_SYSTEM)
+    let wrote = false
+    const r = await runTurn(chat, {
+      req: { text, message: thread(mark, all) }, signal: controller.signal,
+      onStep: () => { if (wrote) deps.emitMark({ id, type: 'reply', mark: markId, delta: '' }); wrote = false }, // 空的一段：前面是调用工具前的铺垫，界面清掉重来
+      onText: (delta) => { wrote = true; deps.emitMark({ id, type: 'reply', mark: markId, delta }) }
+    })
+    if (r.stopped && r.stopped !== '已停止') throw new Error(r.stopped)
+    log.info(`评论回复 ${Math.round(performance.now() - t)}ms：${r.turns} 轮${r.stopped ? '，已停止' : ''}`)
+    if (!r.reply || r.stopped) return
+    const op = { type: 'comment' as const, id: markId, comment: { id: randomUUID(), by: 'ai' as const, text: r.reply, at: new Date().toISOString() } }
+    await changeMarks(id, op)
+    deps.emitMark({ id, type: 'marks', op })
+  } catch (e) {
+    if (controller.signal.aborted) return
+    log.warn('评论回复出错')
+    throw new Error(reasonOf(e))
+  } finally {
+    replies.delete(key)
+    // 收尾不让界面等
+    void Promise.resolve(pages.close()).catch(() => {})
+    if (dir) void rm(dir, { recursive: true, force: true }).catch(() => {})
+  }
 }
 
 /** 用户采纳了 Agent 的改动：这不算用户的手改，基线跟着变。 */
@@ -308,6 +456,9 @@ export async function learn(id: string, text: string, deps: Pick<ChatDeps, 'busy
 
 /** 文档被删除时释放。 */
 export async function dispose(id: string) {
-  await cancel(id)
-  sessions.delete(id)
+  for (const [key, controller] of replies) if (key.startsWith(id + '/')) controller.abort()
+  for (const mode of ['edit', 'ask'] as const) {
+    await cancel(id, mode)
+    sessions.delete(keyOf(id, mode))
+  }
 }

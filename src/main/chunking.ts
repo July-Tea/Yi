@@ -3,6 +3,7 @@
  * 只做估算与切分，不改动原文任何字符；表格的对齐空格只是在估算时不计。
  */
 import { splitParagraphs } from '@shared/paragraphs'
+import { layoutOf, setLayout, stripLayout, type TableLayout } from '@shared/table-layout'
 
 const HAN = /\p{Script=Han}/gu
 const PIPE_SEP = /^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?\s*$/
@@ -66,7 +67,9 @@ export function splitUnits(units: string[]): Halves | null {
   if (units.length > 1) return { parts: halve(units), join: plainJoin }
   const inner = splitParagraphs(units[0] ?? '')
   if (inner.length > 1) return { parts: halve(inner), join: plainJoin }
-  const lines = (inner[0] ?? '').split('\n')
+  // 版式注释的坐标是按整张表数的：拆开时先摘下，接回去再放上
+  const layout = layoutOf(inner[0] ?? '')
+  const lines = stripLayout(inner[0] ?? '').split('\n')
   const sep = lines.findIndex((l) => PIPE_SEP.test(l) && l.includes('|'))
   const rows = lines.slice(sep + 1)
   if (sep < 1 || rows.length < 4 || !lines.slice(sep - 1).every(isPipe)) return null
@@ -74,7 +77,7 @@ export function splitUnits(units: string[]): Halves | null {
   const [a, b] = halve(rows)
   return {
     parts: [[[...lines.slice(0, sep + 1), ...a].join('\n')], [[...head, ...b].join('\n')]],
-    join: (first, second) => joinTables(first, second, head[0])
+    join: (first, second) => joinTables(first, second, head[0], layout)
   }
 }
 
@@ -85,16 +88,17 @@ const sameRow = (a: string, b: string) => {
 }
 
 /** 把拆开清洗的同一张表接回去：去掉后一半重复的表头。列数对不上就各自成表，不硬接。 */
-export function joinTables(first: string, second: string, header: string): string {
+export function joinTables(first: string, second: string, header: string, layout: TableLayout | null = null): string {
   const a = splitParagraphs(first)
   const b = splitParagraphs(second)
-  const [up, down] = [a.at(-1)?.split('\n') ?? [], b[0]?.split('\n') ?? []]
+  const [up, down] = [stripLayout(a.at(-1) ?? '').split('\n'), stripLayout(b[0] ?? '').split('\n')]
   if (!up.length || !down.length || ![...up, ...down].every(isPipe) || !PIPE_SEP.test(up[1] ?? '') || !PIPE_SEP.test(down[1] ?? '')) return plainJoin(first, second)
   if (cells(up[0]).length !== cells(down[0]).length) return plainJoin(first, second)
   // 模型若没重复表头，后一半的第一行就是数据，不能丢
   const repeated = sameRow(down[0], up[0]) || sameRow(down[0], header)
   const table = [...up, ...(repeated ? [] : [down[0]]), ...down.slice(2)].join('\n')
-  return [...a.slice(0, -1), table, ...b.slice(1)].join('\n\n')
+  const whole = layout ?? layoutOf(a.at(-1)!)
+  return [...a.slice(0, -1), whole ? setLayout(table, whole) : table, ...b.slice(1)].join('\n\n')
 }
 
 /** 单次输出的安全用量：接口上限 8000，留出余量 */

@@ -1,3 +1,4 @@
+import { layoutComment, type Merge, type TableLayout } from '@shared/table-layout'
 /** 指针是否压在这些范围的文字上。只量指针下的那个字：全选长文时，取整个范围的矩形会让屏幕外的段落全部排版。 */
 export function underPoint(ranges: Iterable<AbstractRange>, x: number, y: number): boolean {
   const caret = document.caretRangeFromPoint(x, y)
@@ -53,9 +54,25 @@ export function tableGrid(table: HTMLTableElement): string[][] {
   return rows.map((r) => Array.from({ length: width }, (_, x) => r[x] ?? ''))
 }
 export const tableText = (grid: string[][]) => grid.map((r) => r.join('\t')).join('\n')
-export function tableMarkdown(grid: string[][]): string {
+/** 表格里的合并与多层表头，按显示出来的样子取。 */
+export function layoutFrom(table: HTMLTableElement): TableLayout {
+  const merges: Merge[] = []
+  const taken = new Set<string>()
+  ;[...table.rows].forEach((tr, r) => {
+    let c = 0
+    for (const cell of tr.cells) {
+      while (taken.has(r + ',' + c)) c++
+      for (let y = 0; y < Math.max(1, cell.rowSpan); y++) for (let x = 0; x < cell.colSpan; x++) taken.add(r + y + ',' + (c + x))
+      if (cell.rowSpan > 1 || cell.colSpan > 1) merges.push({ r, c, rows: cell.rowSpan, cols: cell.colSpan })
+      c += cell.colSpan
+    }
+  })
+  return { header: Math.max(1, table.tHead?.rows.length ?? 1), merges, ...(table.classList.contains('yi-grid') ? { lines: 'grid' as const } : table.classList.contains('yi-cols') && { lines: 'cols' as const }), ...(table.classList.contains('yi-bold') && { bold: true }) }
+}
+export function tableMarkdown(grid: string[][], layout?: TableLayout): string {
   const line = (r: string[]) => `| ${r.map((c) => c.replace(/(?<!\\)\|/g, '\\|')).join(' | ')} |`
-  return grid.length ? [line(grid[0]), line(grid[0].map(() => '---')), ...grid.slice(1).map(line)].join('\n') : ''
+  const note = layout ? layoutComment(layout) : ''
+  return grid.length ? [line(grid[0]), line(grid[0].map(() => '---')), ...grid.slice(1).map(line), ...(note ? [note] : [])].join('\n') : ''
 }
 /** 给 Excel、Word 用：只留表格结构和合并信息。 */
 export function tableHtml(table: HTMLTableElement): string {

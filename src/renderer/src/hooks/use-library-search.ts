@@ -5,7 +5,7 @@ import { matcher, searchable, type FoundDoc, type LibraryQuery } from '@shared/l
 import type { DocRecord } from '@shared/types'
 
 const KEY = 'yi.search'
-const DELAY = 140
+const DELAY = 40
 type Options = Pick<LibraryQuery, 'caseSensitive' | 'wholeWord'>
 const saved = (): Options => {
   const none = { caseSensitive: false, wholeWord: false }
@@ -29,6 +29,7 @@ export function useLibrarySearch(docs: DocRecord[]) {
   list.current = docs
   const version = useMemo(() => docs.filter(readable).map((d) => `${d.id}:${d.updated}:${d.translated}`).sort().join('|'), [docs])
   const term = query.trim()
+  const targets = () => list.current.filter(readable).map((d) => ({ id: d.id, file: d.primary! }))
   useEffect(() => {
     if (!term) { setResult(null); return }
     if (composing) return // 拼音还没上屏
@@ -39,7 +40,7 @@ export function useLibrarySearch(docs: DocRecord[]) {
       let found: FoundDoc[] | null = []
       if (searchable(term)) {
         try {
-          found = await window.yi.search.library(list.current.filter(readable).map((d) => ({ id: d.id, file: d.primary! })), q)
+          found = await window.yi.search.library(targets(), q)
         } catch { toast.error('正文没有查成，只列出标题匹配的文档', { id: KEY }) }
       }
       if (stale || !found) return
@@ -52,6 +53,8 @@ export function useLibrarySearch(docs: DocRecord[]) {
   return {
     query, setQuery, setComposing, options, result,
     toggle: (name: keyof Options) => setOptions((o) => ({ ...o, [name]: !o[name] })),
+    /** 点进搜索框时先把正文读好 */
+    warm: () => void window.yi.search.warm(targets()).catch(() => {}),
     /** 稿子可能改过，按同样的词再查一遍 */
     refresh: () => setAgain((n) => n + 1)
   }

@@ -37,6 +37,8 @@ export default defineConfig({
   renderer: {
     build: { minify: true, rollupOptions: { input: { index: resolve('src/renderer/index.html'), pdfrender: resolve('src/renderer/pdfrender.html') } } },
     plugins: [react(), tailwindcss(), pdfResources()],
-    resolve: { alias: { '@': resolve('src/renderer/src'), '@shared': resolve('src/shared') } }
+    worker: { format: 'es' },
+    // 这两个包的浏览器版要用 document，后台线程里没有：统一用不依赖页面的那份
+    resolve: { alias: { '@': resolve('src/renderer/src'), '@shared': resolve('src/shared'), 'hast-util-from-html-isomorphic': resolve('node_modules/hast-util-from-html-isomorphic/index.js'), 'decode-named-character-reference': resolve('node_modules/decode-named-character-reference/index.js') } }
   }
 })

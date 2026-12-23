@@ -87,12 +87,12 @@ try {
   await page.getByText('Place probe', { exact: true }).click()
   await tab('编辑')
 
-  // ── 编辑 → 预览 → 编辑：对应段落同样高度并亮一下；回来光标在原字上，能直接打字 ──
+  // ── 编辑 → 预览 → 编辑：对应段落同样高度；只对位置，不闪高亮；回来光标在原字上，能直接打字 ──
   await scrollTo('item75x', 260)
   await clickText('item75x'); await page.waitForSelector('.yi-row-cm .cm-content'); await wait(300)
   const at = await yOf('item75x')
   await page.click('role=tab[name="预览"]'); await page.waitForSelector(READY.预览)
-  assert((await page.locator('[data-flash]').first().innerText()).includes('item75x'), '对应段落应亮一下')
+  assert.equal(await page.locator('[data-flash]').count(), 0, '换视图不闪高亮')
   await wait()
   near(await yOf('item75x'), at, 6, '预览里同样高度')
   await tab('编辑')
@@ -116,7 +116,7 @@ try {
   // ── 预览里点一下 → 编辑：光标落在点的字上 ──
   await tab('预览')
   await scrollTo('item41x', 240); await clickText('item41x'); await wait(200)
-  assert.equal(await page.locator('[data-flash]').count(), 1)
+  assert.equal(await page.locator('[data-flash]').count(), 0)
   await page.keyboard.press('Meta+2'); await wait()
   assert.equal(await before(), 'Paragraph 41 opens with ')
 
@@ -133,7 +133,8 @@ try {
   // ── PDF 跟随：稿子动过才跟，没动过停在原处，不弹提示 ──
   await scrollTo('item121x', 240); await clickText('item121x'); await wait(200)
   await tab('原文')
-  await page.waitForFunction(() => document.querySelector('[data-pdf-location-highlight]'), null, { timeout: 5000 })
+  await wait(900)
+  assert.equal(await page.locator('[data-pdf-location-highlight]').count(), 0, 'PDF 跟过去也不标黄')
   assert((await pdfPage()).includes(Math.floor(121 / PER) + 1), 'PDF 应跟到对应页：' + await pdfPage())
   assert.equal(await before(), 'Paragraph 121 opens with ')
   await page.evaluate(() => { document.querySelector('[data-page]').closest('.overflow-auto').scrollTop = 300 }); await wait(500)
@@ -163,6 +164,10 @@ try {
   await page.getByText('Place probe', { exact: true }).click(); await page.waitForSelector(READY.编辑); await wait()
   near(await yOf('item62x'), 25, 30, '重新打开回到上次的位置')
   assert.equal(await page.locator('.yi-row-cm').count(), 0)
+  // ── 停在最开头：换视图也在最开头，顶上的留白不被吃掉 ──
+  await page.evaluate(() => { document.querySelector('[data-place]').scrollTop = 0 }); await wait(300)
+  await tab('预览'); await wait(700)
+  assert.equal(await page.evaluate(() => document.querySelector('[data-place]').scrollTop), 0, '最开头换过去仍是最开头')
   assert.deepEqual(errors, [])
   console.log('位置跟随通过', data)
 } catch (e) {

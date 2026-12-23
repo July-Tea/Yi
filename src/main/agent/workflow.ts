@@ -6,6 +6,7 @@ import { createAgentSession, DefaultResourceLoader, ModelRuntime, SessionManager
 import type { AgentEvent } from '@earendil-works/pi-agent-core'
 import type { ModelConf } from '../llm'
 import { modelError } from '../reason'
+import { layoutTools } from './layout-tools'
 import { fileTools, modelOf, streamFor, type RunInput, type RunResult } from './run'
 import piGoal from './vendor/pi-goal'
 import piTasks, { TASK_STATE_EVENT } from './vendor/pi-tasks/index.js'
@@ -238,7 +239,7 @@ export async function runReviewWorkflow(input: RunInput, root: string, raw: stri
     if (input.editable === 'full.md') issues.push(...formatProblems(candidate, raw))
     return issues.length ? issues.join('\n') : undefined
   }
-  const tools = input.tools.filter((tool) => tool.name !== 'check')
+  const tools = [...input.tools.filter((tool) => tool.name !== 'check'), ...(input.layout ? layoutTools(draft) : [])]
   tools.push({ name: 'check', label: '校验候选稿', description: '校验当前候选稿中的正文保全和格式。可作为验收证据。',
     parameters: { type: 'object', properties: {} }, execute: async () => {
       const issue = await verify()

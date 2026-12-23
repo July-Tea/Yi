@@ -5,6 +5,7 @@ import { modelError } from './reason'
 import type { PairRow, PairState, TranslateEvent } from '@shared/types'
 import { atomicWrite, docPath } from './library'
 import { buildRows, pairFiles, restoreMathDelimiters, toRecord, toTranslatedMarkdown, validateTranslation, type PairRecord } from './pairing'
+import { copyLayout, stripLayout } from '@shared/table-layout'
 import { configured, type ModelConf } from './llm'
 import { workerOf } from './models'
 import { getSettings } from './settings'
@@ -188,7 +189,7 @@ export async function start(id: string, file: string, emit: (e: TranslateEvent) 
             model: conf.model,
             messages: [
               { role: 'system', content: system },
-              { role: 'user', content: JSON.stringify(retryNote ? { source_markdown: row.source, retry_note: retryNote } : { source_markdown: row.source }) }
+              { role: 'user', content: JSON.stringify({ source_markdown: stripLayout(row.source), ...(retryNote && { retry_note: retryNote }) }) }
             ],
             ...extra
           },
@@ -207,7 +208,7 @@ export async function start(id: string, file: string, emit: (e: TranslateEvent) 
           dlog.warn(`第 ${row.index + 1} 段 校验未通过（尝试${attempt + 1}/${MAX_ATTEMPTS}）：${problem}`)
           continue // 结构被改动：重试
         }
-        return text
+        return copyLayout(row.source, text)
       } catch (e) {
         if (signal.aborted) throw e
         lastError = modelError(e)
