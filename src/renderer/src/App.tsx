@@ -64,7 +64,7 @@ export default function App() {
   const [deletingFolder, setDeletingFolder] = useState<FolderRecord | null>(null)
   const [deleting, setDeleting] = useState<DocRecord[]>([])
   const [configured, setConfigured] = useState(true)
-  // 右侧面板（解答、修改、批注、笔记）：按钮在顶部栏右上角，面板是顶部栏下面独立的一整列，不和阅读区里的大纲等挤在一起
+  // 右侧面板（研究、修改、批注、笔记）：按钮在顶部栏右上角，面板是顶部栏下面独立的一整列，不和阅读区里的大纲等挤在一起
   const [chat, setChat] = useState(() => localStorage.getItem('yi.chat') === 'true')
   useEffect(() => localStorage.setItem('yi.chat', String(chat)), [chat])
   const [chatSlot, setChatSlot] = useState<HTMLElement | null>(null)

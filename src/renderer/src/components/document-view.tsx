@@ -668,6 +668,7 @@ export function DocumentView({ doc, notes, chat, chatSlot, onOpenChat, onQuestio
           </span>
         )}
         <div className="ml-auto flex items-center gap-0.5">
+          {talking && <Button size="icon" variant="ghost" className={cn('size-7 [&_svg:not([class*=size-])]:size-3.5', beside && 'bg-accent')} aria-label="在右侧显示评论" aria-pressed={beside} onClick={toggleBeside}><MessageSquareText /></Button>}
           {mode === 'source' ? (
             <Tooltip>
               <TooltipTrigger asChild>
@@ -680,7 +681,6 @@ export function DocumentView({ doc, notes, chat, chatSlot, onOpenChat, onQuestio
           ) : (
           <PairControls marks={marks} pairs={pairsView} mode={mode} linked={linked} onLinkedChange={(v) => { stay(); setLinked(v) }} onStarted={() => changeMode('pair')} translated={showTranslated} onToggleTranslated={hasTranslation ? toggleTranslated : undefined} />
           )}
-          {talking && <Button size="icon" variant="ghost" className={cn('size-7 [&_svg:not([class*=size-])]:size-3.5', beside && 'bg-accent')} aria-label="在右侧显示评论" aria-pressed={beside} onClick={toggleBeside}><MessageSquareText /></Button>}
           <ExportMenu doc={doc} translated={hasTranslation} before={flush} />
           <Button size="icon" variant="ghost" className={cn('size-7 [&_svg:not([class*=size-])]:size-3.5', outline && 'bg-accent')} aria-label="目录" aria-pressed={outline} onClick={() => showOutline(!outline)}><List /></Button>
         </div>

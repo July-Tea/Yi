@@ -44,7 +44,7 @@ interface Session {
   busy: boolean
 }
 
-/** 解答和修改各有各的对话，互不影响，也能同时进行。 */
+/** 研究和修改各有各的对话，互不影响，也能同时进行。 */
 const keyOf = (id: string, mode: ChatMode) => id + '|' + mode
 const sessions = new Map<string, Session>()
 
@@ -63,7 +63,7 @@ async function open(id: string, deps: ChatDeps, mode: ChatMode): Promise<Session
   const conf = agentOf(await getSettings())
   if (!configured(conf)) throw new Error('请先在设置中配置 Agent 模型')
   const dir = await chatDir(id, mode)
-  const prefs = mode === 'edit' ? preferenceSection(await listPreferences()) : '' // 偏好管的是怎么整理稿子，解答用不上
+  const prefs = mode === 'edit' ? preferenceSection(await listPreferences()) : '' // 偏好管的是怎么整理稿子，研究用不上
   const remember = rememberTool((text) => rememberPreference(text, 'chat'), (preference) => deps.emit({ id, mode, type: 'remembered', preference }))
   const resume = resumeNote(await history(id, mode))
   const folder = await docPath(id)
@@ -232,9 +232,9 @@ async function execute(id: string, req: ChatRequest, deps: ChatDeps, controller:
     session.prefs = prefs
     const folder = await docPath(id)
     const source = (await readdir(folder)).find((n) => n.endsWith('_source.md'))
-    // 有停着的目标时，随口说的话只当普通消息，不另起一个把它顶掉；明写 /goal、/tasks 才换
+    // 有停着的目标时，随口说的话只当普通消息，不另起一个把它顶掉；明写 /goal 才换
     const paused = editing && !resume && (await readCheckpoint(id))?.state === 'stopped'
-    const mode = resume?.mode ?? (!editing || (paused && !/^\/(goal|tasks)\s/i.test(req.message.trim())) ? 'plain' as const : await routeWorkflow(session.conf, req.message.trim(), resumeNote(await history(id)), !!req.selection, controller.signal).catch(() => 'plain' as const))
+    const mode = resume?.mode ?? (!editing || (paused && !/^\/goal\s/i.test(req.message.trim())) ? 'plain' as const : await routeWorkflow(session.conf, req.message.trim(), resumeNote(await history(id)), !!req.selection, controller.signal).catch(() => 'plain' as const))
     controller.signal.throwIfAborted()
     const dir = session.chat.dir
     const sessionFile = join(dir, 'workflow.jsonl')
@@ -312,7 +312,7 @@ async function execute(id: string, req: ChatRequest, deps: ChatDeps, controller:
     // 试截的、没插进稿子的图不留着
     const used = captured.filter((c) => result.proposal?.includes(c.file))
     for (const capture of used) deps.emit({ id, mode: chatMode, type: 'capture', capture })
-    log.info(`${editing ? '修改' : '解答'}对话 ${Math.round(performance.now() - t)}ms：${result.turns} 轮，工具 ${JSON.stringify(result.toolCalls)}，${result.proposal ? '有改动' : '无改动'}${result.stopped ? '，' + result.stopped.split('：')[0] : ''}`) // 接口返回的原因可能带着对话内容，不进日志
+    log.info(`${editing ? '修改' : '研究'}对话 ${Math.round(performance.now() - t)}ms：${result.turns} 轮，工具 ${JSON.stringify(result.toolCalls)}，${result.proposal ? '有改动' : '无改动'}${result.stopped ? '，' + result.stopped.split('：')[0] : ''}`) // 接口返回的原因可能带着对话内容，不进日志
     const { turns: _t, toolCalls: _c, ...rest } = result
     if (!checkpoint) return rest
     if (rest.stopped && !rest.stopped.startsWith('文档版本')) return await pause(rest, pauseOf(rest.stopped))

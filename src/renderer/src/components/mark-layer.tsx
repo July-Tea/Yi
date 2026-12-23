@@ -4,10 +4,10 @@
  */
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react'
 import { createPortal } from 'react-dom'
-import { Eraser, MessageSquareText, NotebookPen, Sparkles, Trash2 } from 'lucide-react'
+import { MessageSquareText, NotebookPen, Sparkles, Trash2 } from 'lucide-react'
 import { anchorOf, haystack, locateMark, COLORS, type Haystack, type Mark, type MarkColor } from '@shared/marks'
 import { Button } from '@/components/ui/button'
-import { ColorDots, Composer, Glance, Thread } from '@/components/thread'
+import { ColorDots, Composer, Glance, NoColor, Thread } from '@/components/thread'
 import { scrollToRange } from '@/components/find-bar'
 import { useCommentMargin } from '@/hooks/use-comment-margin'
 import { domText, fromRange, toRange, type DomText } from '@/lib/dom-text'
@@ -325,11 +325,10 @@ export function MarkLayer({ docId, scroller, content, side, text, beside, zoomed
   const full = (mark: Mark) => (
     <>
       <div className={cn('-mt-1 -mr-1 mb-1 flex items-center', !mark.comments.length && 'mb-1.5')}>
-        <div className="-ml-1.5"><ColorDots value={mark.color} onPick={(color) => { rememberColor(color); void changeMark(docId, { type: 'patch', id: mark.id, patch: { color } }) }} /></div>
+        <div className="-ml-1.5"><ColorDots value={mark.color} onPick={(color) => { rememberColor(color); void changeMark(docId, { type: 'patch', id: mark.id, patch: { color } }) }} onClear={() => { clearColor(docId, mark); if (!mark.comments.length) close() }} /></div>
         <span className="flex-1" />
         <Button size="icon-xs" variant="ghost" aria-label="记进笔记" onClick={() => onNote(mark)}><NotebookPen /></Button>
         {(mark.comments.length > 0 || !mark.color) && <Button size="icon-xs" variant="ghost" aria-label="删除批注" onClick={() => { removeMark(docId, mark); close() }}><Trash2 /></Button>}
-        {mark.color && <Button size="icon-xs" variant="ghost" aria-label="取消高亮" onClick={() => { clearColor(docId, mark); if (!mark.comments.length) close() }}><Eraser /></Button>}
       </div>
       <Thread docId={docId} mark={mark} text={text} onQuote={onQuote} autoFocus={open?.focus} onDraft={onDraft} />
     </>
@@ -378,7 +377,7 @@ export function MarkLayer({ docId, scroller, content, side, text, beside, zoomed
               {active === m.id
                 ? <div role="dialog" aria-label="评论" data-thread="" className="bg-popover rounded-xl border p-2.5 shadow-md">{full(m)}</div>
                 : <button type="button" aria-label={`${m.comments.length} 条评论`} className="hover:bg-accent/60 block w-full rounded-xl border border-transparent px-2.5 py-2 text-left" onClick={() => openCard(m.id)}><Glance mark={m} /></button>}
-              {active !== m.id && m.color && <Button size="icon-xs" variant="ghost" aria-label="取消高亮" className="text-muted-foreground absolute top-1.5 right-1.5 opacity-0 group-hover/side:opacity-100 focus-visible:opacity-100" onClick={() => clearColor(docId, m)}><Eraser /></Button>}
+              {active !== m.id && m.color && <Button size="icon-xs" variant="ghost" aria-label="取消高亮" className="text-muted-foreground absolute top-1.5 right-1.5 opacity-0 group-hover/side:opacity-100 focus-visible:opacity-100" onClick={() => clearColor(docId, m)}><NoColor className="size-3.5" /></Button>}
             </div>
           ))}
           {draft && <div key={DRAFT} data-side-card={DRAFT} className="yi-side-card"><div role="dialog" aria-label="评论" data-thread="" className="bg-popover rounded-xl border p-2.5 shadow-md">{first}</div></div>}

@@ -5,16 +5,16 @@
 - 主日志：`~/Library/Logs/Yi/main.log`（5MB 轮转为 `main.old.log`；未打包运行时可用 `YI_LOG_DIR` 改目录，端到端测试用它写进各自的临时目录）。记录启动环境、每次 IPC 调用与耗时、Datalab / 模型请求的状态与耗时、转换与翻译的每个阶段、文件夹与文档操作，以及渲染进程的报错、无响应与崩溃。
 - 每篇文档另有 `debug.log`（在该文档文件夹内），只含这篇文档的转换与翻译过程。
 - 开发模式（`npm run dev`）下控制台同步输出 debug 级别。
-- 隐私约定（改日志代码时必须遵守）：密钥在落盘前统一脱敏；不记录文档正文和译文，只记录长度、数量、耗时与状态。对话 Agent 的消息、用户的偏好原文、整理与复核留下的疑问、全局查找的查找词同样不进日志、用户的高亮、评论与笔记（`chat:*`、`memory:*`、`locationOcr:*`、`search:*`、`marks:*`、`notes:*`、`figures:*` 在 IPC 日志里只记通道名、耗时与成败，不记参数和错误内容）。对话记录 `chat.json`（修改）与 `chat-ask.json`（解答）、批注 `annotations.json`、笔记 `yi-notes.md` 与历史版本 `yi-notes.history.json`、整理与复核留下的疑问 `review-questions.json`、复核快照 `review-baseline.txt` 只存在文档文件夹里，不进日志。
+- 隐私约定（改日志代码时必须遵守）：密钥在落盘前统一脱敏；不记录文档正文和译文，只记录长度、数量、耗时与状态。对话 Agent 的消息、用户的偏好原文、整理与复核留下的疑问、全局查找的查找词同样不进日志、用户的高亮、评论与笔记（`chat:*`、`memory:*`、`locationOcr:*`、`search:*`、`marks:*`、`notes:*`、`figures:*` 在 IPC 日志里只记通道名、耗时与成败，不记参数和错误内容）。对话记录 `chat.json`（修改）与 `chat-ask.json`（研究）、批注 `annotations.json`、笔记 `yi-notes.md` 与历史版本 `yi-notes.history.json`、整理与复核留下的疑问 `review-questions.json`、复核快照 `review-baseline.txt` 只存在文档文件夹里，不进日志。
 - 图片工具（对话 Agent 的 `crop_image` 等）只能改当前文档 `assets/` 下的图片，改前自动备份到 `.image-history/`；`capture_figure` 只从当前文档的 PDF 截图，写成 `assets/pdf-p<页>-<序号>.png` 新文件，不覆盖已有文件，没用上的自动删掉；不要给 Agent 接 `bash`、`write` 之类通用的执行或写入工具——论文正文是不可信输入。
 
 ## 批注、笔记与表格版式
 
 - 高亮和评论不写进稿子：存原话和前后文（`src/shared/marks.ts`），显示时重新定位，稿子改动后跟着走，找不到的留在列表里。正文上的标色用 CSS Highlight，不往正文插元素。
 - 右侧的评论卡片放在 `.reading-column` 里（`[data-side-cards]`），不算正文：查找、目录、按段定位都要跳过它。让位由 `use-comment-margin.ts` 管，期间保持读到的那一行不动。
-- 「解答」只读稿子，能写批注和笔记；「修改」才能改稿子，改动要用户采纳。两份对话互不相干，新工具先想清楚归哪一边。
-- 目标和任务（`/goal`、`/tasks`）只在「修改」里：状态和命令的规则在 `src/shared/work.ts`，状态条是 `work-bar.tsx`，菜单是 `slash-menu.tsx`。没做完就停下的（用户暂停、等补充、没进展、出错）都存成可以继续的 `.chat/workflow.json`，半成品另存 `workflow.md`；停着时随口说的话是普通消息，不能顶掉它。目标和步骤的文字同样不进日志。
-- 笔记是和论文并排的一页（`note-page.tsx`，传送到 App 的 `[data-note-box]`），不在右侧面板里；它用「解答」那个 Agent，写笔记不经采纳，靠撤销和历史版本兜底。AI 正在写的只作草稿显示（`note-draft`），写完才落盘。里面的按键、选区不归论文（`documentOwnsKeys`）。在笔记页说话时把眼前的笔记连同光标、选区一起给它（`describeNote`）；改哪一处由 `placeEdit` 算，草稿显示和落盘共用。
+- 「研究」只读稿子，能写批注和笔记；「修改」才能改稿子，改动要用户采纳。两份对话互不相干，新工具先想清楚归哪一边。
+- 目标和任务只在「修改」里：目标用 `/goal` 定，要不要拆成步骤由 Agent 自己判断（`routeWorkflow`、`yi_enable_tasks`），不设命令；状态和命令的规则在 `src/shared/work.ts`，状态条是 `work-bar.tsx`，菜单是 `slash-menu.tsx`。没做完就停下的（用户暂停、等补充、没进展、出错）都存成可以继续的 `.chat/workflow.json`，半成品另存 `workflow.md`；停着时随口说的话是普通消息，不能顶掉它。目标和步骤的文字同样不进日志。
+- 笔记是和论文并排的一页（`note-page.tsx`，传送到 App 的 `[data-note-box]`），不在右侧面板里；它用「研究」那个 Agent，写笔记不经采纳，靠撤销和历史版本兜底。AI 正在写的只作草稿显示（`note-draft`），写完才落盘。里面的按键、选区不归论文（`documentOwnsKeys`）。在笔记页说话时把眼前的笔记连同光标、选区一起给它（`describeNote`）；改哪一处由 `placeEdit` 算，草稿显示和落盘共用。
 - 会整段换掉文字的操作（重新翻译、采纳改动、复核），动手前先用 `src/shared/covered.ts` 算出划在上面的批注和手动改过的译文，经 `confirmCover` 问一声；新加这类操作时也要接上。
 - 目录在正文左侧（短横线、浮层、固定栏都是），评论卡片在右侧。
 - 合并单元格写在 Markdown 表格下一行的注释里（`<!-- table: header=2 merge=A1:A2 lines=grid -->`，`lines` 还可以是 `cols`，表头粗体写 `head=bold`，格式见 `src/shared/table-layout.ts`），表格本身保持原生管道表。改动表格的代码要让注释跟着走。

@@ -1,4 +1,4 @@
-// 端到端：预览页的高亮与评论、笔记、解答 / 修改两个 Agent、从 PDF 截图补进稿子。模型是本机假服务，不联网。
+// 端到端：预览页的高亮与评论、笔记、研究 / 修改两个 Agent、从 PDF 截图补进稿子。模型是本机假服务，不联网。
 import { launch as launchApp } from './launch.mjs'
 import { createServer } from 'node:http'
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
@@ -111,6 +111,7 @@ try {
   await card().waitFor()
   await card().getByRole('button', { name: '粉色高亮' }).click()
   assert.equal((await painted('yi-mark-pink')).length, 1)
+  await shot('no-color')
   await card().getByRole('button', { name: '取消高亮' }).click()
   await card().waitFor({ state: 'detached' })
   assert.equal((await painted('yi-mark-pink')).length, 0)
@@ -216,7 +217,7 @@ try {
   await until('点出处跳过去', () => page.evaluate(() => { const p = [...document.querySelectorAll('.reading p')].find((e) => e.textContent.startsWith('Survey')); const r = p.getBoundingClientRect(); return r.top > 60 && r.bottom < innerHeight }))
   await resize(...usual); await wait(500)
 
-  // ── 解答：只读的 Agent，回答里的出处能点 ──
+  // ── 研究：只读的 Agent，回答里的出处能点 ──
   await page.locator('button[aria-label="右侧面板"]').click()
   await panel().waitFor()
   await shot('ask-empty')
@@ -225,7 +226,7 @@ try {
   await panel().getByRole('button', { name: '发送' }).click()
   await panel().getByRole('link', { name: 'logistic rule with parameter' }).waitFor()
   const ask = seen.at(-1)
-  assert(!tools(ask).some((t) => ['edit', 'write', 'bash', 'crop_image', 'capture_figure', 'remember'].includes(t)), '解答不能改稿子：' + tools(ask))
+  assert(!tools(ask).some((t) => ['edit', 'write', 'bash', 'crop_image', 'capture_figure', 'remember'].includes(t)), '研究不能改稿子：' + tools(ask))
   for (const t of ['read', 'read_marks', 'add_mark', 'read_notes', 'write_notes', 'view_page']) assert(tools(ask).includes(t), t)
   await panel().getByText('在原文上标了 1 处').waitFor()
   await until('AI 的批注画在正文上', async () => (await painted('yi-mark-yellow')).includes('uneven sampling across regions'))
@@ -233,20 +234,20 @@ try {
   await until('出处标出来', async () => (await painted('yi-mark-now'))[0]?.startsWith('logistic'))
   await shot('ask')
 
-  // ── 笔记：和论文并排的一页。对话里记进去、自己写、AI 接着写、撤销、历史 ──
+  // ── 笔记：和论文并排的一页。自己写、AI 接着写、撤销、历史 ──
   const notePage = () => page.locator('[data-note-page]')
   const noteText = () => page.evaluate(() => document.querySelector('[data-note-page] .cm-content')?.innerText ?? '')
   const noteFile = () => (existsSync(join(folder, 'yi-notes.md')) ? readFileSync(join(folder, 'yi-notes.md'), 'utf8') : '')
   const boxes = () => page.evaluate(() => { const b = (s) => { const r = document.querySelector(s)?.getBoundingClientRect(); return r && { left: Math.round(r.left), right: Math.round(r.right), width: Math.round(r.width) } }; return { doc: b('[data-doc-body]'), note: b('[data-note-box]'), full: document.querySelector('[data-note-box]').hasAttribute('data-full') } })
   await resize(1500, 860); await wait(400)
-  await panel().getByRole('button', { name: '记进笔记' }).click()
-  await until('记进去的落盘', () => noteFile().includes('用了'))
+  await panel().getByRole('button', { name: '复制回答' }).waitFor()
+  assert.equal(await panel().getByRole('button', { name: '记进笔记' }).count(), 0)
   await page.getByRole('button', { name: '笔记', exact: true }).click()
-  await notePage().locator('.cm-content').getByText('用了').waitFor(); await wait(500)
+  await notePage().locator('.cm-content').waitFor(); await wait(500)
   let at = await boxes()
   assert(!at.full && at.doc.right <= at.note.left + 1 && at.note.width >= 320 && at.doc.width >= 300, '论文和笔记并排：' + JSON.stringify(at))
   await notePage().locator('.cm-content').click()
-  await page.keyboard.press('Meta+ArrowDown'); await page.keyboard.type('\n\n## 想法\n\n我自己的**想法**')
+  await page.keyboard.press('Meta+ArrowDown'); await page.keyboard.type('用了 [logistic rule with parameter](#quote)。\n\n## 想法\n\n我自己的**想法**')
   await until('笔记自动保存', () => noteFile().includes('我自己的**想法**'))
   assert(await page.locator('.yi-note-h2').count() === 1, '标题照样式显示')
   await shot('note-writing')

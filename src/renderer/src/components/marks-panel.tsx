@@ -1,8 +1,8 @@
 /** 右边的批注页：按在文中的先后列出所有高亮和评论，点一条就到原处。 */
 import { useMemo, useState } from 'react'
-import { Eraser, MessageSquareText, NotebookPen, Trash2 } from 'lucide-react'
+import { MessageSquareText, NotebookPen, Trash2 } from 'lucide-react'
 import { COLORS, plainQuote, type Mark, type MarkColor } from '@shared/marks'
-import { COLOR_NAME, Thread } from '@/components/thread'
+import { COLOR_NAME, Thread, NoColor } from '@/components/thread'
 import { Button } from '@/components/ui/button'
 import { clearColor, removeMark, useLost, useMarks } from '@/lib/marks'
 import { cn } from '@/lib/utils'
@@ -53,7 +53,7 @@ export function MarksPanel({ docId, text, onOpen, onQuote, onNote }: { onNote(ma
                 </button>
                 <Button size="icon-xs" variant="ghost" aria-label="放进笔记" className="text-muted-foreground mt-1.5 opacity-0 group-hover/mark:opacity-100 focus-visible:opacity-100" onClick={() => onNote(m)}><NotebookPen /></Button>
                 {(m.comments.length > 0 || !m.color) && <Button size="icon-xs" variant="ghost" aria-label="删除批注" className="text-muted-foreground mt-1.5 opacity-0 group-hover/mark:opacity-100 focus-visible:opacity-100" onClick={() => removeMark(docId, m)}><Trash2 /></Button>}
-                {m.color && <Button size="icon-xs" variant="ghost" aria-label="取消高亮" className="text-muted-foreground mt-1.5" onClick={() => clearColor(docId, m)}><Eraser /></Button>}
+                {m.color && <Button size="icon-xs" variant="ghost" aria-label="取消高亮" className="text-muted-foreground mt-1.5" onClick={() => clearColor(docId, m)}><NoColor className="size-3.5" /></Button>}
               </div>
               {open === m.id && (
                 <div className="px-2 pb-2 pl-[21px]">

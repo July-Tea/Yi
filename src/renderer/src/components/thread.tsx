@@ -9,7 +9,17 @@ import { cn } from '@/lib/utils'
 
 export const COLOR_NAME: Record<MarkColor, string> = { yellow: '黄色', green: '绿色', blue: '蓝色', pink: '粉色' }
 
-export function ColorDots({ value, onPick }: { value?: MarkColor; onPick(c: MarkColor): void }) {
+/** 「无颜色」：空心圆加一道斜线，和颜色圆点一样大 */
+export function NoColor({ className }: { className?: string }) {
+  return (
+    <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeLinecap="round" aria-hidden className={cn('size-4', className)}>
+      <circle cx="8" cy="8" r="7.25" strokeWidth="1.25" /><path d="M3.2 12.8 12.8 3.2" strokeWidth="1.25" />
+    </svg>
+  )
+}
+
+/** onClear：已经划了颜色的，后面多一个「无颜色」 */
+export function ColorDots({ value, onPick, onClear }: { value?: MarkColor; onPick(c: MarkColor): void; onClear?(): void }) {
   return (
     <div className="flex items-center">
       {COLORS.map((c) => (
@@ -17,6 +27,11 @@ export function ColorDots({ value, onPick }: { value?: MarkColor; onPick(c: Mark
           <span data-mark-color={c} className={cn('yi-dot size-4 rounded-full transition-transform group-hover/dot:scale-115', value === c && 'yi-dot-on')} />
         </button>
       ))}
+      {value && onClear && (
+        <button type="button" aria-label="取消高亮" className="group/dot text-muted-foreground hover:text-foreground grid size-7 place-items-center" onMouseDown={(e) => e.preventDefault()} onClick={onClear}>
+          <NoColor className="transition-transform group-hover/dot:scale-115" />
+        </button>
+      )}
     </div>
   )
 }

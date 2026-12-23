@@ -1,5 +1,5 @@
 import { useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from 'react'
-import { Check, ChevronRight, Copy, FilePenLine, Loader2, ListTodo, NotebookPen, Send, Square, Target, X } from 'lucide-react'
+import { Check, ChevronRight, Copy, FilePenLine, Loader2, NotebookPen, Send, Square, Target, X } from 'lucide-react'
 import { toast } from 'sonner'
 import type { Capture, ChatActivity, ChatEvent, ChatMode, ChatReplyPart, ChatResult, ImageEdit, Preference, ReviewQuestion, StoredChatMessage } from '@shared/types'
 import { RunActivity } from '@/components/run-activity'
@@ -19,7 +19,6 @@ import type { NoteView } from '@shared/notes'
 import { confirmCover } from '@/components/cover-confirm'
 import { coveredByEdit } from '@shared/covered'
 import { useMarks } from '@/lib/marks'
-import { putInNotes } from '@/lib/notes'
 import { openNotes } from '@/lib/note-page'
 
 /* ── 对话状态放在模块里：关掉面板、切换文档都不会丢，请求也不会因此中断 ── */
@@ -58,7 +57,7 @@ function ErrorNote({ text }: { text: string }) {
 interface ChatState { msgs: Msg[]; busy: boolean; doing: string; loaded: boolean; work?: WorkView }
 
 const EMPTY: ChatState = { msgs: [], busy: false, doing: '', loaded: false }
-/** 解答和修改各有一份对话，键是「文档 id|模式」 */
+/** 研究和修改各有一份对话，键是「文档 id|模式」 */
 export const chatKey = (id: string, mode: ChatMode) => id + '|' + mode
 const split = (key: string): [string, ChatMode] => { const i = key.lastIndexOf('|'); return [key.slice(0, i), key.slice(i + 1) as ChatMode] }
 const chats = new Map<string, ChatState>()
@@ -361,27 +360,20 @@ function Questions({ list, onPick, onPage, onDismiss }: { list: ReviewQuestion[]
   )
 }
 
-/** AI 动了哪些批注和笔记：各说一句，能点过去看。 */
-function Wrote({ list, onMark }: { list: Msg['wrote']; onMark(id: string): void }) {
-  if (!list?.length) return null
-  const marks = list.filter((w) => w.what === 'mark')
+/** 回答下面的一行：写进了笔记、标了几处，和复制按钮；标过的原话列在下面，能点过去看。 */
+function AnswerFoot({ wrote = [], copy, onMark }: { wrote?: Msg['wrote']; copy?: string; onMark(id: string): void }) {
+  const [done, setDone] = useState(false)
+  useEffect(() => { if (!done) return; const t = window.setTimeout(() => setDone(false), 1600); return () => window.clearTimeout(t) }, [done])
+  const marks = wrote.filter((w) => w.what === 'mark')
+  if (!wrote.length && !copy) return null
   return (
-    <div className="mt-1.5 grid max-w-full gap-1 px-1 text-xs">
-      {list.some((w) => w.what === 'note') && <button type="button" className="text-signal flex w-fit items-center gap-1.5 hover:underline" onClick={openNotes}><NotebookPen className="size-3.5" />写进了笔记</button>}
-      {marks.length > 0 && <p className="text-muted-foreground">在原文上标了 {marks.length} 处</p>}
+    <div className="mt-1 grid max-w-full gap-1 px-1 text-xs">
+      <div className="text-muted-foreground flex min-h-6 items-center gap-2">
+        {marks.length < wrote.length && <button type="button" className="text-signal flex items-center gap-1.5 hover:underline" onClick={openNotes}><NotebookPen className="size-3.5" />写进了笔记</button>}
+        {marks.length > 0 && <span>在原文上标了 {marks.length} 处</span>}
+        {copy && <Button size="icon-xs" variant="ghost" className="first:-ml-1.5" aria-label="复制回答" onClick={() => void navigator.clipboard.writeText(copy).then(() => setDone(true), () => toast.error('复制失败'))}>{done ? <Check /> : <Copy />}</Button>}
+      </div>
       {marks.map((w, i) => <button key={i} type="button" className="hover:text-signal truncate border-l-2 pl-2 text-left" onClick={() => w.ref && onMark(w.ref)}>{w.text}</button>)}
-    </div>
-  )
-}
-
-/** 回答留得住：复制，或记进笔记。 */
-function Keep({ docId, text }: { docId: string; text: string }) {
-  const [done, setDone] = useState<'copy' | 'note' | null>(null)
-  useEffect(() => { if (done !== 'copy') return; const t = window.setTimeout(() => setDone(null), 1600); return () => window.clearTimeout(t) }, [done])
-  return (
-    <div className="text-muted-foreground mt-1 flex gap-0.5">
-      <Button size="icon-xs" variant="ghost" aria-label="复制回答" onClick={() => void navigator.clipboard.writeText(text).then(() => setDone('copy'), () => toast.error('复制失败'))}>{done === 'copy' ? <Check /> : <Copy />}</Button>
-      <Button size="xs" variant="ghost" disabled={done === 'note'} onClick={() => void putInNotes(docId, text).then((ok) => ok && setDone('note'))}>{done === 'note' ? <><Check /> 已记进笔记</> : <><NotebookPen /> 记进笔记</>}</Button>
     </div>
   )
 }
@@ -399,13 +391,8 @@ const PAGE = 16
 function Said({ text }: { text: string }) {
   const tag = commandTag(text)
   if (!tag) return text
-  const Icon = tag.goal ? Target : ListTodo
-  return (
-    <>
-      <span className={cn('inline-flex items-center gap-1 align-[-1px] opacity-75', tag.rest && 'mr-2')}><Icon aria-hidden className="size-3.5" />{tag.label}</span>
-      {tag.rest}
-    </>
-  )
+  if (!tag.goal) return tag.text
+  return <><span className={cn('inline-flex items-center gap-1 align-[-1px] opacity-75', tag.text && 'mr-2')}><Target aria-hidden className="size-3.5" />目标</span>{tag.text}</>
 }
 
 /** 目标或任务做完了：回复里留一句 */
@@ -415,7 +402,7 @@ function Finished({ goal, tasks }: WorkDone) {
   )
 }
 
-const STARTERS = ['这篇论文解决了什么问题，结论是什么？', '用大白话讲一遍它的方法', '这篇论文有哪些局限？']
+const STARTERS = ['它要解决什么问题，得出了什么结论？', '方法是怎么一步步做的？', '证据撑得住结论吗，有哪些局限？']
 
 export function ChatPanel({ mode, docId, file, text, questionCount, onLocate, onPage, onLink, onApply, onQuestions, inputPlaceholder, quote, onQuoted }: {
   mode: ChatMode
@@ -522,10 +509,9 @@ export function ChatPanel({ mode, docId, file, text, questionCount, onLocate, on
   const work = editing && state.work && (!state.work.file || state.work.file === file) ? state.work : undefined
   const waiting = work?.state === 'paused' && work.pausedBy === 'input' // 它在等你说话：接下来这句就当是补充
   const commands = useMemo(() => (editing ? commandsFor(work) : []), [editing, work?.state, work?.goal])
-  const word = work?.goal ? '/goal' : '/tasks'
   const pause = () => void window.yi.chat.cancel(docId, 'edit')
   const end = () => void window.yi.chat.endWork(docId).catch((e) => toast.error(errorText(e)))
-  const resume = (message = word + ' resume') => { if (!state.busy && text !== null) void send(key, file, text, message, undefined, undefined, true) }
+  const resume = (message = '/resume') => { if (!state.busy && text !== null) void send(key, file, text, message, undefined, undefined, true) }
   /** 是命令就照做；返回 false 表示还不能发 */
   const run = (message: string): boolean => {
     const command = editing ? parseCommand(message) : null
@@ -580,20 +566,9 @@ export function ChatPanel({ mode, docId, file, text, questionCount, onLocate, on
           <Questions list={questions} onDismiss={dismiss} onPage={onPage} onPick={(q) => { setInput(`关于「${q.where}」（${q.question}）：`); input$.current?.focus({ preventScroll: true }); onLocate?.(q) }} />
         )}
         {!state.msgs.length && !questions.length && !edits && !fakes && (
-          editing ? (
+          editing ? <p className="text-muted-foreground pt-6 text-center text-sm">告诉我怎么改这篇稿子</p> : state.loaded && (
             <div className="grid gap-3 pt-6">
-              <p className="text-muted-foreground px-2 text-sm">告诉我怎么改这篇稿子</p>
-              <ul className="grid">
-                {commandsFor(undefined).map((command) => (
-                  <li key={command.name}><button type="button" className="hover:bg-accent flex w-full items-baseline gap-2 rounded-md px-2 py-1.5 text-left text-sm" onClick={() => pick(command)}>
-                    <span className="shrink-0 font-medium">/{command.name}</span><span className="text-muted-foreground min-w-0 truncate">{command.description}</span>
-                  </button></li>
-                ))}
-              </ul>
-            </div>
-          ) : state.loaded && (
-            <div className="grid gap-3 pt-6">
-              <p className="text-muted-foreground px-2 text-sm">关于这篇论文，想问什么？</p>
+              <p className="text-muted-foreground px-2 text-sm">想从这篇论文里弄清什么？</p>
               <ul className="grid">
                 {STARTERS.map((q) => <li key={q}><button type="button" className="hover:bg-accent w-full rounded-md px-2 py-1.5 text-left text-sm" onClick={() => ask(q)}>{q}</button></li>)}
               </ul>
@@ -660,8 +635,7 @@ export function ChatPanel({ mode, docId, file, text, questionCount, onLocate, on
                   ))}
                 </div>
               )}
-              <Wrote list={m.wrote} onMark={(id) => { const a = document.createElement('a'); a.href = '#mark-' + id; onLink(a) }} />
-              {!editing && m.role === 'agent' && !m.live && m.text && <Keep docId={docId} text={m.text} />}
+              {m.role === 'agent' && <AnswerFoot wrote={m.wrote} copy={!editing && !m.live ? m.text : undefined} onMark={(id) => { const a = document.createElement('a'); a.href = '#mark-' + id; onLink(a) }} />}
               {m.proposal && (
                 <ProposalCard
                   docId={docId}

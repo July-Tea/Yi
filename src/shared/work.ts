@@ -63,7 +63,7 @@ export function workStatus(view: WorkView, now = Date.now()): { status: string; 
 /* ── 「/」命令 ── */
 
 export interface SlashCommand {
-  /** 斜杠后面的部分，如 goal、goal pause */
+  /** 斜杠后面的部分，如 goal、pause */
   name: string
   description: string
   /** 后面要接着写什么；没有就是选了直接执行 */
@@ -72,18 +72,15 @@ export interface SlashCommand {
 
 /** 眼下能用的命令：没有正在做的，就没有暂停、继续这几条。 */
 export function commandsFor(view: WorkView | undefined): SlashCommand[] {
-  const start: SlashCommand[] = [
-    { name: 'goal', argument: '要达到的结果', description: '一直做到核对通过' },
-    { name: 'tasks', argument: '要做的事', description: '先列步骤，再逐项做完' }
-  ]
+  // 要不要拆成步骤由 Agent 自己判断，不设单独的命令
+  const start: SlashCommand[] = [{ name: 'goal', argument: '要达到的结果', description: '一直做到核对通过' }]
   if (!view) return start
-  const word = view.goal ? 'goal' : 'tasks'
   const what = view.goal ? '目标' : '任务'
-  const stop = { name: word + ' stop', description: `结束这个${what}` }
+  const stop = { name: 'stop', description: `结束这个${what}` }
   // 正在做的时候发不了新消息，只留用得上的
   return view.state === 'running'
-    ? [{ name: word + ' pause', description: `暂停${what}，进度留着` }, stop]
-    : [{ name: word + ' resume', description: `接着做${what}` }, stop, ...start]
+    ? [{ name: 'pause', description: `暂停${what}，进度留着` }, stop]
+    : [{ name: 'resume', description: `接着做${what}` }, stop, ...start]
 }
 
 // 中文输入法按斜杠键常常出「、」或「／」
@@ -97,21 +94,15 @@ export function matchCommands(commands: readonly SlashCommand[], draft: string):
   return commands.filter((command) => command.name.startsWith(query) && (command.argument || query !== command.name))
 }
 
-export type Command =
-  | { do: 'start'; goal: boolean; text: string }
-  | { do: 'pause' | 'stop'; goal: boolean }
-  | { do: 'resume'; goal: boolean; text: string }
+export type Command = { do: 'start'; text: string } | { do: 'pause' | 'resume' | 'stop' }
 
-/** 一条消息是不是命令。/goal 后面跟的是 pause、resume、stop 时管正在做的那个，其余都是新目标。 */
+/** 一条消息是不是命令。/pause、/resume、/stop 管正在做的那个，写成 /goal pause 也认；/goal 后面的其他话都是新目标。 */
 export function parseCommand(message: string): Command | null {
-  const match = /^[/／、](goal|tasks)(?:\s+([\s\S]*))?$/i.exec(message.trim())
-  if (!match) return null
-  const goal = match[1].toLowerCase() === 'goal'
-  const text = (match[2] ?? '').trim()
-  const control = /^(pause|stop|resume)$/i.exec(text)?.[1].toLowerCase()
-  if (control === 'pause' || control === 'stop') return { do: control, goal }
-  if (control === 'resume') return { do: 'resume', goal, text: '' }
-  return { do: 'start', goal, text }
+  const text = message.trim()
+  const control = /^[/／、](?:goal\s+)?(pause|resume|stop)$/i.exec(text)
+  if (control) return { do: control[1].toLowerCase() as 'pause' | 'resume' | 'stop' }
+  const start = /^[/／、]goal(?:\s+([\s\S]*))?$/i.exec(text)
+  return start && { do: 'start', text: (start[1] ?? '').trim() }
 }
 
 /** 用户的原话，去掉前面的命令 */
@@ -120,10 +111,9 @@ export function plainWords(message: string): string {
   return command?.do === 'start' && command.text ? command.text : message.trim()
 }
 
-/** 对话里怎么显示一条命令：标签加后面的话 */
-export function commandTag(message: string): { label: string; goal: boolean; rest: string } | null {
+/** 对话里怎么显示一条命令：新目标是标签加后面的话，其余就是一个词 */
+export function commandTag(message: string): { goal: boolean; text: string } | null {
   const command = parseCommand(message)
   if (!command) return null
-  const rest = command.do === 'start' ? command.text : { pause: '暂停', stop: '结束', resume: '继续' }[command.do]
-  return { label: command.goal ? '目标' : '任务', goal: command.goal, rest }
+  return command.do === 'start' ? { goal: true, text: command.text } : { goal: false, text: { pause: '暂停', stop: '结束', resume: '继续' }[command.do] }
 }

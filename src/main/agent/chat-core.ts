@@ -46,7 +46,7 @@ export const CHAT_SYSTEM = `你是 Yi 里的编辑助手，陪用户修改一篇
 论文整理的默认规范（用户的要求优先于它）：
 ${RULES}`
 
-export const ASK_SYSTEM = `你是 Yi 里的论文助读，陪用户读懂一篇论文。你只回答，不改稿子；用户要改稿子时，请他换到「修改」。
+export const ASK_SYSTEM = `你是 Yi 里的论文研究助手，陪用户研究一篇论文：读懂它在说什么，查证依据，看出方法和结论的问题。你不改稿子；用户要改稿子时，请他换到「修改」。
 论文在工作目录的 doc.md；raw.md（如果有）是原始提取稿。用 read 查看，长文分段读。图、表和公式看不准时用 find_page 查页码、view_page 看原页面，图片用 view_image 看。
 
 怎么答：

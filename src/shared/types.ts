@@ -266,7 +266,7 @@ export interface ImageEdit {
   backup: string
 }
 
-/** ask：解答，只读稿子；edit：修改，给出改动由用户采纳。各有各的对话。 */
+/** ask：研究，只读稿子；edit：修改，给出改动由用户采纳。各有各的对话。 */
 export type ChatMode = 'ask' | 'edit'
 
 export interface ChatRequest {

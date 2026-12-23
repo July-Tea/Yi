@@ -1,4 +1,4 @@
-/** 右侧面板：解答和修改是两个互不相干的 Agent；批注和它们共用同一份内容。 */
+/** 右侧面板：研究和修改是两个互不相干的 Agent；批注和它们共用同一份内容。 */
 import { useState, type ComponentProps } from 'react'
 import { Check, Copy, RotateCcw } from 'lucide-react'
 import { toast } from 'sonner'
@@ -21,7 +21,7 @@ export function SidePanel({ onMark, onNote, onSource, ...chat }: Props) {
       <div className="flex h-10 shrink-0 items-center justify-between gap-1 border-b pr-2 pl-2 select-none">
         <Tabs value={tab} onValueChange={(v) => setPanelTab(v as PanelTab)}>
           <TabsList variant="line" className="gap-0 p-0 group-data-[orientation=horizontal]/tabs:h-10">
-            {([['ask', '解答'], ['edit', '修改'], ['marks', '批注']] as const).map(([value, label]) => (
+            {([['ask', '研究'], ['edit', '修改'], ['marks', '批注']] as const).map(([value, label]) => (
               <TabsTrigger key={value} value={value} className="flex-none px-2 group-data-[orientation=horizontal]/tabs:after:-bottom-px group-data-[orientation=horizontal]/tabs:after:inset-x-2">
                 {label}
                 {value === 'edit' && questionCount > 0 && tab !== 'edit' && <span className="bg-signal absolute top-2.5 right-0.5 size-1.5 rounded-full" />}
