@@ -108,10 +108,10 @@ export function comparePageTool(file: string, { texts, image, render }: CompareP
       const left = Array.from({ length: total }, (_, i) => i).filter((i) => !times[i + 1])
       return imagesReply([await image(n), ...shots], [
         `第 1 张图是原页第 ${n} 页，${shots.length ? `后面 ${shots.length} 张是稿子里对应的内容排出来的样子` : '稿子里没有找到对应的内容：可能是封面、目录这类不留的，也可能整页漏了，看原页定'}。`,
-        guessed ? '这一页没有文字层，对应的段落是按篇幅估的，可能偏前或偏后；对不上时用 view_render 往前后找。' : '跨页的段落、图表会带上另一页的部分；段落归页是程序对出来的，个别可能归错，原页上有、这里没有的，先用 read 在 full.md 里找，确实没有才是漏了。',
+        guessed ? '这一页没法按文字精确对上，段落是按前后位置估的，前后各多带了一些：有别的页的内容是正常的，不是错；一段都对不上，可能是封面、目录这类不留的，也可能整页漏了，看原页定。还缺的用 view_render 往前后找。' : '跨页的段落、图表会带上另一页的部分；段落归页是程序对出来的，个别可能归错，原页上有、这里没有的，先用 read 在 full.md 里找，确实没有才是漏了。',
         shown < mine.length ? `内容太多没排完，用 view_render 从「${headOf(mine[shown])}」接着看。` : '',
         mine.length ? `对应的源码（第 ${ranges(rows)} 段）：\n\n${mine.join('\n\n')}` : '',
-        left.length ? `还没看过的页：${ranges(left)}` : `${total} 页都看过了。看过不止一次的有 ${Object.values(times).filter((k) => k > 1).length} 页。`
+        left.length ? `还没看过的页：${ranges(left)}` : `${total} 页都看过了。`
       ].filter(Boolean).join('\n\n'))
     }
   }

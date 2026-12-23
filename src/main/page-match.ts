@@ -12,7 +12,7 @@ const triples = (list: string[]) => new Set(list.slice(2).map((t, i) => `${list[
 export interface PageBlocks {
   /** 稿子里的段号，从小到大 */
   rows: number[]
-  /** 这一页没有文字可对，段落是按篇幅估的 */
+  /** 这一页没有文字，或没有一段对得上：段落是按前后位置估的，前后各多带了一些 */
   guessed: boolean
 }
 
@@ -48,6 +48,7 @@ export function matchPages(markdown: string, pages: string[]): PageBlocks[] {
     }
   }
   const out: Set<number>[] = pages.map(() => new Set())
+  const sure = new Set(spots.flat())
   spots.forEach((at, i) => at.forEach((n) => out[n].add(i)))
   for (let i = 0; i < blocks.length;) {
     if (spots[i].length) { i++; continue }
@@ -65,7 +66,15 @@ export function matchPages(markdown: string, pages: string[]): PageBlocks[] {
   // 并排的一组不拆开
   const groups = groupsOf(blocks)
   return out.map((set, n) => {
+    const guessed = !sure.has(n)
+    // 估的不准，前后各放宽半页左右，至少两段
+    if (guessed && blocks.length) {
+      // 稿子里一段都没有：可能整页漏了，带上它前后的几段，好知道该补在哪
+      if (!set.size) set.add(Math.max(0, ...out.slice(0, n).flatMap((x) => [...x])))
+      const [first, last, extra] = [Math.min(...set), Math.max(...set), Math.max(2, Math.ceil(set.size / 2))]
+      for (let i = Math.max(0, first - extra); i <= Math.min(blocks.length - 1, last + extra); i++) set.add(i)
+    }
     for (const g of groups) if ([...set].some((i) => i >= g.open && i <= g.close)) for (let i = g.open; i <= g.close; i++) set.add(i)
-    return { rows: [...set].sort((a, b) => a - b), guessed: !pages[n].trim() }
+    return { rows: [...set].sort((a, b) => a - b), guessed }
   })
 }

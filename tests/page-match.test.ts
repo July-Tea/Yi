@@ -29,6 +29,17 @@ describe('原页对应稿子的哪几段', () => {
     expect(r[0].rows[0]).toBe(0)
     expect(r[2].rows.at(-1)).toBe(6)
   })
+  it('估的那一页前后放宽，能对上的页不放宽', () => {
+    const list = Array.from({ length: 12 }, (_, k) => `Section ${k} covers topic${k} using method${k} within region${k} during period${k} under regime${k}.`)
+    const r = matchPages(list.join('\n\n'), [list.slice(0, 4).join('\n'), '', list.slice(8).join('\n')])
+    expect(r.map((p) => p.guessed)).toEqual([false, true, false])
+    expect(r[1].rows[0]).toBeLessThan(4)
+    expect(r[1].rows.at(-1)).toBeGreaterThan(7)
+    expect(r[1].rows).toEqual(expect.arrayContaining([4, 5, 6, 7]))
+    const far = matchPages(list.join('\n\n'), [list.slice(0, 11).join('\n'), 'Unrelated scribbles nobody could match anywhere', list[11]])
+    expect(far[1].guessed).toBe(true)
+    expect(far[1].rows).toEqual([8, 9, 10, 11])
+  })
   it('并排的一组不拆开', () => {
     const doc = [A, '<!-- columns: 1 1 -->', '![](assets/a.png)', '<!-- column -->', '![](assets/b.png)', '<!-- /columns -->', B].join('\n\n')
     expect(matchPages(doc, [A, B]).map((p) => p.rows)).toEqual([[0, 1, 2, 3, 4, 5], [1, 2, 3, 4, 5, 6]])
