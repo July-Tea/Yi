@@ -19,6 +19,7 @@ import { dispatchTool, tableRange, swapRange, type Fix } from './dispatch'
 import { describeEdges, handoverTool, receivePrompt, takeHandover, type Passed } from './handover'
 import { FINAL_GOAL, FINAL_SYSTEM, FIX_SYSTEM, PART_SYSTEM, TABLE_SYSTEM } from './prompt'
 import { comparePageTool, imagesReply, originalTool, renderTool, type Render } from './look'
+import { captureTools, type CaptureDeps } from './study-tools'
 import type { AgentTool, Runner } from './run'
 
 const log = logger('agent')
@@ -53,6 +54,8 @@ export interface ReviewOptions {
   tables?: (markdown: string) => Promise<TableEvidence[]>
   /** 每一页的文字（扫描件是空的）：终审逐页对照时，用来找这一页对应哪几段 */
   pageTexts?: string[]
+  /** 终审发现图截坏了、漏了，从 PDF 重新截；只存新文件，不动原来的 */
+  capture?: Pick<CaptureDeps, 'find' | 'shoot' | 'onCaptured'>
   /** 反向查漏：原页上有、稿子里找不到的文字 */
   missing?: (markdown: string) => Missing[]
   /** PDF 文字层全文：照原页改对的字词和数字，在这里查得到就不算编造 */
@@ -473,7 +476,8 @@ export async function reviewWithAgents(markdown: string, opt: ReviewOptions): Pr
     name: 'full.md', label: '终审', system: FINAL_SYSTEM, prompt: FINAL_GOAL + hints, before: start, readable: ['raw.md'], maxTurns: 60, layout: true, goal: true,
     problems: whole,
     remind: (current) => [...doubts(current), ...describeMissing(opt.missing?.(current) ?? []).map((m) => '原页有、稿子里没找到。' + m)].slice(0, 60),
-    toolsFor: (draft) => [...(opt.render && opt.pageTexts?.length ? [comparePageTool(draft, { texts: opt.pageTexts, image: (n) => opt.pdf.image(n), render: opt.render })] : []), dispatchTool({
+    toolsFor: (draft) => [...(opt.render && opt.pageTexts?.length ? [comparePageTool(draft, { texts: opt.pageTexts, image: (n) => opt.pdf.image(n), render: opt.render })] : []),
+      ...(opt.capture ? captureTools({ ...opt.capture, ready: async () => ({ pages: opt.pdf.pages }) }, 'full.md') : []), dispatchTool({
       file: draft, history: fixed,
       run: async (piece, order, current) => {
         const n = ++jobs

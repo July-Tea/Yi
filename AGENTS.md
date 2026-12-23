@@ -34,6 +34,7 @@
 - 复核里过不过一律由大模型自己对照原页判断：`check` 只列疑点，不拦也不退回（只有终审交回空稿不收）。Goal 只在终审强制（`RunInput.goal`），其他阶段由它用 `create_goal` 按需定；任务都由它用 `yi_enable_tasks` 按需拆，没勾完不拦。别再加程序关卡。改坏了靠 `_cleaned.md.bak` 找回。
 - 分段之间的交接（`src/main/agent/handover.ts`）：结尾被切断的，由 Agent 自己判断，用 `hand_over` 交给下一段，还接不全就继续往后交，最后交给总控。程序只挪分界线、整块搬字，不让模型重抄；各段都跑完后从前往后依次接，不并行。
 - 终审以 PDF 为准一页一页走（`compare_page`，在 `look.ts`）：一次给原页、对应内容排出来的样子和源码，有问题当场改，改好再看下一页，走一遍，最后通读一次全文。哪一页对应哪几段由 `src/main/page-match.ts` 用文字层对，对不上的（扫描件等）按前后位置估，前后放宽一些。历史图片太多时由 `model.ts` 的 `shedImages` 成批略去最早的。
+- 终审能从 PDF 重新截图（`src/main/capture.ts`，和「修改」共用）：只存新文件，不动原图，也不给它 `crop_image` 这类直接改原图的工具。截过的记在 `.pi-review/captures.json`，复核跑成后删掉没用上的。
 - 单表核对的依据（`src/main/table-diff.ts`）：另一次模型调用只看原页截图盲抄一份（`COPY_SYSTEM`，绝不能把稿子给它），程序逐格比对，PDF 文字层当第三方；到最后文字层仍支持抄录的，留成疑问给用户。
 - 反向查漏（`src/main/coverage.ts`）：把 PDF 文字层往稿子里找，找不到的当线索。不调用模型，会列出图里的字和版权声明，由 Agent 判断；扫描件查不了。
 - 成品截图（`src/main/render.ts`、`src/renderer/review.html`）用的就是预览的 `Markdown` 组件和样式，改预览样式不用另改它。给 Agent 看图的工具在 `src/main/agent/look.ts`。

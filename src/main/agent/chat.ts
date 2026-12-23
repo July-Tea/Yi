@@ -22,7 +22,8 @@ import { getSettings } from '../settings'
 import { PdfPages } from '../pdfpages'
 import { rememberTool } from './chat-tools'
 import { applyNote, changeMarks, listMarks, readNotes } from '../marks'
-import { PageFinder, figureAbove } from '../figures'
+import { captureFrom, dropUnused } from '../capture'
+import { PageFinder } from '../figures'
 import { captureTools, describeMarks, studyTools } from './study-tools'
 import { dropStore } from './durable'
 import { ASK_SYSTEM, CHAT_SYSTEM, LEARN_SYSTEM, OTHER, REPLY_SYSTEM, chatStore, createChatAgent, learnPrompt, resumeNote, runTurn, type ChatAgent } from './chat-core'
@@ -179,15 +180,7 @@ function lazyPages(id: string) {
   }
 }
 
-const CAPTURED = /^assets\/pdf-p\d+-\d+\.png$/
-/** 截了却没用上的图删掉；只认自己起的文件名，稿子里引用着的不动。 */
-export async function dropCaptures(id: string, files: string[], keep = '') {
-  const folder = await docPath(id)
-  const names = (await readdir(folder)).filter((n) => n.toLowerCase().endsWith('.md'))
-  const texts = [keep, ...(await Promise.all(names.map((n) => readFile(join(folder, n), 'utf8').catch(() => ''))))]
-  for (const file of Array.isArray(files) ? files : []) if (CAPTURED.test(file) && !texts.some((t) => t.includes(file))) await rm(join(folder, file), { force: true })
-}
-
+export const dropCaptures = async (id: string, files: string[], keep = '') => dropUnused(await docPath(id), files, keep)
 
 async function versionOf(id: string, file?: string) {
   if (!file || file.includes('/') || file.includes(String.fromCharCode(92)) || !file.toLowerCase().endsWith('.md')) return ''
@@ -308,24 +301,7 @@ async function execute(id: string, req: ChatRequest, deps: ChatDeps, controller:
     const hasPdf = await stat(join(folder, '00_original.pdf')).then(() => true, () => false)
     const tools = !hasPdf ? [] : [...pageTools(pages.source, new Map()), ...(editing ? captureTools({
       ready: pages.ready,
-      find: async (caption) => {
-        const finder = await pages.finder()
-        const hit = await finder.caption(caption)
-        if (!hit) return null
-        return { page: hit.page, rect: figureAbove((await finder.page(hit.page)).layout, hit.y) ?? undefined }
-      },
-      shoot: async (page, rect) => {
-        const png = await (await pages.ready()).crop(page, rect)
-        if (!png) return null
-        await mkdir(join(folder, 'assets'), { recursive: true })
-        for (let n = 1; ; n++) {
-          const file = `assets/pdf-p${page}-${n}.png`
-          const taken = await writeFile(join(folder, file), png, { flag: 'wx' }).then(() => false, (e: NodeJS.ErrnoException) => { if (e.code === 'EEXIST') return true; throw e })
-          if (taken) continue
-          const seen = await imageEngine.run(png, '.png', { op: 'view', maxEdge: 1200 })
-          return { capture: { file, page, width: seen.srcWidth, height: seen.srcHeight }, data: seen.data.toString('base64') }
-        }
-      },
+      ...captureFrom(folder, { finder: pages.finder, crop: async (page, rect) => (await pages.ready()).crop(page, rect) }),
       onCaptured: (capture) => { captured.push(capture) }
     }) : [])]
     const handover = again && (again.draft ? '' : '\n稿子在暂停期间改过，一切以现在的 doc.md 为准，之前核对过的地方也要按它重看。') + (resume ? await sincePause(id) : '') + (again.said ? '\n用户现在补充说：\n' + again.said : '')

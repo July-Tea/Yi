@@ -90,7 +90,7 @@ export interface CaptureDeps {
   find(caption: string): Promise<{ page: number; rect?: PdfRect } | null>
   /** 截下一块存进 assets，返回图片本身给模型核对；整块空白返回 null */
   shoot(page: number, rect: PdfRect): Promise<{ capture: Capture; data: string } | null>
-  onCaptured(c: Capture): void
+  onCaptured(c: Capture): void | Promise<void>
 }
 
 const share = (v: unknown, name: string) => {
@@ -101,7 +101,7 @@ const share = (v: unknown, name: string) => {
 }
 const fixed = (n: number) => Number(n.toFixed(3))
 
-export function captureTools(d: CaptureDeps): AgentTool[] {
+export function captureTools(d: CaptureDeps, doc = 'doc.md'): AgentTool[] {
   return [
     {
       name: 'find_figure',
@@ -118,7 +118,7 @@ export function captureTools(d: CaptureDeps): AgentTool[] {
     {
       name: 'capture_figure',
       label: '从 PDF 截图',
-      description: '从 PDF 页面截下一块，存成 assets 里的新图片，返回路径和截出来的样子。x、y 是左上角，width、height 是宽高，都是占整页的比例（0–1）。范围只圈图本身，不要圈进图注和正文；四周的空白会自动裁掉。截完看返回的图：缺边、多了文字就调整范围重截。确认后用 edit 把 ![图注](路径) 插进 doc.md。',
+      description: `从 PDF 页面截下一块，存成 assets 里的新图片，返回路径和截出来的样子。x、y 是左上角，width、height 是宽高，都是占整页的比例（0–1）。范围只圈图本身，不要圈进图注和正文；四周的空白会自动裁掉。截完看返回的图：缺边、多了文字就调整范围重截。确认后用 edit 把 ![图注](路径) 写进 ${doc}：补漏掉的图就插进去，换掉截坏的图就替换旧路径。`,
       parameters: { type: 'object', properties: { page: { type: 'integer' }, x: { type: 'number' }, y: { type: 'number' }, width: { type: 'number' }, height: { type: 'number' } }, required: ['page', 'x', 'y', 'width', 'height'] },
       execute: async (_id, params) => {
         const p = params as Record<string, unknown>
@@ -130,9 +130,9 @@ export function captureTools(d: CaptureDeps): AgentTool[] {
         if (rect.w < 0.02 || rect.h < 0.01) throw new Error('范围太小了')
         const shot = await d.shoot(page, rect)
         if (!shot) return text('这一块是空白的，请用 view_page 看清楚图在哪里再截。')
-        d.onCaptured(shot.capture)
+        await d.onCaptured(shot.capture)
         const { capture: c } = shot
-        return { content: [{ type: 'text' as const, text: `已存为 ${c.file}（${c.width}×${c.height} 像素）。看看下面的图对不对；对了就在 doc.md 里插入 ![](${c.file})。` }, { type: 'image' as const, data: shot.data, mimeType: 'image/png' }], details: {} }
+        return { content: [{ type: 'text' as const, text: `已存为 ${c.file}（${c.width}×${c.height} 像素）。看看下面的图对不对；对了就在 ${doc} 里写上 ![](${c.file})。` }, { type: 'image' as const, data: shot.data, mimeType: 'image/png' }], details: {} }
       }
     }
   ]

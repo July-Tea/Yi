@@ -1,6 +1,6 @@
 import { launch } from './launch.mjs'
 import { createServer } from 'node:http'
-import { mkdirSync, mkdtempSync, writeFileSync, readFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, writeFileSync, readFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import assert from 'node:assert/strict'
@@ -53,7 +53,7 @@ const server = createServer(async (req, res) => {
   // 单表：看原页、看成品；Table 2 的错字照抄录改掉
   const tableTurns = [[['view_original', {}]], ...(words.includes('抄录「458」') ? [[['edit', { path: /table-\d+\.md/.exec(words)?.[0], edits: [{ oldText: '| 453 |', newText: '| 458 |' }] }]]] : []), [['view_render', {}]], [['check', {}]], goal]
   // 总控：先看成品，派两处（其中两个问题落在同一段），验收后收工
-  const chiefTurns = [[['compare_page', { n: 1 }]], [['view_render', {}]], [['dispatch', { tasks: [{ start: 'This is ordinary body text number 3', problem: '少了一个词' }, { start: 'This is ordinary body text number 3', problem: '标点不对' }] }]], ...REVIEW.slice(0)]
+  const chiefTurns = [[['compare_page', { n: 1 }]], [['capture_figure', { page: 1, x: 0, y: 0, width: 1, height: 0.25 }]], [['edit', { path: 'full.md', edits: [{ oldText: '![](assets/a.png)', newText: '![](assets/pdf-p1-1.png)' }] }]], [['view_render', {}]], [['dispatch', { tasks: [{ start: 'This is ordinary body text number 3', problem: '少了一个词' }, { start: 'This is ordinary body text number 3', problem: '标点不对' }] }]], ...REVIEW.slice(0)]
   const fixTurns = [[['edit', { path: /fix-\d+\.md/.exec(words)?.[0], edits: [{ oldText: 'in enuogh words', newText: 'in enough words' }] }]], [['check', {}]], goal]
   const script = role === 'table' ? tableTurns : role === 'chief' ? chiefTurns : role === 'fix' ? fixTurns : REVIEW
   if (role === 'fix' && !called.length) { seen.fixed++; assert(/少了一个词[\s\S]*标点不对/.test(words), '落在同一段的两个问题交给同一个人') }
@@ -73,12 +73,13 @@ try {
   await page.reload(); await page.locator('[data-doc="doc1"] button').click()
   await page.evaluate(() => window.yi.convert.review('doc1'))
   const text = () => readFileSync(join(F, 'in_cleaned.md'), 'utf8')
-  const want = doc('rules=3', 'lines=grid head=bold', 'merge=B2:C2')
+  const want = doc('rules=3', 'lines=grid head=bold', 'merge=B2:C2').replace('assets/a.png', 'assets/pdf-p1-1.png') // 总控重新截的那张换进来了
   for (let i = 0; i < 400 && text() !== want; i++) await page.waitForTimeout(100)
   if (text() !== want) console.log(readFileSync(join(F, 'debug.log'), 'utf8').split('\n').slice(-25).join('\n'))
   assert.equal(text(), want, '画线、横线和粗体照原页改好，合并留给 Agent')
   assert(final.includes('全文有 3 张表格') && final.includes('第 1 页「Table 2. Firms by region」：5 行 3 列，表头 1 行，合并 0 处，完整网格，表头粗体'), '终审拿到表格清单，画线已经量好')
   assert(/Table 3\. Model results」.*B2:C2 无效/.test(final), '写错的合并在清单里说明')
+  assert(existsSync(join(F, 'assets', 'pdf-p1-1.png')) && existsSync(join(F, 'assets', 'a.png')), '重新截图存成新文件，原图不动')
   assert.equal(seen.copies, 3, '每张表各抄一份')
   assert(seen.original.length >= 3, '单表核对看得到原页截图')
   assert(seen.render.some(([r]) => r === 'table') && seen.render.some(([r]) => r === 'chief'), '单表和总控都看得到排出来的样子')

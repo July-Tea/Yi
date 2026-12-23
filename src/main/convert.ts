@@ -25,6 +25,7 @@ import { splitParagraphs } from '@shared/paragraphs'
 import { looksLikeChart } from '@shared/charts'
 import { pipeGrid } from '@shared/table-layout'
 import { describeAbreast, findAbreast, ratioOf } from './abreast'
+import { captureFrom, captureLog } from './capture'
 import { PageFinder, needsRestore, residueLines, restoreFigures } from './figures'
 import { locate, stillThere } from './unresolved'
 import type { AgentStat, Pending } from './agent/review'
@@ -583,6 +584,8 @@ async function agentReview(id: string, markdown: string, raw: string, conf: Retu
       dlog.info(`表格 ${list.length} 张：在原页找到 ${found.length} 张，独立抄录 ${found.filter((e) => e.blind).length} 张`)
       return found
     }
+    // 中途取消的，工作副本里还引用着这些图，下次要接着用：先记着，跑成了再清掉没用上的
+    const shots = await captureLog(join(folder, '.pi-review'))
     const reviewed = await reviewWithAgents(start, {
       conf,
       strictCompletion: true,
@@ -598,6 +601,7 @@ async function agentReview(id: string, markdown: string, raw: string, conf: Retu
       missing: (md) => findMissing(md, texts),
       witness: texts.join('\n'),
       pageTexts: texts,
+      capture: { ...captureFrom(folder, { finder: async () => finder, crop: (n, rect) => pages!.crop(n, rect) }), onCaptured: (c) => shots.add(c.file) },
       layoutHints: async (md) => {
         const list = await findAbreast(splitParagraphs(md), finder, {
           ratio: (path) => /^(?:\.\/)?(?:assets\/)?[^/\\]+$/.test(path) ? readFile(join(folder, path)).then(ratioOf, () => null) : Promise.resolve(null),
@@ -611,6 +615,7 @@ async function agentReview(id: string, markdown: string, raw: string, conf: Retu
     const failed = reviewed.agents.filter((x) => x.failed).length
     dlog.info(`反向查漏：复核前 ${findMissing(start, texts).length} 处，复核后 ${findMissing(reviewed.markdown, texts).length} 处`)
     // 都做完了，各 Agent 的工作副本就用不上了；留着会让下次「重新复核」直接拿旧结果
+    if (!failed) await shots.clean(folder, reviewed.markdown)
     if (!failed) await rm(join(folder, '.pi-review'), { recursive: true, force: true })
     dlog.info(`Agent 复核 ${ms(t)}ms：${reviewed.agents.length} 个，采纳 ${reviewed.agents.filter((x) => x.accepted).length} 个，失败 ${failed} 个`)
     // 重新复核时，整理阶段留下的只要还在稿子里就保留；补跑时上次复核的也保留

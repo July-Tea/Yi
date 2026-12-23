@@ -151,7 +151,7 @@ assert.match(cleaned, /> DOI: 10\.1\/x/) // 前置元信息引用化（finalize_
 assert(llmCalls >= 1)
 // Agent：视觉复核真的用隐藏窗口把页面渲染成图片发给了模型，命名走了模型，过程报告不含正文
 assert(agentCalls >= 4 && visionImages >= 1, `复核 Agent 应看过页面图片：calls=${agentCalls} images=${visionImages}`)
-assert.deepEqual(agentTools.filter((n) => !n.startsWith('task_')).sort(), ['read', 'edit', 'find_page', 'view_page', 'uncertain', 'check', 'compare_page', 'arrange', 'create_goal', 'dispatch', 'yi_enable_tasks', 'get_goal', 'hand_over', 'set_image_width', 'unarrange', 'update_goal', 'view_render', 'yi_blocked', 'zoom_page'].sort(), 'Agent 只应有这几个工具（没有 bash；uncertain 只是记下疑问，goal / task 只管进度；排版的三个只写版面标记）')
+assert.deepEqual(agentTools.filter((n) => !n.startsWith('task_')).sort(), ['read', 'edit', 'find_page', 'view_page', 'uncertain', 'check', 'compare_page', 'find_figure', 'capture_figure', 'arrange', 'create_goal', 'dispatch', 'yi_enable_tasks', 'get_goal', 'hand_over', 'set_image_width', 'unarrange', 'update_goal', 'view_render', 'yi_blocked', 'zoom_page'].sort(), 'Agent 只应有这几个工具（没有 bash；uncertain 只是记下疑问，goal / task 只管进度；排版的三个只写版面标记）')
 assert(titleCalls >= 1, '应调用模型命名')
 assert(files.includes('review.json'))
 const review = JSON.parse(readFileSync(join(folder, 'review.json'), 'utf8'))
