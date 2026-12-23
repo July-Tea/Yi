@@ -1,10 +1,18 @@
 import { describe, expect, it } from 'vitest'
-import { describeNote, editNote, insertBlock, nextVersions, noteEditOf, type NoteVersion } from '@shared/notes'
+import { describeNote, editNote, insertBlock, nextVersions, noteEditOf, thinVersions, type NoteVersion } from '@shared/notes'
 
 const T = Date.parse('2026-01-01T00:00:00Z')
 const v = (by: NoteVersion['by'], text: string, at = T): NoteVersion => ({ by, text, at: new Date(at).toISOString() })
 
 describe('笔记的历史版本', () => {
+  it('越旧留得越稀：今天全留，一周内每小时一版，更早每天一版，留的都是最后一版', () => {
+    const at = (day: number, h: number, m: number) => new Date(2026, 5, day, h, m).getTime()
+    const list = [v('me', 'old1', at(1, 9, 0)), v('ai', 'old2', at(1, 18, 0)), v('me', 'week1', at(18, 9, 0)), v('ai', 'week2', at(18, 9, 40)), v('me', 'week3', at(18, 10, 5)), v('me', 'now1', at(20, 9, 0)), v('ai', 'now2', at(20, 9, 5))]
+    const kept = thinVersions(list, at(20, 12, 0))
+    expect(kept.map((x) => x.text)).toEqual(['old2', 'week2', 'week3', 'now1', 'now2'])
+    expect(thinVersions(kept, at(20, 12, 0))).toEqual(kept)
+    expect(thinVersions([], T)).toEqual([])
+  })
   it('第一次写就留一版', () => expect(nextVersions([], '', 'a', 'me', T)).toEqual([v('me', 'a')]))
   it('以前没有历史的笔记，先把原样留下', () => expect(nextVersions([], 'old', 'old new', 'ai', T)!.map((x) => x.text)).toEqual(['old', 'old new']))
   it('连续打字算同一版，不落盘', () => expect(nextVersions([v('me', 'a')], 'ab', 'abc', 'me', T + 60_000)).toBeNull())
@@ -22,9 +30,9 @@ describe('笔记的历史版本', () => {
   })
   it('不会越攒越多', () => {
     let list: NoteVersion[] = []
-    for (let i = 0; i < 90; i++) list = nextVersions(list, 'n' + i, 'n' + (i + 1), i % 2 ? 'me' : 'ai', T + i) ?? list
-    expect(list).toHaveLength(40)
-    expect(list.at(-1)!.text).toBe('n90')
+    for (let i = 0; i < 190; i++) list = nextVersions(list, 'n' + i, 'n' + (i + 1), i % 2 ? 'me' : 'ai', T + i) ?? list
+    expect(list).toHaveLength(100)
+    expect(list.at(-1)!.text).toBe('n190')
   })
 })
 

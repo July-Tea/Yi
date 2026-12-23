@@ -10,8 +10,24 @@ export interface NoteVersion { at: string; by: 'me' | 'ai'; text: string }
 
 const ME_MS = 10 * 60_000
 const AI_MS = 2 * 60_000
-const MAX_VERSIONS = 40
+const MAX_VERSIONS = 100
 const MAX_CHARS = 1_500_000
+const WEEK_MS = 7 * 24 * 60 * 60_000
+
+/** 越旧留得越稀：今天的全留，一周内每小时留最后一版，更早的每天留最后一版；最新一版总在。 */
+export function thinVersions(list: NoteVersion[], now: number): NoteVersion[] {
+  const today = new Date(now).toDateString()
+  const slot = (v: NoteVersion) => {
+    const at = new Date(v.at)
+    const day = at.toDateString()
+    return day === today ? null : now - at.getTime() < WEEK_MS ? `${day} ${at.getHours()}` : day
+  }
+  return list.filter((v, i) => {
+    const own = slot(v)
+    return own === null || i === list.length - 1 || slot(list[i + 1]) !== own
+  })
+}
+
 /**
  * 笔记从 before 变成 next 时，历史该怎么记；返回 null 表示还算在最后一版里，不用落盘。
  * 最后一版的文字以「下一版开始前」的内容为准，所以连续打字时不必每次都写历史。
@@ -23,7 +39,7 @@ export function nextVersions(list: NoteVersion[], before: string, next: string, 
   // 一下删掉大半：单独留一版，删错了能找回来
   if (same && next.trim().length >= before.trim().length / 2) return null
   const kept: NoteVersion[] = last ? [...list.slice(0, -1), { ...last, text: before }] : before.trim() ? [{ at: new Date(now).toISOString(), by: 'me', text: before }] : []
-  const out = [...kept.filter((v) => v.text.trim()), { at: new Date(now).toISOString(), by, text: next }].slice(-MAX_VERSIONS)
+  const out = thinVersions([...kept.filter((v) => v.text.trim()), { at: new Date(now).toISOString(), by, text: next }], now).slice(-MAX_VERSIONS)
   let size = out.reduce((n, v) => n + v.text.length, 0)
   while (out.length > 2 && size > MAX_CHARS) size -= out.shift()!.text.length
   return out
