@@ -38,49 +38,49 @@ try {
   // ── 分段：按次序列着，没轮到的不混进正在跑的里 ──
   const busy = [[1, 6], [2, 14], [3, 22], [4, 30], [5, 36]].map(([n, p]) => part(n, { doing: `对照第 ${p} 页（5/8）`, page: p, done: false }))
   await review([...busy, part(6, { doing: '排队中', waiting: true, done: false })], { looked: [...range(1, 6), ...range(9, 14), ...range(17, 22), ...range(25, 30), ...range(31, 36)] })
-  await heading('正在逐页对照原文')
+  await heading('正在逐页对照 PDF')
   assert.equal(await page.getByRole('list', { name: '进展' }).locator('li').count(), 5)
-  await page.getByRole('button', { name: /分段对照/ }).click()
-  assert.deepEqual(await page.getByRole('list', { name: '分段对照的明细' }).locator('li > span:first-child').allTextContents(), range(1, 6).map((n) => `第 ${n} 部分`))
-  await page.getByRole('button', { name: /分段对照/ }).click(); await shot('parts')
+  await page.getByRole('button', { name: /逐页对照/ }).click()
+  assert.deepEqual(await page.getByRole('list', { name: '逐页对照的明细' }).locator('li > span:first-child').allTextContents(), range(1, 6).map((n) => `第 ${n} 部分`))
+  await page.getByRole('button', { name: /逐页对照/ }).click(); await shot('parts')
 
   // ── 终审：看到第几页；四个阶段先后不变 ──
-  const before = [...range(1, 6).map((n) => part(n)), { stage: 'copy', name: '抄录表格', doing: '完成，抄了 6 张', done: true }, ...sheets.map((p, i) => ({ stage: 'table', name: `表格 ${i + 1}`, doing: '完成，改了 1 次', done: true, page: p }))]
+  const before = [...range(1, 6).map((n) => part(n)), { stage: 'copy', name: '重录表格', doing: '完成，录了 6 张', done: true }, ...sheets.map((p, i) => ({ stage: 'table', name: `表格 ${i + 1}`, doing: '完成，改了 1 次', done: true, page: p }))]
   const seen = { looked: range(1, 47), copied: sheets, again }
   await review([...before, { stage: 'final', name: '终审', doing: '阅读稿子' }], seen)
-  await heading('终审在通读全文')
+  await heading('终审正在通读全文')
   await review([...before, { stage: 'final', name: '终审', doing: '对照第 17 页（3/7）', page: 17 }], { ...seen, rechecked: [8, 11, 17] })
-  await heading('终审看到第 17 页')
-  await page.getByText('要重看 7 页，已打开 3 页').waitFor()
+  await heading('终审正在复查第 17 页')
+  await page.getByText('共 7 页要复查，看了 3 页').waitFor()
   await page.getByText('已用 31 分钟').waitFor()
-  assert.deepEqual((await page.locator('[data-step] > :first-child').allTextContents()).map((t) => t.replace(/\d.*/, '')), ['分段对照', '抄录表格', '核对表格', '终审'])
+  assert.deepEqual((await page.locator('[data-step] > :first-child').allTextContents()).map((t) => t.replace(/复查 |\d.*/g, '')), ['逐页对照', '重录表格', '核对表格', '终审'])
   await page.waitForTimeout(300); await shot('final')
 
   // ── 指着第 25 页：几排同一列标出来，下面说它经过了什么 ──
   const leaf = page.locator('.yi-leaves').last().locator('i').nth(24)
   const box = await leaf.boundingBox()
   await page.mouse.move(box.x + box.width / 2, box.y - 4)
-  await page.getByText('对照过，表格核对过，等终审重看（前面改动过）').waitFor()
+  await page.getByText('对照过，表格核对过，等终审复查（刚才改过）').waitFor()
   assert.equal(await page.locator('.yi-leaves > [data-at]').count(), 4)
   // 截图会让窗口收到一次「指针离开」，先挡掉
   await page.evaluate(() => { for (const t of ['pointerout', 'pointerleave', 'mouseout']) window.addEventListener(t, (e) => e.stopImmediatePropagation(), { capture: true, once: false, signal: (window.__stop ??= new AbortController()).signal }) })
   await shot('hover')
   await page.evaluate(() => window.__stop.abort())
   await page.mouse.move(5, 400)
-  await page.getByRole('button', { name: /终审/ }).click(); await page.getByText('留有疑点，等着重看').waitFor(); await shot('final-open')
+  await page.getByRole('button', { name: /终审/ }).click(); await page.getByText('有拿不准的地方，等待复查').waitFor(); await shot('final-open')
   await page.emulateMedia({ colorScheme: 'dark' }); await page.waitForTimeout(600); await shot('dark'); await page.emulateMedia({ colorScheme: 'light' })
 
   // ── 先读现在的稿子：能看不能改，进度还在走 ──
   await page.getByRole('button', { name: '先读现在的稿子' }).click()
   await page.locator('[data-draft]').getByText('The draft as it was before the review.').waitFor()
   await review([...before, { stage: 'final', name: '终审', doing: '对照第 18 页（4/7）', page: 18 }], { ...seen, rechecked: [8, 11, 17, 18] })
-  await page.getByText('终审看到第 18 页。这是复核前的稿子').waitFor(); await shot('draft')
+  await page.getByText('终审正在复查第 18 页。这是复核前的稿子').waitFor(); await shot('draft')
   await page.getByRole('button', { name: '回到进度' }).click()
-  await heading('终审看到第 18 页')
+  await heading('终审正在复查第 18 页')
 
   // ── 没有表格、有一段没做成、窗口很窄 ──
-  await review([part(1), part(2, { failed: true, doing: '保留原稿，模型接口出错：401 Invalid API key' }), { stage: 'final', name: '终审', doing: '派人修改', page: 18 }, { stage: 'final', name: '修改 1', doing: '查看第 18 页' }], { ...seen, copied: [], rechecked: [8] })
-  await heading('终审派人修改')
+  await review([part(1), part(2, { failed: true, doing: '保留原稿，模型接口出错：401 Invalid API key' }), { stage: 'final', name: '终审', doing: '交给别的 Agent 修改', page: 18 }, { stage: 'final', name: '修改 1', doing: '查看第 18 页' }], { ...seen, copied: [], rechecked: [8] })
+  await heading('终审发现问题，正在修改')
   assert.equal(await page.getByText('没有表格，跳过').count(), 2)
   await page.getByText('保留原稿，模型接口出错').waitFor()
   await page.setViewportSize({ width: 860, height: 700 }); await page.waitForTimeout(300); await shot('narrow')
@@ -99,21 +99,21 @@ try {
   const many = range(1, 60).map((n) => part(n))
   const grids = range(1, 40).map((n) => ({ stage: 'table', name: `表格 ${n}`, doing: '完成，无需修改', done: true, page: n * 14 }))
   const whys = range(1, 80).map((n) => ({ page: n * 7, why: '前面改动过' }))
-  const huge = (at) => review([...many, { stage: 'copy', name: '抄录表格', doing: '完成，抄了 40 张', done: true }, ...grids, { stage: 'final', name: '终审', doing: `对照第 ${at} 页`, page: at }],
+  const huge = (at) => review([...many, { stage: 'copy', name: '重录表格', doing: '完成，录了 40 张', done: true }, ...grids, { stage: 'final', name: '终审', doing: `对照第 ${at} 页`, page: at }],
     { pages: 600, mine: range(1, 600), looked: range(1, 600), copied: grids.map((g) => g.page), again: whys, rechecked: range(1, at / 7).map((n) => n * 7) })
   await huge(350)
   const button = (name) => page.getByRole('button', { name })
-  const top = async () => (await button(/分段对照/).boundingBox()).y
+  const top = async () => (await button(/逐页对照/).boundingBox()).y
   const y = await top()
-  await button(/分段对照/).click()
+  await button(/逐页对照/).click()
   assert.equal(await top(), y, '展开时点的那一行不该跑开')
   const list = (name) => page.getByRole('list', { name: `${name}的明细` })
-  const size = await list('分段对照').evaluate((e) => ({ scroll: e.scrollHeight, box: e.clientHeight }))
+  const size = await list('逐页对照').evaluate((e) => ({ scroll: e.scrollHeight, box: e.clientHeight }))
   assert.ok(size.box <= 180 && size.scroll > size.box * 3, JSON.stringify(size))
   await shot('huge-parts')
   assert.equal(await page.locator('[data-convert]').evaluate((e) => e.scrollHeight > e.clientHeight), false, '整页不该再滚')
   await button(/终审/).click()
-  assert.equal(await list('分段对照').count(), 0, '一次只展开一个')
+  assert.equal(await list('逐页对照').count(), 0, '一次只展开一个')
   const visible = (name) => list('终审').evaluate((e, name) => { const r = e.querySelector(`[data-name="${name}"]`).getBoundingClientRect(), b = e.getBoundingClientRect(); return r.top >= b.top && r.bottom <= b.bottom }, name)
   assert.ok(await visible('第 350 页')); await shot('huge-final')
   await huge(420); await page.waitForTimeout(700)

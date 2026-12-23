@@ -217,6 +217,6 @@ describe('整条流程', () => {
     expect(last.agents.map((a) => a.stage)).toEqual(['part', 'copy', 'final'])
     expect(last.flow).toMatchObject({ pages: 30, looked: [3], again: [{ page: 3, why: '前面改动过' }], rechecked: [3] })
     expect(last.flow.mine).toHaveLength(30)
-    expect([...seen]).toEqual(expect.arrayContaining(['第 1 部分：对照第 3 页（1/30）', '抄录表格：对着原页抄 1/2', '抄录表格：完成，抄了 2 张', '终审：准备中：比对版面、找要重看的页', '终审：对照第 3 页（1/1）']))
+    expect([...seen]).toEqual(expect.arrayContaining(['第 1 部分：对照第 3 页（1/30）', '重录表格：照 PDF 录 1/2', '重录表格：完成，录了 2 张', '终审：准备中：挑出要复查的页', '终审：对照第 3 页（1/1）']))
   })
 })

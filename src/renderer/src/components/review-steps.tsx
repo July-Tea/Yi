@@ -95,11 +95,21 @@ export function AgentLine({ agent: a, now = !a.done && !a.waiting && !a.failed }
 }
 
 const STAGES: { id: ReviewStage; name: string; todo: string }[] = [
-  { id: 'part', name: '分段对照', todo: '' },
-  { id: 'copy', name: '抄录表格', todo: '对着原页另抄一份，用来核对' },
-  { id: 'table', name: '核对表格', todo: '每张表单独核对一遍' },
-  { id: 'final', name: '终审', todo: '通读全文，重看有改动和疑点的页' }
+  { id: 'part', name: '逐页对照', todo: '每一页都和 PDF 比对，有错当场改' },
+  { id: 'copy', name: '重录表格', todo: '不看稿子，只照 PDF 把表格重新录一份' },
+  { id: 'table', name: '核对表格', todo: '重录的和稿子逐格比，不一样的回 PDF 查' },
+  { id: 'final', name: '终审', todo: '从头通读全文，再复查改过的和拿不准的页' }
 ]
+
+/** 为什么要复查这一页，换成给人看的说法（原话是写给 Agent 的） */
+const WHY: Record<string, string> = {
+  前面没看成: '前面没检查成',
+  前面改动过: '刚才改过',
+  两段相接: '两个部分的接缝',
+  留有疑点: '有拿不准的地方',
+  '原页有字、稿子里没找到': 'PDF 上有字，稿子里没找到'
+}
+const whyOf = (why: string) => WHY[why] ?? why
 
 const running = (list: AgentActivity[]) => list.filter((a) => !a.done && !a.waiting)
 const pagesIn = (list: AgentActivity[]) => running(list).flatMap((a) => a.page ?? [])
@@ -107,20 +117,22 @@ const pagesIn = (list: AgentActivity[]) => running(list).flatMap((a) => a.page ?
 /** 一句话说清走到哪了 */
 export function reviewHeadline(event?: ConvertEvent): [string, string] {
   const { flow, agents = [] } = event ?? {}
-  if (!flow) return ['正在准备复核', '载入原页，切分稿子']
+  if (!flow) return ['正在准备复核', '载入 PDF，把稿子分成几部分']
   const of = (id: ReviewStage) => agents.filter((a) => a.stage === id)
   const chief = of('final').find((a) => a.name === '终审')
   if (chief) {
     const fixing = running(of('final')).filter((a) => a !== chief)
-    if (fixing.length) return ['终审派人修改', '改完后由终审验收']
-    if (!chief.page) return chief.doing.startsWith('准备中') ? ['正在准备终审', '比对版面，挑出要重看的页'] : ['终审在通读全文', flow.again.length ? `读完后重看 ${flow.again.length} 页` : '看标题、注释和前后衔接']
+    if (fixing.length) return ['终审发现问题，正在修改', `${fixing.length} 个 Agent 在改，改完由终审检查`]
+    if (!chief.page) return chief.doing.startsWith('准备中') ? ['正在准备终审', '挑出需要复查的页'] : ['终审正在通读全文', flow.again.length ? `检查前后是否连贯，再复查 ${flow.again.length} 页` : '检查标题、注释和前后是否连贯']
     const nth = flow.rechecked.filter((n) => flow.again.some((x) => x.page === n)).length
-    return [`终审看到第 ${chief.page} 页`, nth ? `要重看 ${flow.again.length} 页，已打开 ${nth} 页` : '通读时发现可疑，打开原页核对']
+    return flow.again.some((x) => x.page === chief.page)
+      ? [`终审正在复查第 ${chief.page} 页`, `共 ${flow.again.length} 页要复查，看了 ${nth} 页`]
+      : [`终审正在核对第 ${chief.page} 页`, '通读时觉得可疑，回 PDF 上确认']
   }
-  if (of('table').length) return ['正在逐张核对表格', '原页、另抄的一份和稿子，三样对着看']
-  if (of('copy').length) return of('copy')[0].done ? ['正在准备核对表格', '比对抄录和稿子'] : ['正在抄录表格', '只看原页另抄一份，用来核对稿子']
+  if (of('table').length) return ['正在核对表格', '重录的和稿子不一样的地方，回 PDF 上看谁对']
+  if (of('copy').length) return of('copy')[0].done ? ['正在比对两份表格', '找出重录的和稿子不一样的格子'] : ['正在重录表格', '不看稿子，只照 PDF 录，免得跟着稿子一起错']
   const busy = running(of('part')).length
-  return ['正在逐页对照原文', busy > 1 ? `${busy} 个 Agent 各看一段` : busy ? '一个 Agent 在看' : '马上开始']
+  return ['正在逐页对照 PDF', busy > 1 ? `${busy} 个 Agent 同时在看，有错当场改` : busy ? '1 个 Agent 在看，有错当场改' : '马上开始']
 }
 
 export function ReviewSteps({ flow, agents }: { flow?: ReviewFlow; agents: AgentActivity[] }) {
@@ -149,7 +161,7 @@ export function ReviewSteps({ flow, agents }: { flow?: ReviewFlow; agents: Agent
     flow?.mine.length ? `${looked.length}/${flow.mine.length} 页` : parts.length ? `${parts.filter((a) => a.done).length}/${parts.length} 段` : '',
     /(\d+)\/(\d+)$/.exec(copy[0]?.doing ?? '')?.[0].concat(' 张') ?? (copy[0]?.done ? `${tables.length || flow?.copied.length || ''} 张`.trim() : ''),
     tables.length ? `${ready}/${tables.length} 张` : '',
-    again.length ? `${again2.length}/${again.length} 页` : ''
+    again.length ? `复查 ${again2.length}/${again.length} 页` : ''
   ]
 
   /** 指着的那一页在各阶段经过了什么 */
@@ -160,8 +172,8 @@ export function ReviewSteps({ flow, agents }: { flow?: ReviewFlow; agents: Agent
     return [
       a === 'now' ? '正在对照' : a === 'done' ? '对照过' : a === 'todo' ? '还没对照' : '',
       c === 'now' ? '表格正在核对' : c === 'done' ? '表格核对过' : c === 'todo' ? '有表格要核对' : '',
-      d === 'now' ? '终审正在看' : d === 'done' ? '终审看过' : d === 'todo' ? '等终审重看' : '',
-    ].filter(Boolean).join('，') + (why ? `（${why}）` : '')
+      d === 'now' ? '终审正在看' : d === 'done' ? '终审复查过' : d === 'todo' ? '等终审复查' : '',
+    ].filter(Boolean).join('，') + (why ? `（${whyOf(why)}）` : '')
   }
   const point = (e: React.PointerEvent) => {
     const box = (e.currentTarget as HTMLElement).querySelector('.yi-leaves')?.getBoundingClientRect()
@@ -191,7 +203,7 @@ export function ReviewSteps({ flow, agents }: { flow?: ReviewFlow; agents: Agent
               more={i !== 1 && list.length > live.length || (i === 3 && again.length) ? (
                 <>
                   {list.map((a) => <AgentLine key={a.name} agent={a} />)}
-                  {i === 3 && flow!.again.map(({ page, why }) => <AgentLine key={page} now={chief?.page === page && !chief.done && 'page'} agent={{ name: `第 ${page} 页`, doing: `${why}，${chief?.page === page && !chief.done ? '正在看' : flow!.rechecked.includes(page) ? '看过' : '等着重看'}`, waiting: !flow!.rechecked.includes(page) }} />)}
+                  {i === 3 && flow!.again.map(({ page, why }) => <AgentLine key={page} now={chief?.page === page && !chief.done && 'page'} agent={{ name: `第 ${page} 页`, doing: `${whyOf(why)}，${chief?.page === page && !chief.done ? '正在复查' : flow!.rechecked.includes(page) ? '复查过了' : '等待复查'}`, waiting: !flow!.rechecked.includes(page) }} />)}
                 </>
               ) : undefined}>
               {rows && !skipped && (i <= reached || i === 0) && <Leaves leaves={rows[i]} at={at} label={`${name}，${counts[i] || '进行中'}`} />}

@@ -231,7 +231,7 @@ export function describeStep(tool?: string, args?: unknown): string {
   if (tool === 'zoom_page') return `放大第 ${a.n} 页`
   if (tool === 'view_original') return '看原页上的表格'
   if (tool === 'view_render') return '看排出来的样子'
-  if (tool === 'dispatch') return '派人修改'
+  if (tool === 'dispatch') return '交给别的 Agent 修改'
   if (tool === 'create_goal') return '定目标'
   if (tool === 'yi_enable_tasks' || tool === 'task_plan') return '拆分步骤'
   if (tool === 'hand_over') return '交给下一部分'
@@ -453,7 +453,7 @@ export async function reviewWithAgents(markdown: string, opt: ReviewOptions): Pr
     const before = passed.text + own
     const name = `relay-${String(segments[i].n).padStart(2, '0')}.md`
     const { text: after, stat } = await work({
-      name, label: `第 ${segments[i].n} 部分接上文`, stage: 'part', system: PART_SYSTEM, before, maxTurns: 20, spare: true, layout: true,
+      name, label: `第 ${segments[i].n} 部分的接缝`, stage: 'part', system: PART_SYSTEM, before, maxTurns: 20, spare: true, layout: true,
       prompt: receivePrompt(name, passed, own, !hasNext(i)) + describeEdges(undefined, segments[i + 1]?.text),
       problems: (current) => gate(before, current, raw, witness),
       toolsFor: (draft, say) => [...pageKit(draft, say, flow.looked, pagesOf.length ? [...new Set([...pagesOf[i - 1].slice(-2), ...pagesOf[i]])] : undefined, []), handoverTool(draft, !hasNext(i))]
@@ -469,8 +469,8 @@ export async function reviewWithAgents(markdown: string, opt: ReviewOptions): Pr
   const evidence = (await opt.tables?.(joined, (n, all, page) => {
     if (!all) return
     if (page) note(flow.copied, page)
-    copying ??= show('copy', '抄录表格', '')
-    Object.assign(copying, { doing: n < all ? `对着原页抄 ${n}/${all}` : `完成，抄了 ${all} 张`, done: n >= all })
+    copying ??= show('copy', '重录表格', '')
+    Object.assign(copying, { doing: n < all ? `照 PDF 录 ${n}/${all}` : `完成，录了 ${all} 张`, done: n >= all })
     report()
   }).catch((e) => { if (signal.aborted) throw e; log.warn(`表格依据没准备好：${reasonOf(e)}`); return [] })) ?? []
   const paper = () => [witness, ...evidence.flatMap((e) => (e.blind ? [e.blind.grid.flat().join(' ')] : []))].join('\n')
@@ -501,7 +501,7 @@ export async function reviewWithAgents(markdown: string, opt: ReviewOptions): Pr
   signal.throwIfAborted()
 
   // 三、总控：看全局，小处自己改，整块的派人改
-  const live = show('final', '终审', '准备中：比对版面、找要重看的页', { waiting: false })
+  const live = show('final', '终审', '准备中：挑出要复查的页', { waiting: false })
   const asked = questions.flat()
   const review = (() => {
     const texts = opt.pageTexts
