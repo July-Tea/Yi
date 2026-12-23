@@ -6,7 +6,7 @@ import { describe, expect, it, vi } from 'vitest'
 vi.mock('../src/main/log', () => ({ logger: () => ({ info() {}, warn() {}, error() {}, debug() {} }) }))
 import { comparePageTool } from '../src/main/agent/look'
 import { shedImages } from '../src/main/agent/model'
-import { matchPages } from '../src/main/page-match'
+import { matchPages, pagesOfParts, pagesWith } from '../src/main/page-match'
 
 const A = 'Regional surveys describe how farmers adapted their planting calendar after several unusually dry winters.'
 const B = 'Household interviews suggest that credit access mattered far more than advice from extension officers did.'
@@ -39,6 +39,12 @@ describe('原页对应稿子的哪几段', () => {
     const far = matchPages(list.join('\n\n'), [list.slice(0, 11).join('\n'), 'Unrelated scribbles nobody could match anywhere', list[11]])
     expect(far[1].guessed).toBe(true)
     expect(far[1].rows).toEqual([8, 9, 10, 11])
+  })
+  it('每一页至少有一段管，两段相接的页两边都看；能挑出某些段落所在的页', () => {
+    const texts = [A, B + '\n' + C, D, '']
+    expect(pagesOfParts([`${A}\n\n${B}\n\n`, `${C}\n\n${D}\n`], texts)).toEqual([[1, 2, 4], [2, 3, 4]]) // 第 4 页是空白的：靠估，两段都带上
+    expect(pagesWith([A, B, C, D].join('\n\n'), texts, (b) => b === D)).toEqual([3])
+    expect(new Set(pagesOfParts([`${A}\n\n${B}\n\n`, `${C}\n\n${D}\n`], ['', '', '', '']).flat())).toEqual(new Set([1, 2, 3, 4]))
   })
   it('并排的一组不拆开', () => {
     const doc = [A, '<!-- columns: 1 1 -->', '![](assets/a.png)', '<!-- column -->', '![](assets/b.png)', '<!-- /columns -->', B].join('\n\n')
@@ -74,4 +80,17 @@ it('历史图片太多时成批略去最早的，最近的留着；没超就原�
   expect(kept(13)).toEqual([...Array(6).fill(false), ...Array(7).fill(true)])
   expect(kept(18).filter((x) => !x)).toHaveLength(6)
   expect(kept(19).filter((x) => !x)).toHaveLength(12)
+})
+
+it('分段的 compare_page 只管自己那几页，按自己的页报进度', async () => {
+  const file = join(await mkdtemp(join(tmpdir(), 'yi-page-')), 'part-02.md')
+  await writeFile(file, `${C}\n\n${D}\n`)
+  const seen: string[] = []
+  const tool = comparePageTool(file, { texts: [A, B, C, D], pages: [3, 4], image: async () => 'data:image/jpeg;base64,P', render: async () => ['data:image/jpeg;base64,R'], onLook: (...x) => seen.push(x.join('/')) })
+  const said = (await tool.execute('1', { n: 4 } as never)).content.at(-1) as { text: string }
+  expect(said.text).toContain(D)
+  expect(said.text).not.toContain(C)
+  expect(said.text).toContain('还没看过的页：3')
+  expect(seen).toEqual(['4/1/2'])
+  await expect(tool.execute('1', { n: 1 } as never)).rejects.toThrow('第 3–4 页')
 })

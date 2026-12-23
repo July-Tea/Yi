@@ -35,7 +35,7 @@ const server = createServer(async (req, res) => {
   const tools = (input.tools ?? []).map((t) => t.function.name)
   const judging = tools.find((n) => n.startsWith('submit_'))
   const called = input.messages.flatMap((m) => m.tool_calls ?? []).map((c) => c.function.name)
-  if (tools.includes('arrange') && !final) final = JSON.stringify(input.messages)
+  if (tools.includes('dispatch') && !final) final = JSON.stringify(input.messages)
   const role = roleOf(JSON.stringify(input.messages[0].content))
   const words = JSON.stringify(input.messages)
   if (role === 'copy') {

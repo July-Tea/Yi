@@ -30,7 +30,8 @@ const server = createServer(async (req, res) => {
   const judging = tools.find((n) => n.startsWith('submit_'))
   const called = input.messages.flatMap((m) => m.tool_calls ?? []).map((c) => c.function.name)
   const able = tools.includes('arrange')
-  if (able && !final) final = JSON.stringify(input.messages)
+  if (able && !final) // 分段就能拿到线索、当场排好
+    final = JSON.stringify(input.messages)
   const turn = judging ? [[judging, JUDGMENTS[judging]]] : !tools.length ? null : able && !called.includes('arrange') ? [['arrange', { columns: ['assets/a.png', 'assets/b.png', 'assets/c.png'] }]] : REVIEW.find((t) => !called.includes(t[0][0]) && tools.includes(t[0][0]))
   const next = turn ? { tool_calls: turn.map(([name, args], index) => ({ index, id: 'call_' + name, type: 'function', function: { name, arguments: JSON.stringify(args) } })) } : { content: '好。' }
   const frame = (d, f = null) => 'data: ' + JSON.stringify({ id: 't', model: 'm', choices: [{ index: 0, delta: d, finish_reason: f }] }) + '\n\n'

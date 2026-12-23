@@ -207,7 +207,7 @@ export async function describeTables(markdown: string, finder: PageFinder): Prom
     const wrong = layoutProblems(block)
     out.push(`- ${page ? `第 ${page} 页` : '页码待查'}「${name}」：${looks.join('，')}${wrong.length ? `。写错的地方：${wrong.join('；')}` : ''}`)
   }
-  return out.length ? `\n\n全文有 ${out.length} 张表格，下面是稿子里现在的排法。逐张用 view_page 对照原页，一张都不能跳过：\n${out.join('\n')}` : ''
+  return out.length ? `\n\n全文有 ${out.length} 张表格，下面是稿子里现在的排法，前面已经逐张对照过原页。写着有错的，或看着和上下文对不上的，打开那一页改好：\n${out.join('\n')}` : ''
 }
 
 export async function checkTables(markdown: string, finder: PageFinder): Promise<ReviewQuestion[]> {

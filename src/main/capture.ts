@@ -43,11 +43,14 @@ export async function dropUnused(folder: string, files: string[], keep = '') {
 export async function captureLog(dir: string) {
   const file = join(dir, 'captures.json')
   const files: string[] = await readFile(file, 'utf8').then(JSON.parse).catch(() => [])
+  let saving: Promise<unknown> = Promise.resolve()
   return {
+    // 几段同时在截：排队写，免得互相盖掉
     async add(name: string) {
       files.push(name)
-      await mkdir(dir, { recursive: true })
-      await writeFile(file, JSON.stringify(files))
+      const job = saving.then(async () => { await mkdir(dir, { recursive: true }); await writeFile(file, JSON.stringify(files)) })
+      saving = job.catch(() => {})
+      await job
     },
     /** 试截的、没用进稿子的不留着 */
     clean: (folder: string, markdown: string) => dropUnused(folder, files, markdown)

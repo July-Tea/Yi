@@ -78,3 +78,30 @@ export function matchPages(markdown: string, pages: string[]): PageBlocks[] {
     return { rows: [...set].sort((a, b) => a - b), guessed }
   })
 }
+
+/**
+ * 每一段归哪几页（页码从 1 数起）。一页归内容占得最多的那一段，占到一定分量的几段都算：
+ * 每一页至少有一段管，两段相接的页两边都看。parts 按顺序拼起来就是全文。
+ */
+export function pagesOfParts(parts: string[], texts: string[]): number[][] {
+  const blocks = splitParagraphs(parts.join(''))
+  const owner: number[] = []
+  parts.forEach((p, i) => { for (const _ of splitParagraphs(p)) owner.push(i) })
+  const out: number[][] = parts.map(() => [])
+  matchPages(parts.join(''), texts).forEach(({ rows }, n) => {
+    const size = parts.map(() => 0)
+    for (const r of rows) size[owner[r] ?? parts.length - 1] += blocks[r].length
+    const total = size.reduce((a, b) => a + b, 0)
+    const most = size.indexOf(Math.max(...size))
+    size.forEach((k, i) => { if (i === most || (total && k / total >= 0.15)) out[i].push(n + 1) })
+  })
+  return out
+}
+
+/** 这些段落在哪几页：给终审挑出要重看的页。 */
+export function pagesWith(markdown: string, texts: string[], wanted: (block: string) => boolean): number[] {
+  const blocks = splitParagraphs(markdown)
+  const list = matchPages(markdown, texts)
+  const blind = list.every((p) => p.guessed) // 整篇扫描件：只能按估的来
+  return list.flatMap(({ rows, guessed }, n) => ((blind || !guessed) && rows.some((i) => wanted(blocks[i])) ? [n + 1] : []))
+}

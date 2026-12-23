@@ -50,7 +50,8 @@ export function ConvertStatus({ doc, event }: { doc: DocRecord; event?: ConvertE
                 </p>
                 {!queued && !waiting && !!event?.agents?.length && (
                   <ul className="yi-agents max-h-40 space-y-1 overflow-auto border-t pt-2 text-xs" aria-label="进展">
-                    {event.agents.map((a) => (
+                    {/* 正在跑的排前面：列表有高度限制，新开始的不能被压在下面 */}
+                    {[...event.agents.filter((a) => !a.done), ...event.agents.filter((a) => a.done).reverse()].map((a) => (
                       <li key={a.name} className="flex items-start gap-2 [&>svg]:mt-0.5">
                         {a.failed ? <AlertCircle className="text-destructive size-3 shrink-0" /> : a.done ? <Check className="text-signal size-3 shrink-0" /> : <Loader2 className="size-3 shrink-0 animate-spin" />}
                         <span className="w-16 shrink-0">{a.name}</span>

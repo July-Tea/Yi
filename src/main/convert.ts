@@ -564,20 +564,24 @@ async function agentReview(id: string, markdown: string, raw: string, conf: Retu
     for (let n = 1; n <= pages.pages; n++) texts.push(await pages.text(n).catch(() => ''))
     const copier = new Llm(conf, { signal, cacheDir: join(folder, '.ai-cache') })
     /** 每张表：在原页哪里，以及只看截图独立抄的一份。抄不成不要紧，照样核对 */
-    const tables = async (md: string): Promise<TableEvidence[]> => {
+    const tables = async (md: string, onProgress?: (done: number, total: number) => void): Promise<TableEvidence[]> => {
       const list = splitParagraphs(md).filter((b, i, all) => b.trimStart().startsWith('|') && !looksLikeChart(all, i))
       const out: (TableEvidence | null)[] = list.map(() => null)
       let next = 0
-      await Promise.all(Array.from({ length: Math.min(3, list.length) }, async () => {
+      let copied = 0
+      onProgress?.(0, list.length)
+      await Promise.all(Array.from({ length: Math.min(5, list.length) }, async () => {
         while (next < list.length) {
           const k = next++
-          const grid = pipeGrid(list[k])
-          const spots = grid ? await locateTable(list[k], finder) : []
-          if (!grid || !spots.length) continue
-          const images: string[] = []
-          for (const s of spots) { const shot = await pages!.photo(s.page, s.rect).catch(() => null); if (shot) images.push(shot) }
-          const reply = images.length ? await copier.chat({ system: COPY_SYSTEM, user: '请抄录图片里的这张表格。', images, maxTokens: 16_000, tag: '抄录表格' }).catch((e) => { if (signal.aborted) throw e; return '' }) : ''
-          out[k] = { grid, spots, blind: parseSheet(reply), text: spots.map((s) => texts[s.page - 1]).join('\n') }
+          try {
+            const grid = pipeGrid(list[k])
+            const spots = grid ? await locateTable(list[k], finder) : []
+            if (!grid || !spots.length) continue
+            const images: string[] = []
+            for (const s of spots) { const shot = await pages!.photo(s.page, s.rect).catch(() => null); if (shot) images.push(shot) }
+            const reply = images.length ? await copier.chat({ system: COPY_SYSTEM, user: '请抄录图片里的这张表格。', images, maxTokens: 16_000, tag: '抄录表格' }).catch((e) => { if (signal.aborted) throw e; return '' }) : ''
+            out[k] = { grid, spots, blind: parseSheet(reply), text: spots.map((s) => texts[s.page - 1]).join('\n') }
+          } finally { onProgress?.(++copied, list.length) }
         }
       }))
       const found = out.filter((e) => !!e)
@@ -602,13 +606,13 @@ async function agentReview(id: string, markdown: string, raw: string, conf: Retu
       witness: texts.join('\n'),
       pageTexts: texts,
       capture: { ...captureFrom(folder, { finder: async () => finder, crop: (n, rect) => pages!.crop(n, rect) }), onCaptured: (c) => shots.add(c.file) },
-      layoutHints: async (md) => {
+      layoutHints: async (md, part) => {
         const list = await findAbreast(splitParagraphs(md), finder, {
           ratio: (path) => /^(?:\.\/)?(?:assets\/)?[^/\\]+$/.test(path) ? readFile(join(folder, path)).then(ratioOf, () => null) : Promise.resolve(null),
           region: async (n, rect) => { const png = await pages!.crop(n, rect); return png && ratioOf(png) }
         })
         dlog.info(`版面比对：${list.length} 处像是并排的`)
-        return (await describeTables(md, finder).catch(() => '')) + describeAbreast(list)
+        return (part ? '' : await describeTables(md, finder).catch(() => '')) + describeAbreast(list)
       },
       onProgress: (current, total, agents) => emit({ id, stage: 'reviewing', message: 'Agent 正在复核', current, total, agents, reviewOnly })
     })

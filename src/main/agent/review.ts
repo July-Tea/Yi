@@ -18,6 +18,7 @@ import { checkReply, formatProblems, gate, localGate, splitParts } from './check
 import { dispatchTool, tableRange, swapRange, type Fix } from './dispatch'
 import { describeEdges, handoverTool, receivePrompt, takeHandover, type Passed } from './handover'
 import { FINAL_GOAL, FINAL_SYSTEM, FIX_SYSTEM, PART_SYSTEM, TABLE_SYSTEM } from './prompt'
+import { pagesOfParts, pagesWith } from '../page-match'
 import { comparePageTool, imagesReply, originalTool, renderTool, type Render } from './look'
 import { captureTools, type CaptureDeps } from './study-tools'
 import type { AgentTool, Runner } from './run'
@@ -46,12 +47,12 @@ export interface ReviewOptions {
   concurrency?: number
   /** 用户偏好（已拼好的提示词片段），追加在各 Agent 的系统提示词后 */
   preferences?: string
-  /** 终审前看一遍版面：有哪些表格、哪些图表在原页上是并排的，返回附在任务后面的话 */
-  layoutHints?: (markdown: string) => Promise<string>
+  /** 看一遍版面：有哪些表格、哪些图表在原页上是并排的，返回附在任务后面的话。part：只有其中一段，不列表格 */
+  layoutHints?: (markdown: string, part?: boolean) => Promise<string>
   /** 把 Markdown 照预览的样子排出来，给 Agent 看成品 */
   render?: Render
   /** 每张表的依据：在原页哪里、独立抄录的一份 */
-  tables?: (markdown: string) => Promise<TableEvidence[]>
+  tables?: (markdown: string, onProgress?: (done: number, total: number) => void) => Promise<TableEvidence[]>
   /** 每一页的文字（扫描件是空的）：终审逐页对照时，用来找这一页对应哪几段 */
   pageTexts?: string[]
   /** 终审发现图截坏了、漏了，从 PDF 重新截；只存新文件，不动原来的 */
@@ -222,7 +223,7 @@ export function describeStep(tool?: string, args?: unknown): string {
   if (tool === 'edit') return `修改 ${a.edits?.length ?? 1} 处`
   if (tool === 'find_page') return '查找对应页码'
   if (tool === 'view_page') return `查看第 ${a.n} 页`
-  if (tool === 'compare_page') return `逐页对照：第 ${a.n} 页`
+  if (tool === 'compare_page') return `对照第 ${a.n} 页`
   if (tool === 'check') return '自检'
   if (tool === 'zoom_page') return `放大第 ${a.n} 页`
   if (tool === 'view_original') return '看原页上的表格'
@@ -311,14 +312,15 @@ export async function reviewWithAgents(markdown: string, opt: ReviewOptions): Pr
     goal?: boolean
     /** 没跑成也不算整次复核没完成：后面还有总控兜着 */
     spare?: boolean
-    toolsFor?: (file: string) => AgentTool[]
+    toolsFor?: (file: string, say: (doing: string) => void) => AgentTool[]
+    /** 已经列在进度里的那一行，接着用 */
+    live?: AgentActivity
   }
+  const show = (name: string, doing: string): AgentActivity => { const live = { name, doing }; activity.push(live); report(); return live }
   const work = async (task: Task): Promise<{ text: string; stat: AgentStat; reply: string }> => {
     const { name, before, problems } = task
     const file = join(workdir, name)
-    const live: AgentActivity = { name: task.label, doing: '思考中' }
-    activity.push(live)
-    report()
+    const live = task.live ?? show(task.label, '思考中')
     const t = Date.now()
     let stat: AgentStat
     let out = before
@@ -339,7 +341,7 @@ export async function reviewWithAgents(markdown: string, opt: ReviewOptions): Pr
           readable: [name, ...(task.readable ?? [])],
           editable: name,
           tools: [...tools, uncertainTool(asked)],
-          toolsFor: (draft) => [checkTool(draft, problems, task.remind), ...(opt.render ? [renderTool(draft, opt.render)] : []), ...(task.toolsFor?.(draft) ?? [])],
+          toolsFor: (draft) => [checkTool(draft, problems, task.remind), ...(opt.render ? [renderTool(draft, opt.render)] : []), ...(task.toolsFor?.(draft, (doing) => { live.doing = doing; report() }) ?? [])],
           maxTurns: task.maxTurns,
           timeoutMs: 15 * 60_000,
           signal,
@@ -382,8 +384,22 @@ export async function reviewWithAgents(markdown: string, opt: ReviewOptions): Pr
   /** 一样一样并行做，最多几个同时 */
   const each = async <T>(list: T[], job: (item: T, i: number) => Promise<void>) => {
     let next = 0
-    await Promise.all(Array.from({ length: Math.min(opt.concurrency ?? 3, list.length) }, async () => { while (next < list.length) { const i = next++; await job(list[i], i) } }))
+    await Promise.all(Array.from({ length: Math.min(opt.concurrency ?? 5, list.length) }, async () => { while (next < list.length) { const i = next++; await job(list[i], i) } }))
   }
+
+  /** 逐页对照和重新截图：分段、接上文、终审都用 */
+  const pageKit = (draft: string, say: (doing: string) => void, pages?: number[], focus?: number[]): AgentTool[] => [
+    ...(opt.render && opt.pageTexts?.length ? [comparePageTool(draft, {
+      texts: opt.pageTexts, image: (n) => opt.pdf.image(n), render: opt.render, pages, focus,
+      onLook: (n, seen, all) => say(`对照第 ${n} 页${all ? `（${seen}/${all}）` : ''}`)
+    })] : []),
+    ...(opt.capture ? captureTools({ ...opt.capture, ready: async () => ({ pages: opt.pdf.pages }) }, '稿子') : [])
+  ]
+  /** 每一段管哪几页；拿不到文字层的信息就不分 */
+  const pagesOf = opt.pageTexts?.length ? pagesOfParts(segments.map((s) => s.text), opt.pageTexts) : []
+
+  /** 轮数上限跟着要看的页数走：一页看一次、改一次，再留些余量 */
+  const turnsFor = (pages: number, least: number) => Math.max(least, pages * 2 + 15)
 
   // 一、分段：各管一段，逐页对照
   const results = segments.map((s) => s.text)
@@ -404,11 +420,14 @@ export async function reviewWithAgents(markdown: string, opt: ReviewOptions): Pr
   await each(targets, async (i) => {
     const { text: part, n } = segments[i]
     const mine = holesIn(markdown, part, holes)
+    const abreast = (await opt.layoutHints?.(part, true).catch(() => '')) ?? ''
     const { text: after, stat } = await work({
-      name: `part-${String(n).padStart(2, '0')}.md`, label: `第 ${n} 部分`, system: PART_SYSTEM, before: part, maxTurns: 20,
-      prompt: `请复核 part-${String(n).padStart(2, '0')}.md。` + listed('程序把原页的文字往回找，这一段附近有这些没找到。逐条看原页：是正文就照原页补到该在的位置；是页眉页脚、图里的字这类就不管：', describeMissing(mine)) + describeEdges(segments[i - 1]?.text, segments[i + 1]?.text),
+      name: `part-${String(n).padStart(2, '0')}.md`, label: `第 ${n} 部分`, system: PART_SYSTEM, before: part, maxTurns: turnsFor(pagesOf[i]?.length ?? 0, 20), layout: true,
+      prompt: `请复核 part-${String(n).padStart(2, '0')}.md。` + (pagesOf[i]?.length ? `你负责原页第 ${pagesOf[i].join('、')} 页，每一页都要看。` : '') + abreast + listed('程序把原页的文字往回找，这一段附近有这些没找到。逐条看原页：是正文就照原页补到该在的位置；是页眉页脚、图里的字这类就不管：', describeMissing(mine)) + describeEdges(segments[i - 1]?.text, segments[i + 1]?.text),
       problems: (current) => gate(part, current, raw, witness),
-      toolsFor: (draft) => [handoverTool(draft, !hasNext(i))]
+      toolsFor: (draft, say) => [
+        // 一页都没分到的（对不上原页）：全文哪一页都能打开，由它自己找
+        ...(pagesOf[i]?.length ? pageKit(draft, say, pagesOf[i]) : pageKit(draft, say, undefined, [])), handoverTool(draft, !hasNext(i))]
     })
     settle(i, after)
     if (stat.failed) unfinished.push({ n: n!, text: part })
@@ -423,10 +442,10 @@ export async function reviewWithAgents(markdown: string, opt: ReviewOptions): Pr
     const before = passed.text + own
     const name = `relay-${String(segments[i].n).padStart(2, '0')}.md`
     const { text: after, stat } = await work({
-      name, label: `第 ${segments[i].n} 部分接上文`, system: PART_SYSTEM, before, maxTurns: 20, spare: true,
+      name, label: `第 ${segments[i].n} 部分接上文`, system: PART_SYSTEM, before, maxTurns: 20, spare: true, layout: true,
       prompt: receivePrompt(name, passed, own, !hasNext(i)) + describeEdges(undefined, segments[i + 1]?.text),
       problems: (current) => gate(before, current, raw, witness),
-      toolsFor: (draft) => [handoverTool(draft, !hasNext(i))]
+      toolsFor: (draft, say) => [...pageKit(draft, say, pagesOf.length ? [...new Set([...pagesOf[i - 1].slice(-2), ...pagesOf[i]])] : undefined, []), handoverTool(draft, !hasNext(i))]
     })
     settle(i, after)
     if (stat.stopped) leftovers.push(`${passed.note}（第 ${segments[i].n} 部分没接成）`)
@@ -435,7 +454,13 @@ export async function reviewWithAgents(markdown: string, opt: ReviewOptions): Pr
   signal.throwIfAborted()
 
   // 二、单表：每张表单独核对，原图、抄录、成品三样对着看
-  const evidence = (await opt.tables?.(joined).catch((e) => { if (signal.aborted) throw e; log.warn(`表格依据没准备好：${reasonOf(e)}`); return [] })) ?? []
+  let copying: AgentActivity | undefined
+  const evidence = (await opt.tables?.(joined, (n, all) => {
+    if (!all) return
+    copying ??= show('抄录表格', '')
+    Object.assign(copying, { doing: n < all ? `对着原页抄 ${n}/${all}` : `完成，抄了 ${all} 张`, done: n >= all })
+    report()
+  }).catch((e) => { if (signal.aborted) throw e; log.warn(`表格依据没准备好：${reasonOf(e)}`); return [] })) ?? []
   const paper = () => [witness, ...evidence.flatMap((e) => (e.blind ? [e.blind.grid.flat().join(' ')] : []))].join('\n')
   const seen = paper()
   const doubts = (current: string, list: TableEvidence[] = evidence) => {
@@ -464,7 +489,28 @@ export async function reviewWithAgents(markdown: string, opt: ReviewOptions): Pr
   signal.throwIfAborted()
 
   // 三、总控：看全局，小处自己改，整块的派人改
-  const hints = ((await opt.layoutHints?.(joined).catch(() => '')) ?? '') +
+  const live = show('终审', '准备中：比对版面、找要重看的页')
+  const asked = questions.flat()
+  const review = (() => {
+    const texts = opt.pageTexts
+    if (!texts?.length) return { pages: [] as number[], said: '' }
+    const old = new Set(splitParagraphs(markdown))
+    const failed = unfinished.flatMap((u) => pagesOf[segments.findIndex((s) => s.n === u.n)] ?? [])
+    const groups: [string, number[]][] = [
+      ['前面没看成，要从头仔细看', failed],
+      ['前面改动过', pagesWith(joined, texts, (b) => !old.has(b))],
+      ['两段相接', pagesOf.flatMap((p, i) => (i && p.length ? [p[0]] : []))],
+      ['留有疑点', pagesWith(joined, texts, (b) => asked.some((q) => b.includes(q.where)))],
+      ['原页有字、稿子里没找到', (opt.missing?.(joined) ?? []).map((m) => m.page)]
+    ]
+    const tidy = (list: number[]) => [...new Set(list)].sort((a, b) => a - b)
+    return {
+      pages: tidy(groups.flatMap(([, p]) => p)),
+      said: listed('要重看的页：', groups.flatMap(([why, p]) => (p.length ? [`${why}：第 ${tidy(p).join('、')} 页`] : [])))
+    }
+  })()
+  const hints = review.said + ((await opt.layoutHints?.(joined).catch(() => '')) ?? '') +
+    listed('前面的人拿不准、留给用户的。你能对照原页定下来的就改好，定不了的不动：', asked.map((q) => `「${q.where.slice(0, 80)}」${q.question}`)) +
     listed('分段之间断开、还没接好的，对照原页接好：', leftovers) +
     listed('单表核对之后，这些格子仍和独立抄录的不一致，定夺一下：', doubts(joined)) +
     listed('程序把原页的文字往回找，稿子里没找到这些。逐条看原页，是正文就补上，是版面噪声或图里的字就不管：', describeMissing(opt.missing?.(joined) ?? []))
@@ -473,11 +519,10 @@ export async function reviewWithAgents(markdown: string, opt: ReviewOptions): Pr
   let jobs = 0
   const whole = (current: string) => [...gate(start, current, raw, seen), ...formatProblems(current, raw)]
   const chief = await work({
-    name: 'full.md', label: '终审', system: FINAL_SYSTEM, prompt: FINAL_GOAL + hints, before: start, readable: ['raw.md'], maxTurns: 60, layout: true, goal: true,
+    name: 'full.md', label: '终审', system: FINAL_SYSTEM, prompt: FINAL_GOAL + hints, before: start, readable: ['raw.md'], maxTurns: turnsFor(review.pages.length, 60), layout: true, goal: true, live,
     problems: whole,
     remind: (current) => [...doubts(current), ...describeMissing(opt.missing?.(current) ?? []).map((m) => '原页有、稿子里没找到。' + m)].slice(0, 60),
-    toolsFor: (draft) => [...(opt.render && opt.pageTexts?.length ? [comparePageTool(draft, { texts: opt.pageTexts, image: (n) => opt.pdf.image(n), render: opt.render })] : []),
-      ...(opt.capture ? captureTools({ ...opt.capture, ready: async () => ({ pages: opt.pdf.pages }) }, 'full.md') : []), dispatchTool({
+    toolsFor: (draft, say) => [...pageKit(draft, say, undefined, review.pages), dispatchTool({
       file: draft, history: fixed,
       run: async (piece, order, current) => {
         const n = ++jobs

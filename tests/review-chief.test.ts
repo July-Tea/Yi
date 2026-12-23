@@ -176,4 +176,34 @@ describe('整条流程', () => {
     expect(r.questions).toEqual([])
     expect(r.pending).toBeNull()
   })
+  it('分段拿到自己的页，终审只拿到要重看的页；抄录表格和准备终审都有进度', async () => {
+    const prompts: Record<string, string> = {}
+    const seen = new Set<string>()
+    const tools: Record<string, string[]> = {}
+    const turns: Record<string, number> = {}
+    await reviewWithAgents(doc, {
+      conf: { model: 'm', baseUrl: 'http://x', apiKey: 'k' }, raw: doc, witness: PAGE, signal: new AbortController().signal,
+      workdir: join(mkdtempSync(join(tmpdir(), 'yi-chief-')), '.agent'), retryDelays: [],
+      pdf: { pages: 3, text: async () => '', image: async () => 'data:image/jpeg;base64,AAAA' },
+      pageTexts: ['Title\n' + para(1), PAGE, para(2), ...Array(27).fill('')],
+      render: async () => ['data:image/jpeg;base64,BBBB'],
+      tables: async (_md, onProgress) => { onProgress?.(0, 2); onProgress?.(1, 2); onProgress?.(2, 2); return [] },
+      onProgress: (_d, _t, agents) => agents.forEach((a) => seen.add(`${a.name}：${a.doing}`)),
+      run: async (input: RunInput) => {
+        prompts[input.editable] = input.prompt
+        turns[input.editable] = input.maxTurns
+        const file = join(input.cwd, input.editable)
+        const list = input.toolsFor?.(file) ?? []
+        tools[input.editable] = list.map((t) => t.name)
+        await list.find((t) => t.name === 'compare_page')!.execute('1', { n: 3 } as never)
+        if (input.editable === 'part-01.md') writeFileSync(file, readFileSync(file, 'utf8').replace('younger households', 'young households'))
+        return { turns: 1, toolCalls: {} }
+      }
+    })
+    expect(prompts['part-01.md']).toContain('你负责原页第 1、2、3、')
+    expect(turns['part-01.md']).toBe(75) // 30 页：轮数跟着页数走
+    expect(prompts['full.md']).toContain('前面改动过：第 3 页')
+    expect(tools['part-01.md']).toEqual(expect.arrayContaining(['compare_page', 'hand_over']))
+    expect([...seen]).toEqual(expect.arrayContaining(['第 1 部分：对照第 3 页（1/30）', '抄录表格：对着原页抄 1/2', '抄录表格：完成，抄了 2 张', '终审：准备中：比对版面、找要重看的页', '终审：对照第 3 页（1/1）']))
+  })
 })
