@@ -409,7 +409,7 @@ export interface YiApi {
     /** 从用户的手改里学偏好（自动记住，可在设置里删） */
     learn(id: string, text: string): Promise<LearnResult>
     /** 不给 index 就是全部忽略 */
-    dismissQuestion(id: string, index?: number): Promise<ReviewQuestion[]>
+    keepQuestions(id: string, list: ReviewQuestion[]): Promise<void>
     onEvent(listener: (event: ChatEvent) => void): () => void
   }
   marks: {

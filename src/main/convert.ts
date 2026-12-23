@@ -10,7 +10,7 @@ import { createHash } from 'node:crypto'
 import { copyFile, mkdir, readdir, readFile, rm, writeFile, appendFile } from 'node:fs/promises'
 import { basename, extname, join } from 'node:path'
 import type { AgentActivity, ConvertEvent, ReviewQuestion } from '@shared/types'
-import { mergeQuestions } from '@shared/questions'
+import { mergeQuestions, openQuestions } from '@shared/questions'
 import { MarkdownCleaner, type CleanStats } from './cleaner'
 import { extractPdf } from './datalab'
 import { atomicWrite, docPath, findDocByPdfHash, findDuplicate, libraryDir, listFolders, newFolderName, readMeta, sha256File, writeMeta } from './library'
@@ -485,7 +485,7 @@ async function runFinish(job: ConvertJob): Promise<boolean> {
       'utf8'
     )
     await rm(await recoveryFile(id), { force: true })
-    const questions = mergeQuestions(stillThere(result, left), checked?.questions ?? [])
+    const questions = openQuestions(result, mergeQuestions(stillThere(result, left), checked?.questions ?? []))
     await writeMeta(id, { stage: 'ready', title, error: undefined, paper: card.paper, duplicateOf, ...(await reviewState(id, { incomplete: false, pending: null, ...checked, questions }, result.trimEnd() + '\n')), ...(filed ? { folder: filed } : {}) })
     dlog.info(`全部完成，标题长度 ${title.length}，总耗时 ${ms(ctx.t0)}ms`)
     await logEvent(job, { id, stage: 'complete', incomplete: !!checked?.incomplete, reason: checked?.reason, summary: { figures: ctx.figures ?? 0, rescued: ctx.cleanerStats?.rescued ?? 0, questions: questions.length } })
@@ -530,12 +530,11 @@ export async function readQuestions(id: string): Promise<ReviewQuestion[]> {
   }
 }
 
-/** 处理掉一条（或全部）疑问。 */
-export async function dismissQuestion(id: string, index?: number): Promise<ReviewQuestion[]> {
-  const left = index === undefined ? [] : (await readQuestions(id)).filter((_, i) => i !== index)
-  await saveQuestions(id, left)
-  await writeMeta(id, { reviewQuestions: left.length || undefined }, false)
-  return left
+/** 还剩哪几条疑问：处理掉的去掉，撤销的放回来，都由界面给出整份。 */
+export async function keepQuestions(id: string, list: ReviewQuestion[]): Promise<void> {
+  if (isActive(id)) return
+  await saveQuestions(id, list)
+  await writeMeta(id, { reviewQuestions: list.length || undefined }, false)
 }
 
 /** 不再提示这篇的复核未完成。 */
@@ -672,7 +671,7 @@ async function runReview(job: ConvertJob): Promise<boolean> {
     }
     await writeBaseline(folder, after)
     await rm(await recoveryFile(id), { force: true })
-    if (done.questions) done.questions = done.questions.filter((q) => q.from !== 'clean' || after.includes(q.where))
+    if (done.questions) done.questions = openQuestions(after, done.questions.filter((q) => q.from !== 'clean' || after.includes(q.where)))
     await writeMeta(id, { stage: 'ready', reviewing: false, ...(await reviewState(id, done, after)) })
     emit({ id, stage: 'complete', reviewOnly: true, incomplete: done.incomplete, reason: done.reason })
     return true

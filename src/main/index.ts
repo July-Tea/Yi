@@ -3,7 +3,7 @@ import { app, BrowserWindow, dialog, ipcMain, nativeTheme, net, protocol, shell 
 import { readFile, readdir } from 'node:fs/promises'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
-import type { ModelCheck, ChatEvent, ChatMode, ChatRequest, ConvertEvent, ExportKind, LibraryState, MarkEvent, MarkerEvent, Settings, StoredChatMessage, TranslateEvent } from '@shared/types'
+import type { ModelCheck, ChatEvent, ChatMode, ChatRequest, ConvertEvent, ExportKind, LibraryState, MarkEvent, MarkerEvent, Settings, StoredChatMessage, TranslateEvent, ReviewQuestion } from '@shared/types'
 import * as convert from './convert'
 import * as translator from './translator'
 import { changeMarks, listMarks, noteVersions, readNotes, writeNotes } from './marks'
@@ -185,7 +185,7 @@ function registerIpc() {
   handle('chat:reset', async (_e, id: string, mode?: ChatMode) => (await loadChat()).reset(id, mode))
   handle('chat:dropCaptures', async (_e, id: string, files: string[]) => (await loadChat()).dropCaptures(id, files))
   handle('chat:questions', (_e, id: string) => convert.readQuestions(id))
-  handle('chat:dismissQuestion', (_e, id: string, index?: number) => convert.dismissQuestion(id, index))
+  handle('chat:keepQuestions', (_e, id: string, list: ReviewQuestion[]) => convert.keepQuestions(id, list))
   handle('chat:history', async (_e, id: string, mode?: ChatMode) => (await loadChat()).history(id, mode))
   handle('chat:save', async (_e, id: string, messages: StoredChatMessage[], mode?: ChatMode) => (await loadChat()).saveHistory(id, messages, mode))
   handle('chat:adopt', async (_e, id: string, before: string, after: string) => (await loadChat()).adopt(id, before, after))

@@ -4,6 +4,7 @@
  */
 import type { PdfRect } from '@shared/pdf-location'
 import { splitParagraphs } from '@shared/paragraphs'
+import { normCell, sameReading, sayCell, sayEmpty } from '@shared/questions'
 import { columnName, pipeGrid, shownLayout, type TableLayout } from '@shared/table-layout'
 import type { ReviewQuestion } from '@shared/types'
 import type { PageFinder } from './figures'
@@ -22,15 +23,6 @@ export interface TableEvidence {
   text: string
 }
 export interface CellDiff { r: number; c: number; draft: string; seen: string; /** 文字层支持抄录的那一份 */ sure: boolean }
-
-/** 只差写法、不差内容的都抹平：格式标记、空白、各种减号和星号。 */
-export function normCell(s: string): string {
-  let t = s.normalize('NFKC').replace(/<br\s*\/?>/gi, ' ').replace(/<[^>]+>/g, '').replace(/\\([*_%$&#|{}~^])/g, '$1')
-  t = t.replace(/\*\*([^*]+)\*\*/g, '$1').replace(/^\*([^*]+)\*$/, '$1').replace(/__([^_]+)__/g, '$1')
-  t = t.replace(/\\(?:text|mathrm|mathbf|mathit|operatorname)\b/g, '').replace(/\\times/g, '×').replace(/\\ast\b/g, '*').replace(/[$^_{}\\]/g, '')
-  t = t.replace(/[−–—‒‐]/g, '-').replace(/[∗⁎＊]/g, '*').replace(/[;；\s]+/g, '').toLowerCase()
-  return /\d/.test(t) ? t.replace(/(^|[^\d])0(?=\.\d)/g, '$1') : t.replace(/[^\p{L}\p{N}*]+/gu, '')
-}
 
 /** 表格在原页的哪几页、哪一块。跨页的表每页一块。找不准返回空。 */
 export async function locateTable(block: string, finder: PageFinder): Promise<TableSpot[]> {
@@ -181,10 +173,10 @@ export function tableQuestions(markdown: string, list: TableEvidence[]): ReviewQ
   return list.flatMap((e) => {
     const i = findTable(blocks, e)
     if (i < 0) return []
-    return compareTable(blocks[i], e).cells.filter((d) => d.sure).map((d) => {
+    return compareTable(blocks[i], e).cells.filter((d) => d.sure && !sameReading(d.draft, d.seen)).map((d) => {
       const row = pipeGrid(blocks[i])![d.r]
       const where = d.draft.trim() || row.find((c) => c.trim())?.trim() || ''
-      return { where, question: d.draft.trim() ? `稿子里是「${d.draft.trim().slice(0, 60)}」，原页上像是「${d.seen.trim().slice(0, 60)}」，请对照原页确认` : `这一行的 ${columnName(d.c)} 列是空的，原页上像是「${d.seen.trim().slice(0, 60)}」，请对照原页确认`, page: e.spots[0]?.page }
+      return { where, question: d.draft.trim() ? sayCell(d.draft, d.seen) : sayEmpty(columnName(d.c), d.seen), page: e.spots[0]?.page }
     }).filter((q) => q.where)
   })
 }

@@ -40,6 +40,7 @@
 - 复核的等待页（`review-steps.tsx`）：四个阶段固定先后，各一排页片，一页一片、上下对齐；数据是 `ReviewFlow`（只有页码和原因的种类，不含正文）和带 `stage` 的 `AgentActivity`。新加的 Agent 要给 `stage`，没轮到的先列出来标 `waiting`，次序不按谁先开始。不报还剩多久。界面上叫「逐页对照、重录表格、核对表格、终审」，要复查的原因由 `WHY` 换成给人看的说法，写给 Agent 的原话不动。「先读现在的稿子」只能看。明细一次展开一个，在框里滚（`Lines`），跟着正在做的那一行走，有人在翻时不抢；整页从上往下排，不要改回居中，不然一展开点的那行就跑开。
 - 复核能从 PDF 重新截图（`src/main/capture.ts`，和「修改」共用）：只存新文件，不动原图，也不给它 `crop_image` 这类直接改原图的工具。截过的记在 `.pi-review/captures.json`，复核跑成后删掉没用上的。
 - 单表核对的依据（`src/main/table-diff.ts`）：另一次模型调用只看原页截图盲抄一份（`COPY_SYSTEM`，绝不能把稿子给它），程序逐格比对，PDF 文字层当第三方；到最后文字层仍支持抄录的，留成疑问给用户。
+- 「需要你确认」（`question-card.tsx`）一次看一处。表格疑问的说法和解析都在 `src/shared/questions.ts`，改说法要两边一起改；「改成原页的」只在能确定是哪一格时才给（`takeReading`），稿子里已经解决的不再问（`openQuestions`）。
 - 反向查漏（`src/main/coverage.ts`）：把 PDF 文字层往稿子里找，找不到的当线索。不调用模型，会列出图里的字和版权声明，由 Agent 判断；扫描件查不了。
 - 成品截图（`src/main/render.ts`、`src/renderer/review.html`）用的就是预览的 `Markdown` 组件和样式，改预览样式不用另改它。给 Agent 看图的工具在 `src/main/agent/look.ts`。
 - `gate`、`localGate` 的 `witness` 是 PDF 文字层加盲抄：照原页改对的字词数字要在这里查得到，否则 `check` 会误报成编造。

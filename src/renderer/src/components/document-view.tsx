@@ -196,6 +196,10 @@ export function DocumentView({ doc, notes, chat, chatSlot, onOpenChat, onQuestio
     showPdf({ page: q.page!, rect: q.rect ?? { x: 0, y: 0, w: 1, h: 0.02 }, screenY })
     if (row >= 0) showText({ row, screenY })
   }
+  const followQuestion = (q: ReviewQuestion) => {
+    if (mode === 'source' && doc.hasPdf && q.page) openPage(q)
+    else if (mode === 'edit' || mode === 'source') locateQuestion(q)
+  }
   useCopyPaths(doc.id)
   // ── 批注、出处 ──
   const marks = useMarks(doc.id)
@@ -747,7 +751,7 @@ export function DocumentView({ doc, notes, chat, chatSlot, onOpenChat, onQuestio
         </TextMenu>
       </div>
         {/* 面板在 App 里右侧独立的一栏；翻译页改的是译文，不开对话 */}
-        {chat && chatSlot && createPortal(<Suspense fallback={null}><SidePanel onNote={takeNote} onMark={(m) => openMark(m, true)} onSource={openSource} onLink={followLink} quote={quote} onQuoted={() => setQuote(null)} docId={doc.id} file={file} text={text} translated={reading} draftOf={draftOf} inputPlaceholder={mode === 'pair' ? '询问或修改原稿…' : undefined} questionCount={doc.reviewQuestions} onLocate={locateQuestion} onPage={doc.hasPdf ? openPage : undefined} onQuestions={onQuestions} onApply={applyProposal} /></Suspense>, chatSlot)}
+        {chat && chatSlot && createPortal(<Suspense fallback={null}><SidePanel onNote={takeNote} onMark={(m) => openMark(m, true)} onSource={openSource} onLink={followLink} quote={quote} onQuoted={() => setQuote(null)} docId={doc.id} file={file} text={text} translated={reading} draftOf={draftOf} inputPlaceholder={mode === 'pair' ? '询问或修改原稿…' : undefined} questionCount={doc.reviewQuestions} onLocate={locateQuestion} onFollow={followQuestion} onPage={doc.hasPdf ? openPage : undefined} onQuestions={onQuestions} onApply={applyProposal} /></Suspense>, chatSlot)}
         {/* 笔记是和论文并排的一页，同样放到 App 里自己的那一栏 */}
         {notes && createPortal(<Suspense fallback={null}><NotePage docId={doc.id} title={doc.title} file={file} text={text} translated={reading} {...notes} onLink={(a) => { notes.onReveal(); followLink(a) }} onTrouble={() => { setPanelTab('ask'); onOpenChat() }} /></Suspense>, notes.slot)}
       </div>

@@ -8,7 +8,8 @@ vi.mock('../src/main/log', () => ({ logger: () => ({ info() {}, warn() {}, error
 
 import { findMissing } from '../src/main/coverage'
 import { PageFinder } from '../src/main/figures'
-import { compareTable, describeDiffs, findTable, locateTable, normCell, parseSheet, tableQuestions, type TableEvidence } from '../src/main/table-diff'
+import { compareTable, describeDiffs, findTable, locateTable, parseSheet, tableQuestions, type TableEvidence } from '../src/main/table-diff'
+import { normCell } from '../src/shared/questions'
 import { gate, localGate } from '../src/main/agent/check'
 import { dispatchTool, mergeOrders, swapRange, trimEnds, widen, type Fix } from '../src/main/agent/dispatch'
 import { screenEnd } from '../src/main/agent/look'

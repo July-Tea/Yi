@@ -38,7 +38,7 @@ const api: YiApi = {
     adopt: (id, before, after) => invoke('chat:adopt', id, before, after),
     changes: (id, text) => invoke('chat:changes', id, text),
     learn: (id, text) => invoke('chat:learn', id, text),
-    dismissQuestion: (id, index) => invoke('chat:dismissQuestion', id, index),
+    keepQuestions: (id, list) => invoke('chat:keepQuestions', id, list),
     onEvent: (listener) => {
       const handler = (_: unknown, event: ChatEvent) => listener(event)
       ipcRenderer.on('chat:event', handler)

@@ -3,6 +3,8 @@ import { Check, ChevronRight, Copy, FilePenLine, Loader2, NotebookPen, Send, Squ
 import { toast } from 'sonner'
 import type { Capture, ChatActivity, ChatEvent, ChatMode, ChatReplyPart, ChatResult, ImageEdit, Preference, ReviewQuestion, StoredChatMessage } from '@shared/types'
 import { RunActivity } from '@/components/run-activity'
+import { QuestionCard } from '@/components/question-card'
+import { openQuestions, takeReading } from '@shared/questions'
 import { SlashMenu, useSlashMenu } from '@/components/slash-menu'
 import { WorkBar } from '@/components/work-bar'
 import { commandTag, commandsFor, parseCommand, type PauseReason, type SlashCommand, type WorkDone, type WorkView } from '@shared/work'
@@ -324,33 +326,6 @@ function ProposalCard({ docId, p, onApply, onDiscard }: { docId: string; p: Prop
   )
 }
 
-/** 整理和复核都拿不准、保持原样的地方：点一条就跳到稿子里那一处，并带进输入框；点页码看原 PDF。 */
-function Questions({ list, onPick, onPage, onDismiss }: { list: ReviewQuestion[]; onPick(q: ReviewQuestion): void; onPage?(q: ReviewQuestion): void; onDismiss(index?: number): void }) {
-  const [picked, setPicked] = useState<string>()
-  return (
-    <div className="bg-muted/40 mb-3 rounded-lg border p-2.5 text-xs">
-      <div className="mb-1.5 flex items-center justify-between">
-        <span className="font-medium">有 {list.length} 处需要你确认</span>
-        <button className="text-muted-foreground hover:text-foreground" onClick={() => onDismiss()}>全部忽略</button>
-      </div>
-      <ul className="-mx-1 flex max-h-72 flex-col gap-0.5 overflow-x-hidden overflow-y-auto overscroll-contain" aria-label="需要确认的地方">
-        {list.map((q, i) => (
-          <li key={q.where} className={cn('hover:bg-accent group flex items-start gap-1.5 rounded px-1.5 py-1.5', picked === q.where && 'bg-accent')}>
-            <button className="min-w-0 flex-1 text-left" onClick={() => { setPicked(q.where); onPick(q) }}>
-              <span className="block break-words">{q.question}</span>
-              <span className="text-muted-foreground mt-0.5 block truncate">「{q.where}」</span>
-            </button>
-            {q.page && onPage && (
-              <button className="text-muted-foreground hover:text-foreground bg-background shrink-0 rounded border px-1.5 leading-5 tabular-nums" onClick={() => { setPicked(q.where); onPage(q) }}>第 {q.page} 页</button>
-            )}
-            <button aria-label="忽略这一条" className="text-muted-foreground hover:text-foreground mt-1 shrink-0 opacity-0 group-hover:opacity-100" onClick={() => onDismiss(i)}><X className="size-3" /></button>
-          </li>
-        ))}
-      </ul>
-    </div>
-  )
-}
-
 /** 回答下面的一行：写进了笔记、标了几处，和复制按钮；标过的原话列在下面，能点过去看。 */
 function AnswerFoot({ docId, wrote = [], copy, onMark }: { docId: string; wrote?: Msg['wrote']; copy?: string; onMark(id: string): void }) {
   const [done, setDone] = useState(false)
@@ -395,13 +370,15 @@ function Finished({ goal, tasks }: WorkDone) {
 
 const STARTERS = ['它要解决什么问题，得出了什么结论？', '方法是怎么一步步做的？', '证据撑得住结论吗，有哪些局限？']
 
-export function ChatPanel({ mode, docId, file, text, translated, questionCount, onLocate, onPage, onLink, onApply, onQuestions, inputPlaceholder, quote, onQuoted }: {
+export function ChatPanel({ mode, docId, file, text, translated, questionCount, onLocate, onFollow, onPage, onLink, onApply, onQuestions, inputPlaceholder, quote, onQuoted }: {
   mode: ChatMode
   /** 右键「引用到 Agent 对话」、划字「问 AI」送来的文字；收下后调 onQuoted */
   quote?: string | null
   onQuoted?(): void
   /** 在稿子里找到这一处 */
   onLocate?(q: ReviewQuestion): void
+  /** 换到下一处疑问：正开着的页面跟过去，不换页 */
+  onFollow?(q: ReviewQuestion): void
   /** 打开原 PDF 的那一页 */
   onPage?(q: ReviewQuestion): void
   /** 点了回答里的出处 */
@@ -458,14 +435,41 @@ export function ChatPanel({ mode, docId, file, text, translated, questionCount, 
     }
   }
   const [questions, setQuestions] = useState<ReviewQuestion[]>([])
+  const saved = useRef('')
   // 复核结束（数量变了）或换文档时重新读
   useEffect(() => {
     if (!editing) return
     let live = true
-    void window.yi.chat.questions(docId).then((q) => live && setQuestions(q)).catch(() => {})
+    void window.yi.chat.questions(docId).then((q) => { if (!live) return; saved.current = JSON.stringify(q); setQuestions(q) }).catch(() => {})
     return () => { live = false }
   }, [docId, questionCount, editing])
-  const dismiss = (index?: number) => void window.yi.chat.dismissQuestion(docId, index).then((q) => { setQuestions(q); onQuestions(q.length) })
+  // 改过之后已经不成问题的不再问；撤销了改动又会回来
+  const asking = useMemo(() => (text === null ? [] : openQuestions(text, questions)), [text, questions])
+  useEffect(() => { if (editing && questions.length) onQuestions(asking.length) }, [asking.length, questions.length, editing])
+  // 记录跟着走：解决了的去掉，撤销了的放回来。只有整理稿才算数，看别的文件时不动它
+  const store = (list: ReviewQuestion[]) => {
+    const now = JSON.stringify(list)
+    if (saved.current === now) return
+    saved.current = now
+    void window.yi.chat.keepQuestions(docId, list).catch((e) => toast.error(errorText(e)))
+  }
+  useEffect(() => { if (questions.length && text !== null && file.endsWith('_cleaned.md')) store(asking) }, [asking])
+  const keep = (list: ReviewQuestion[]) => {
+    setQuestions(list)
+    const open = text === null ? list : openQuestions(text, list)
+    onQuestions(open.length)
+    store(open)
+  }
+  const settled = (said: string, left: ReviewQuestion[]) => {
+    const before = questions
+    keep(left)
+    toast(said, { id: 'question-' + docId, action: { label: '撤销', onClick: () => keep(before) } })
+  }
+  const take = (q: ReviewQuestion) => {
+    const after = text === null ? null : takeReading(text, q)
+    if (after === null || !onApply(text!, after)) toast.error('稿子刚刚变过，没有改成')
+    else toast('已照原页改好', { id: 'question-' + docId, action: { label: '撤销', onClick: () => { if (!onApply(after, text!)) toast.error('稿子后来又改过，请到编辑页撤销') } } })
+  }
 
   const marks = useMarks(docId)
   // 记住最近一次在面板之外选中的内容；点进输入框后选区会消失，所以得先存下来
@@ -545,6 +549,14 @@ export function ChatPanel({ mode, docId, file, text, translated, questionCount, 
           <Button size="sm" variant="outline" className="h-6 shrink-0 px-2 text-xs" onClick={() => void refigure(docId, text!)}>换回原图</Button>
         </div>
       )}
+      {editing && asking.length > 0 && (
+        <QuestionCard
+          key={docId} list={asking} busy={state.busy} canTake={(q) => takeReading(text!, q) !== null}
+          onTake={take} onKeep={(q) => settled('这一处保持原样', questions.filter((x) => x !== q))} onKeepAll={() => settled(`${asking.length} 处都保持原样`, [])}
+          onAsk={(q) => { setInput(`关于「${q.where}」（${q.question}）：`); input$.current?.focus({ preventScroll: true }); onLocate?.(q) }}
+          onLocate={(q) => onLocate?.(q)} onPage={onPage} onStep={(q) => onFollow?.(q)}
+        />
+      )}
       <div ref={scroller} className="min-h-0 flex-1 overflow-auto px-3 py-3">
         {edits > 0 && (
           <div className="bg-muted/40 mb-3 flex items-center justify-between gap-2 rounded-lg border p-2.5 text-xs">
@@ -554,10 +566,7 @@ export function ChatPanel({ mode, docId, file, text, translated, questionCount, 
             </Button>
           </div>
         )}
-        {questions.length > 0 && (
-          <Questions list={questions} onDismiss={dismiss} onPage={onPage} onPick={(q) => { setInput(`关于「${q.where}」（${q.question}）：`); input$.current?.focus({ preventScroll: true }); onLocate?.(q) }} />
-        )}
-        {!state.msgs.length && !questions.length && !edits && !fakes && (
+        {!state.msgs.length && !edits && !fakes && (
           editing ? <p className="text-muted-foreground pt-6 text-center text-sm">告诉我怎么改这篇稿子</p> : state.loaded && (
             <div className="grid gap-3 pt-6">
               <p className="text-muted-foreground px-2 text-sm">想从这篇论文里弄清什么？</p>
