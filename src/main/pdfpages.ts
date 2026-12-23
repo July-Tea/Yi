@@ -1,7 +1,7 @@
 /** 用一个隐藏窗口里的 pdf.js 读取 PDF：逐页文本层与页面图片（供视觉复核）。 */
-import { BrowserWindow } from 'electron'
+import { BrowserWindow, nativeImage } from 'electron'
 import { join } from 'node:path'
-import type { PdfRect, PdfTextPage } from '@shared/pdf-location'
+import type { PageLines, PdfRect, PdfTextPage } from '@shared/pdf-location'
 import { logger } from './log'
 
 const log = logger('pdfpages')
@@ -43,9 +43,9 @@ export class PdfPages {
     return this.win.webContents.executeJavaScript(`window.__yiPdf.layout(${n})`)
   }
 
-  /** 该页上的竖线（坐标 0–1） */
-  verticals(n: number): Promise<{ x: number; y0: number; y1: number }[]> {
-    return this.win.webContents.executeJavaScript(`window.__yiPdf.verticals(${n})`)
+  /** 该页上画的竖线和横线（坐标 0–1） */
+  lines(n: number): Promise<PageLines> {
+    return this.win.webContents.executeJavaScript(`window.__yiPdf.lines(${n})`)
   }
 
   /** 该页用粗体排的文字 */
@@ -57,6 +57,12 @@ export class PdfPages {
   async crop(n: number, rect: PdfRect): Promise<Buffer | null> {
     const url = (await this.win.webContents.executeJavaScript(`window.__yiPdf.crop(${n}, ${JSON.stringify(rect)})`)) as string
     return url ? Buffer.from(url.slice(url.indexOf(',') + 1), 'base64') : null
+  }
+
+  /** 同上，给模型看的：JPEG（data URL），比 PNG 小得多 */
+  async photo(n: number, rect: PdfRect): Promise<string | null> {
+    const png = await this.crop(n, rect)
+    return png && 'data:image/jpeg;base64,' + nativeImage.createFromBuffer(png).toJPEG(92).toString('base64')
   }
 
   async close() {

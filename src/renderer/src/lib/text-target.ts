@@ -67,7 +67,8 @@ export function layoutFrom(table: HTMLTableElement): TableLayout {
       c += cell.colSpan
     }
   })
-  return { header: Math.max(1, table.tHead?.rows.length ?? 1), merges, ...(table.classList.contains('yi-grid') ? { lines: 'grid' as const } : table.classList.contains('yi-cols') && { lines: 'cols' as const }), ...(table.classList.contains('yi-bold') && { bold: true }) }
+  const rules = [...table.rows].flatMap((tr, r) => (tr.classList.contains('yi-rule') ? [r + 1] : []))
+  return { header: Math.max(1, table.tHead?.rows.length ?? 1), merges, ...(table.classList.contains('yi-grid') ? { lines: 'grid' as const } : table.classList.contains('yi-cols') && { lines: 'cols' as const }), ...(table.classList.contains('yi-bold') && { bold: true }), ...(rules.length && { rules }) }
 }
 export function tableMarkdown(grid: string[][], layout?: TableLayout): string {
   const line = (r: string[]) => `| ${r.map((c) => c.replace(/(?<!\\)\|/g, '\\|')).join(' | ')} |`

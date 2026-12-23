@@ -132,3 +132,6 @@ export class PdfLocationIndex {
     return first.group
   }
 }
+
+/** 一页上画的线（坐标 0–1）：down 是竖线，across 是横线 */
+export interface PageLines { down: { x: number; y0: number; y1: number }[]; across: { y: number; x0: number; x1: number }[] }

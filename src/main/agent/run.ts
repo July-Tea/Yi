@@ -20,6 +20,12 @@ export interface RunInput {
   tools: AgentTool[]
   /** 带上排版面的工具，改的是 editable 那一份 */
   layout?: boolean
+  /** 要知道工作副本在哪才能做的工具（渲染、派工、校验）：实际改的是哪一份，由运行器告诉它 */
+  toolsFor?: (file: string) => AgentTool[]
+  /** 过不了就不算完成 */
+  problems?: (current: string) => string[]
+  /** 小活：只定目标，不要求列任务计划 */
+  light?: boolean
   maxTurns: number
   timeoutMs: number
   signal: AbortSignal
@@ -32,6 +38,8 @@ export interface RunResult {
   toolCalls: Record<string, number>
   /** 模型接口出错、超时或超轮数时给出原因 */
   stopped?: string
+  /** 最后说的话 */
+  reply?: string
 }
 
 export type Runner = (input: RunInput) => Promise<RunResult>
@@ -57,9 +65,9 @@ export const runAgent: Runner = async (input) => {
   const timeout = AbortSignal.timeout(Math.min(input.timeoutMs, 2 ** 31 - 1))
   const counted: RunResult = { turns: 0, toolCalls: {} }
   try {
-    const { turns, toolCalls, stopped } = await runDurable({
+    const { turns, toolCalls, stopped, reply } = await runDurable({
       conf: input.conf, system: input.system, prompt: input.prompt, signal: AbortSignal.any([signal, timeout]),
-      tools: guardPaths([...fileTools(cwd), ...(input.layout ? layoutTools(join(cwd, input.editable)) : []), ...input.tools], cwd, input.readable, input.editable),
+      tools: guardPaths([...fileTools(cwd), ...(input.layout ? layoutTools(join(cwd, input.editable)) : []), ...input.tools, ...(input.toolsFor?.(join(cwd, input.editable)) ?? [])], cwd, input.readable, input.editable),
       maxTurns: Number.isSafeInteger(input.maxTurns) && input.maxTurns < Number.MAX_SAFE_INTEGER ? input.maxTurns : undefined,
       onEvent: (event) => {
         if (event.type === 'turn_start') { counted.turns++; input.onStep?.() }
@@ -67,7 +75,7 @@ export const runAgent: Runner = async (input) => {
         if (event.type === 'tool_end') counted.toolCalls[event.name] = (counted.toolCalls[event.name] ?? 0) + 1
       }
     })
-    return { turns, toolCalls, ...(stopped ? { stopped } : {}) }
+    return { turns, toolCalls, reply, ...(stopped ? { stopped } : {}) }
   } catch (e) {
     signal.throwIfAborted()
     if (timeout.aborted) return { ...counted, stopped: '超时' }

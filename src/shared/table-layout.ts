@@ -19,6 +19,8 @@ export interface TableLayout {
   lines?: Lines
   /** 原文的表头是粗体（`head=bold`）；不写就不加粗 */
   bold?: boolean
+  /** 正文里哪几行下面另有一条贯穿的横线（`rules=5,9-11`，行号与 merge 相同）；表头下面和表尾的线本来就有，不用写 */
+  rules?: number[]
 }
 
 const LINE = /\n?[ \t]*<!--[ \t]*table:[ \t]*([^\n]*?)[ \t]*-->[ \t]*(?=\n|$)/
@@ -38,15 +40,30 @@ export function parseLayout(body: string): TableLayout {
   }
   const header = Number(/\bheader\s*=\s*(\d{1,2})/i.exec(body)?.[1] ?? 1)
   const lines = /\blines\s*=\s*(grid|cols)\b/i.exec(body)?.[1].toLowerCase() as Lines | undefined
-  return { header: Math.max(1, header), merges, ...(lines && { lines }), ...(/\bhead\s*=\s*bold\b/i.test(body) && { bold: true }) }
+  const rules = parseRules(/\brules\s*=\s*(\d[\d,-]*)/i.exec(body)?.[1] ?? '')
+  return { header: Math.max(1, header), merges, ...(lines && { lines }), ...(/\bhead\s*=\s*bold\b/i.test(body) && { bold: true }), ...(rules.length && { rules }) }
 }
 
-export const layoutComment = ({ header, merges, lines, bold }: TableLayout): string => {
+/** 「5,9-11」→ [5, 9, 10, 11] */
+function parseRules(s: string): number[] {
+  const out = new Set<number>()
+  for (const m of s.matchAll(/(\d{1,3})(?:-(\d{1,3}))?/g)) for (let n = Number(m[1]); n <= Number(m[2] ?? m[1]); n++) if (n) out.add(n)
+  return [...out].sort((a, b) => a - b)
+}
+/** 连续三行以上写成一段：[5, 9, 10, 11] → 「5,9-11」 */
+function rulesText(rules: number[]): string {
+  const runs: number[][] = []
+  for (const n of [...new Set(rules)].sort((a, b) => a - b)) runs.at(-1)?.at(-1) === n - 1 ? runs.at(-1)!.push(n) : runs.push([n])
+  return runs.map((r) => (r.length > 2 ? `${r[0]}-${r.at(-1)}` : r.join(','))).join(',')
+}
+
+export const layoutComment = ({ header, merges, lines, bold, rules }: TableLayout): string => {
   const parts = [
     ...(header > 1 ? [`header=${header}`] : []),
     ...(merges.length ? ['merge=' + [...merges].sort((a, b) => a.r - b.r || a.c - b.c).map((m) => `${columnName(m.c)}${m.r + 1}:${columnName(m.c + m.cols - 1)}${m.r + m.rows}`).join(',')] : []),
     ...(lines ? [`lines=${lines}`] : []),
-    ...(bold ? ['head=bold'] : [])
+    ...(bold ? ['head=bold'] : []),
+    ...(rules?.length ? ['rules=' + rulesText(rules)] : [])
   ]
   return parts.length ? `<!-- table: ${parts.join(' ')} -->` : ''
 }
@@ -80,15 +97,17 @@ export const copyLayout = (from: string, to: string): string => {
  * 能用的合并：不越界、互不重叠、不跨表头与正文，而且被盖住的格子必须是空的。
  * 写错了宁可不合并，也不能让哪一格的内容消失。
  */
-export function usableMerges(layout: TableLayout, height: number, width: number, blank: (r: number, c: number) => boolean): Merge[] {
+export function usableMerges(layout: TableLayout, height: number, width: number, blank: (r: number, c: number) => boolean, refused?: (m: Merge, why: string) => void): Merge[] {
   const taken = new Set<number>()
   return layout.merges.filter((m) => {
-    if (m.r + m.rows > height || m.c + m.cols > width) return false
-    if (m.r < layout.header && m.r + m.rows > layout.header) return false
+    const no = (why: string) => (refused?.(m, why), false)
+    if (m.r + m.rows > height || m.c + m.cols > width) return no(`超出了表格（共 ${height} 行、${width} 列）`)
+    if (m.r < layout.header && m.r + m.rows > layout.header) return no(`跨了表头和正文（表头是前 ${layout.header} 行）`)
     const cells: number[] = []
     for (let r = m.r; r < m.r + m.rows; r++)
       for (let c = m.c; c < m.c + m.cols; c++) {
-        if (taken.has(r * width + c) || ((r !== m.r || c !== m.c) && !blank(r, c))) return false
+        if (taken.has(r * width + c)) return no('和别的合并重叠')
+        if ((r !== m.r || c !== m.c) && !blank(r, c)) return no(`被盖住的 ${columnName(c)}${r + 1} 里还有内容，应当留空`)
         cells.push(r * width + c)
       }
     cells.forEach((k) => taken.add(k))
@@ -209,6 +228,23 @@ export function annotateTable(block: string): string {
   return layout ? setLayout(block, layout) : block
 }
 
+/** 一张管道表的版式哪里写得不对：这些地方显示时会被忽略，看不出报错。没问题返回空数组。 */
+export function layoutProblems(block: string): string[] {
+  const grid = pipeGrid(block)
+  if (!grid) return []
+  const [height, width] = [grid.length, grid[0].length]
+  const out: string[] = []
+  const rows = stripLayout(block).split('\n').filter((l) => l.includes('|') && !DELIMITER.test(l)).map((l) => rowCells(l).length)
+  rows.forEach((n, i) => { if (n > width) out.push(`第 ${i + 1} 行有 ${n} 格，第 1 行只有 ${width} 格，多出来的不会显示`) })
+  const layout = layoutOf(block)
+  if (!layout) return out
+  if (layout.header >= height) out.push(`header=${layout.header}，可整张表只有 ${height} 行`)
+  usableMerges(layout, height, width, (r, c) => !grid[r][c], (m, why) => out.push(`合并 ${columnName(m.c)}${m.r + 1}:${columnName(m.c + m.cols - 1)}${m.r + m.rows} 无效：${why}`))
+  const far = layout.rules?.filter((n) => n >= height) ?? []
+  if (far.length) out.push(`rules 里的第 ${far.join('、')} 行下面没有别的行（共 ${height} 行，表尾的线不用写）`)
+  return out
+}
+
 /** 第 r 行第 c 列所在的合并；没有合并就是它自己。 */
 export const mergeAt = (layout: TableLayout | null, r: number, c: number): Merge =>
   layout?.merges.find((m) => r >= m.r && r < m.r + m.rows && c >= m.c && c < m.c + m.cols) ?? { r, c, rows: 1, cols: 1 }
@@ -244,8 +280,8 @@ export function mergeCells(block: string, r: number, c: number, dr: 0 | 1 | numb
   return out
 }
 
-/** 换画线的方式（null 为三线表）、表头加不加粗；没提到的照旧。 */
-export function setLooks(block: string, looks: { lines?: Lines | null; bold?: boolean }): string {
+/** 换画线的方式（null 为三线表）、表头加不加粗、正文里的横线；没提到的照旧。 */
+export function setLooks(block: string, looks: { lines?: Lines | null; bold?: boolean; rules?: number[] }): string {
   const now = shownLayout(block) ?? { header: 1, merges: [] }
   return setLayout(block, { ...now, ...looks, lines: looks.lines === undefined ? now.lines : (looks.lines ?? undefined) })
 }

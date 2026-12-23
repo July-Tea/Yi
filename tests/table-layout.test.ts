@@ -4,7 +4,7 @@ import remarkParse from 'remark-parse'
 import remarkGfm from 'remark-gfm'
 import remarkRehype from 'remark-rehype'
 import type { Element, Root } from 'hast'
-import { annotateTable, copyLayout, layoutComment, layoutOf, mergeCells, parseLayout, pipeGrid, setLayout, splitCell, setLooks, stripLayout, usableMerges, shownLayout, inferLayout, alignHeader, isNumeric } from '../src/shared/table-layout'
+import { annotateTable, copyLayout, layoutProblems, layoutComment, layoutOf, mergeCells, parseLayout, pipeGrid, setLayout, splitCell, setLooks, stripLayout, usableMerges, shownLayout, inferLayout, alignHeader, isNumeric } from '../src/shared/table-layout'
 import { cellMath, rehypeTables, remarkTableLayout } from '../src/renderer/src/lib/tables'
 import { cleanExtractionMarkup } from '../src/main/markup'
 import { buildRows, hashOf } from '../src/main/pairing'
@@ -161,5 +161,24 @@ describe('错位的上层标签', () => {
   it('没错位、标签数对不上的：不动', () => {
     expect(alignHeader([['', 'ADP', '', 'CPS', '', 'ACS', ''], ...grid.slice(1)])).toBeNull()
     expect(alignHeader([['', 'ADP', '', '', 'CPS', '', ''], ...grid.slice(1)])).toBeNull()
+  })
+})
+
+describe('正文横线与版式校验', () => {
+  const t = '| A | B |\n|---|---|\n| a |  |\n| b | 2 |\n| c | 3 |'
+  it('rules 能写范围，写回去时连续三行以上才缩写', () => {
+    expect(parseLayout('rules=5,9-11 head=bold')).toEqual({ header: 1, merges: [], bold: true, rules: [5, 9, 10, 11] })
+    expect(layoutComment({ header: 1, merges: [], rules: [11, 9, 10, 5] })).toBe('<!-- table: rules=5,9-11 -->')
+    expect(layoutComment({ header: 1, merges: [], rules: [2, 3] })).toBe('<!-- table: rules=2,3 -->')
+  })
+  it('写错的说得出原因，写对的不报', () => {
+    const at = (s: string) => layoutProblems(setLayout(t, parseLayout(s))).join('；')
+    expect(at('merge=A2:B2 rules=2')).toBe('')
+    expect(at('merge=A3:B3')).toContain('B3 里还有内容')
+    expect(at('merge=A1:A2')).toContain('跨了表头和正文')
+    expect(at('merge=A9:B9')).toContain('超出了表格')
+    expect(at('header=9')).toContain('只有 4 行')
+    expect(at('rules=4')).toContain('没有别的行')
+    expect(layoutProblems(t + '\n| d | 4 | 5 |').join()).toContain('第 5 行有 3 格')
   })
 })

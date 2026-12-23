@@ -125,10 +125,11 @@ vi.mock('../src/main/pdfpages', () => ({
   PdfPages: {
     open: async () => {
       if (h.state.pagesFail) throw new Error('渲染器不可用')
-      return { pages: h.state.pages, close: async () => {} }
+      return { pages: h.state.pages, text: async () => '', close: async () => {} }
     }
   }
 }))
+vi.mock('../src/main/render', () => ({ RenderPage: class { async close() {} } }))
 vi.mock('../src/main/llm', () => ({ Llm: class {}, configured: () => true }))
 vi.mock('../src/main/title', () => ({ extractCard: async (_m: string, _l: unknown, stem: string) => ({ title: 'T ' + stem, paper: { authors: [] } }) }))
 vi.mock('../src/main/filing', () => ({ chooseFolder: async () => null }))

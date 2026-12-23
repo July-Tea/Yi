@@ -183,20 +183,9 @@ export async function runReviewWorkflow(input: RunInput, root: string, raw: stri
   if (input.readable.includes('raw.md')) await writeFile(join(cwd, 'raw.md'), raw, { flag: 'wx' }).catch((error: NodeJS.ErrnoException) => {
     if (error.code !== 'EEXIST') throw error
   })
-  const { gate, formatProblems } = await import('./check')
-  const verify = async () => {
-    const candidate = await readFile(draft, 'utf8')
-    const issues = gate(before, candidate, raw)
-    if (input.editable === 'full.md') issues.push(...formatProblems(candidate, raw))
-    return issues.length ? issues.join('\n') : undefined
-  }
-  const tools = [...input.tools.filter((tool) => tool.name !== 'check'), ...(input.layout ? layoutTools(draft) : [])]
-  tools.push({ name: 'check', label: '校验候选稿', description: '校验当前候选稿中的正文保全和格式。可作为验收证据。',
-    parameters: { type: 'object', properties: {} }, execute: async () => {
-      const issue = await verify()
-      return { content: [{ type: 'text', text: issue ?? '通过' }], details: {}, isError: !!issue }
-    } })
-  const result = await runWorkflow({ ...input, cwd, tools, verify, store: join(cwd, 'session.sqlite'), mode: 'both', objective: input.prompt,
+  const verify = async () => input.problems?.(await readFile(draft, 'utf8')).join('\n') || undefined
+  const tools = [...input.tools, ...(input.layout ? layoutTools(draft) : []), ...(input.toolsFor?.(draft) ?? [])]
+  const result = await runWorkflow({ ...input, cwd, tools, verify, store: join(cwd, 'session.sqlite'), mode: input.light ? 'goal' : 'both', objective: input.prompt,
     onEvent: (event) => {
       if (event.type === 'turn_start') input.onStep?.()
       if (event.type === 'tool_start') input.onStep?.(event.name, event.args)

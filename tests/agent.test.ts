@@ -6,7 +6,7 @@ import { vi } from 'vitest'
 
 vi.mock('../src/main/log', () => ({ logger: () => ({ info() {}, warn() {}, error() {}, debug() {} }) }))
 
-import { formatProblems, gate, splitParts } from '../src/main/agent/check'
+import { checkReply, formatProblems, gate, splitParts } from '../src/main/agent/check'
 import { describeStep, resumeSegments, reviewWithAgents } from '../src/main/agent/review'
 import type { Runner, RunInput } from '../src/main/agent/run'
 
@@ -114,7 +114,7 @@ describe('reviewWithAgents', () => {
       run: async (input) => {
         if (input.editable !== 'full.md') return { turns: 1, toolCalls: {} }
         const call = async (name: string, params: object) => {
-          const r = await input.tools.find((t) => t.name === name)!.execute('1', params as never)
+          const r = await [...input.tools, ...(input.toolsFor?.(join(input.cwd, input.editable)) ?? [])].find((t) => t.name === name)!.execute('1', params as never)
           const c = r.content[0]
           seen.push(c.type === 'text' ? c.text : c.mimeType)
         }
@@ -197,4 +197,17 @@ describe('公式里夹说明文字', () => {
 it('proseInMath：underbrace 下的短标签不算说明文字', async () => {
   const { proseInMath } = await import('../src/main/agent/check')
   expect(proseInMath('$$\na = \\underbrace{b}_{\\text{type-specific shifter}} + \\underbrace{c}_{\\text{firm-specific scale term}}.\n$$')).toEqual([])
+})
+
+describe('表格版式只提醒', () => {
+  const bad = '> Table 1. X\n\n| A | B |\n|---|---|\n| a | 1 |\n<!-- table: merge=A2:B2 -->'
+  it('check 里说清楚是哪张表、错在哪，但不算未通过，也不进 formatProblems', () => {
+    expect(checkReply([], bad)).toMatch(/^通过[\s\S]*Table 1\. X[\s\S]*A2:B2 无效/)
+    expect(checkReply([], bad.replace(' merge=A2:B2', ' head=bold'))).toBe('通过')
+    expect(checkReply([], bad.replace('\n<!--', '\n\n<!--'))).toContain('没有紧跟在表格后面')
+    expect(formatProblems(bad, bad).join()).not.toContain('合并')
+  })
+  it('版式注释里的行号不算编出来的数字', () => {
+    expect(gate(bad, bad.replace('merge=A2:B2', 'rules=12,37'), bad)).toEqual([])
+  })
 })

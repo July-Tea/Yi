@@ -23,13 +23,21 @@
 - 笔记是和论文并排的一页（`note-page.tsx`，传送到 App 的 `[data-note-box]`），不在右侧面板里；它用「研究」那个 Agent，写笔记不经采纳，靠撤销和历史版本兜底。AI 正在写的只作草稿显示（`note-draft`），写完才落盘。里面的按键、选区不归论文（`documentOwnsKeys`）。在笔记页说话时把眼前的笔记连同光标、选区一起给它（`describeNote`）；改哪一处由 `placeEdit` 算，草稿显示和落盘共用。
 - 会整段换掉文字的操作（重新翻译、采纳改动、复核），动手前先用 `src/shared/covered.ts` 算出划在上面的批注和手动改过的译文，经 `confirmCover` 问一声；新加这类操作时也要接上。
 - 目录在正文左侧（短横线、浮层、固定栏都是），评论卡片在右侧。笔记页用同一个 `Outline`，有标题才出现，固定与否单独记。
-- 合并单元格写在 Markdown 表格下一行的注释里（`<!-- table: header=2 merge=A1:A2 lines=grid -->`，`lines` 还可以是 `cols`，表头粗体写 `head=bold`，格式见 `src/shared/table-layout.ts`），表格本身保持原生管道表。改动表格的代码要让注释跟着走。
+- 合并单元格写在 Markdown 表格下一行的注释里（`<!-- table: header=2 merge=A1:A2 lines=grid -->`，`lines` 还可以是 `cols`，表头粗体写 `head=bold`，正文里的分组横线写 `rules=5,9-11`，格式见 `src/shared/table-layout.ts`），表格本身保持原生管道表。改动表格的代码要让注释跟着走。
 - 并排与图片大小（`src/shared/columns.ts`）：`<!-- columns: 1 1 -->`、`<!-- column -->`、`<!-- /columns -->` 各自成一段，图片下一行写 `<!-- image: width=60% -->`。没配成套的标记当它不存在。改段落先后、增删段落的代码要用这里的函数，删完用 `tidyColumns` 收拾；编辑页、翻译页不显示标记（`group-mark.tsx`），段号跳过它们，但 `blocks` 的下标仍包含标记。
 - 预览里排版面在 `arrange-layer.tsx`：拖动途中只改样式，松手才改稿子，和编辑页共用一份撤销历史（带 `layout` 的步骤在预览里也能撤）。预览的正文不再都是 `.reading` 的直接子元素，按段取用 `place.ts` 的 `PIECE`。
 - Agent 排版只用 `layout-tools.ts` 的三个工具，标记由程序写；复核有自己的工作副本，工具要绑到那一份（`RunInput.layout`）。原页上哪些图表并排由 `src/main/abreast.ts` 判断，不调用模型，只当线索，双栏页面不算。
 - 误认成表格的图：判断在 `src/shared/charts.ts`，「修改」里的「换回原图」走 `src/main/refigure.ts`，不调用模型，结果同样要用户采纳，放弃时删掉截图。
 - 找疑似断段（`src/main/breaks.ts`，工具 `find_breaks`，只给「修改」）不调用模型、不改稿子，只列线索；能确定的在转换时已由 `stitch.ts` 自动接好。宁可多列，由 Agent 对照原页判断。
-- 表格对照原页（`src/main/table-check.ts`）不调用模型，只列疑问，不自动改稿子；宁可漏报不误报。
+- 表格对照原页（`src/main/table-check.ts`）不调用模型。字词和数字（`checkTables`）只列疑问，不自动改稿子，宁可漏报不误报；画线、分组横线和表头粗体（`markLooks`）以原页量出来的为准，整理后、复核前后各量一遍，直接覆盖稿子里的写法，手动调过的也不例外。量不出来不等于没有：扫描件、浅色的线、对不上的行保持原样。
+- 复核分三步（`src/main/agent/review.ts`）：分段 Agent 各管一段；每张表一个 Agent 单独核对（`TABLE_SYSTEM`）；总控（`full.md`，界面上叫「终审」）看全局，小处自己改，整块的用 `dispatch` 派人改（`src/main/agent/dispatch.ts`）。同一段永远只有一个 Agent 在改：范围重叠的由程序合成一件，改完按原文放回，对不上就不放。单表和派出去的没做成不算复核未完成，总控兜着。
+- 单表核对的依据（`src/main/table-diff.ts`）：另一次模型调用只看原页截图盲抄一份（`COPY_SYSTEM`，绝不能把稿子给它），程序逐格比对，PDF 文字层当第三方；到最后文字层仍支持抄录的，留成疑问给用户。
+- 反向查漏（`src/main/coverage.ts`）：把 PDF 文字层往稿子里找，找不到的当线索。不调用模型，会列出图里的字和版权声明，由 Agent 判断；扫描件查不了。
+- 成品截图（`src/main/render.ts`、`src/renderer/review.html`）用的就是预览的 `Markdown` 组件和样式，改预览样式不用另改它。给 Agent 看图的工具在 `src/main/agent/look.ts`。
+- 护栏（`gate`、`localGate`）的 `witness` 是 PDF 文字层加盲抄：照原页改对的字词数字要在这里查得到，否则会被当成编造、整份退回。
+- 复核全部跑成后删掉 `.pi-review`，不然下次「重新复核」会直接拿旧结果。抄录走 `.ai-cache`，断开后不重抄。
+- 改了复核的提示词或流程，用 `tests/live-score.test.ts` 拿人工核对过的标准答案打分，前后对比。
+- 终审附有全文的表格清单（`describeTables`），逐张对照。版式写错（合并越界、盖住内容等，`layoutProblems`）只在 `check` 里提醒，不要放进 `formatProblems` 或 `verify`：那里不通过会让整份复核作废。
 - 预览里屏幕外的段落不排版（`content-visibility`），量文字位置前先滚过去。
 - 编辑页、原文页先渲染看得见的段落，其余分批补上（`use-gradual.ts`）；整篇预览在后台线程里提前解析（`markdown-worker.ts`）。`markdown-tree.ts` 两边共用，里面不能碰 `document`。
 

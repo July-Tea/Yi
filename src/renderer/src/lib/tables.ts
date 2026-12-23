@@ -122,6 +122,8 @@ function layoutTable(table: Element, first: number): number {
   // 只有第一格有字的行是分组名：允许伸进右边的空格子，不把第一列撑宽
   if (width > 2) texts.forEach((r, i) => { if (i >= header && r[0] && r.length > 1 && r.every((_, c) => c === 0 || blank(i, c))) addClass(rows[i], 'yi-group') })
 
+  for (const n of looks?.rules ?? []) if (n > header && n < rows.length) addClass(rows[n - 1], 'yi-rule')
+
   for (const m of usableMerges(layout, rows.length, width, blank)) {
     const cell = grid[m.r][m.c]
     if (!cell) continue

@@ -5,14 +5,19 @@
 import { MODEL_ERROR, reasonOf } from '../reason'
 import { mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
+import type { PdfRect } from '@shared/pdf-location'
 import type { AgentActivity, ReviewQuestion } from '@shared/types'
 import type { ModelConf } from '../llm'
 import { logger } from '../log'
 import { splitParagraphs } from '@shared/paragraphs'
 import { mergeQuestions } from '@shared/questions'
 import { tokens } from '../verify'
-import { formatProblems, gate, splitParts } from './check'
-import { FINAL_GOAL, FINAL_SYSTEM, PART_SYSTEM } from './prompt'
+import { compareTable, describeDiffs, findTable, tableQuestions, type TableEvidence } from '../table-diff'
+import { describeMissing, type Missing } from '../coverage'
+import { checkReply, formatProblems, gate, localGate, splitParts } from './check'
+import { dispatchTool, tableRange, swapRange, type Fix } from './dispatch'
+import { FINAL_GOAL, FINAL_SYSTEM, FIX_SYSTEM, PART_SYSTEM, TABLE_SYSTEM } from './prompt'
+import { imagesReply, originalTool, renderTool, type Render } from './look'
 import type { AgentTool, Runner } from './run'
 
 const log = logger('agent')
@@ -22,6 +27,8 @@ export interface PageSource {
   text(n: number): Promise<string>
   /** data:image/...;base64,… */
   image(n: number, width?: number): Promise<string>
+  /** 截一块放大看；data URL，整块空白时是 null */
+  photo?(n: number, rect: PdfRect): Promise<string | null>
   /** 用到时才打开的 PDF：先等它开好，pages 才有数 */
   ready?(): Promise<unknown>
 }
@@ -37,8 +44,16 @@ export interface ReviewOptions {
   concurrency?: number
   /** 用户偏好（已拼好的提示词片段），追加在各 Agent 的系统提示词后 */
   preferences?: string
-  /** 终审前看一遍版面：哪些图表在原页上是并排的，返回附在任务后面的话 */
+  /** 终审前看一遍版面：有哪些表格、哪些图表在原页上是并排的，返回附在任务后面的话 */
   layoutHints?: (markdown: string) => Promise<string>
+  /** 把 Markdown 照预览的样子排出来，给 Agent 看成品 */
+  render?: Render
+  /** 每张表的依据：在原页哪里、独立抄录的一份 */
+  tables?: (markdown: string) => Promise<TableEvidence[]>
+  /** 反向查漏：原页上有、稿子里找不到的文字 */
+  missing?: (markdown: string) => Missing[]
+  /** PDF 文字层全文：照原页改对的字词和数字，在这里查得到就不算编造 */
+  witness?: string
   /** 上次没跑成的部分；给了就只补跑它们，再终审全篇 */
   resume?: Pending
   /** 临时错误的重试间隔（测试里调小） */
@@ -175,7 +190,22 @@ export function pageTools(pdf: PageSource, cache: Map<number, Promise<string>>):
         if (!m) throw new Error('页面图片渲染失败')
         return { content: [{ type: 'image' as const, data: m[2], mimeType: m[1] }], details: {} }
       }
-    }
+    },
+    ...(pdf.photo ? [{
+      name: 'zoom_page',
+      label: '放大原页',
+      description: '把 PDF 某一页的一块放大了看，用来看清小字、上下标、细线。x、y、width、height 都是占整页的比例（0–1），左上角是 0,0。',
+      parameters: { type: 'object', properties: { n: { type: 'integer' }, x: { type: 'number' }, y: { type: 'number' }, width: { type: 'number' }, height: { type: 'number' } }, required: ['n', 'x', 'y', 'width', 'height'] },
+      execute: async (_id: string, params: unknown) => {
+        const p = params as Record<'n' | 'x' | 'y' | 'width' | 'height', number>
+        await pdf.ready?.()
+        if (!Number.isInteger(p.n) || p.n < 1 || p.n > pdf.pages) throw new Error(`页码应在 1–${pdf.pages}`)
+        const [x, y] = [Math.min(0.98, Math.max(0, Number(p.x) || 0)), Math.min(0.98, Math.max(0, Number(p.y) || 0))]
+        const rect = { x, y, w: Math.min(1 - x, Math.max(0.02, Number(p.width) || 1)), h: Math.min(1 - y, Math.max(0.02, Number(p.height) || 1)) }
+        const shot = await pdf.photo!(p.n, rect)
+        return shot ? imagesReply([shot]) : text('这一块是空白的。')
+      }
+    } as AgentTool] : [])
   ]
 }
 
@@ -187,6 +217,10 @@ export function describeStep(tool?: string, args?: unknown): string {
   if (tool === 'find_page') return '查找对应页码'
   if (tool === 'view_page') return `查看第 ${a.n} 页`
   if (tool === 'check') return '自检'
+  if (tool === 'zoom_page') return `放大第 ${a.n} 页`
+  if (tool === 'view_original') return '看原页上的表格'
+  if (tool === 'view_render') return '看排出来的样子'
+  if (tool === 'dispatch') return '派人修改'
   if (tool === 'find_figure') return '在 PDF 里找图'
   if (tool === 'capture_figure') return '从 PDF 截图'
   if (tool === 'find_breaks') return '找疑似断段'
@@ -200,17 +234,34 @@ export function describeStep(tool?: string, args?: unknown): string {
   return '思考中'
 }
 
-function checkTool(file: string, problems: (current: string) => string[]): AgentTool {
+function checkTool(file: string, problems: (current: string) => string[], remind?: (current: string) => string[]): AgentTool {
   return {
     name: 'check',
     label: '校验',
-    description: '检查当前文件还有哪些问题',
+    description: '检查当前文件还有哪些问题：正文保全、格式、表格版式，以及和原页比对出来的疑点。可作为验收证据。',
     parameters: { type: 'object', properties: {} },
     execute: async () => {
-      const list = problems(await readFile(file, 'utf8'))
-      return text(list.length ? `未通过：\n- ${list.join('\n- ')}` : '通过')
+      const current = await readFile(file, 'utf8')
+      const list = problems(current)
+      return { ...text(checkReply(list, current, remind?.(current))), isError: !!list.length } as ReturnType<typeof text>
     }
   }
+}
+
+const listed = (lead: string, list: string[]) => (list.length ? `\n\n${lead}\n${list.map((x) => '- ' + x).join('\n')}` : '')
+
+/** 缺的内容该归哪一段管：看它前面那一段落在谁那里。 */
+function holesIn(markdown: string, part: string, holes: Missing[]): Missing[] {
+  if (!holes.length) return []
+  const all = splitParagraphs(markdown)
+  const own = new Set(splitParagraphs(part))
+  return holes.filter((h) => own.has(all[Math.max(0, h.after)]))
+}
+/** 说的是哪张表 */
+const titleOf = (blocks: string[], at: number) => {
+  const own = tableRange(blocks, at)
+  const caption = blocks.slice(own[0], own[1] + 1).find((b) => b.startsWith('>'))
+  return (caption ?? blocks[at]).replace(/^[>*_#|\s]+/, '').split('\n')[0].replace(/[*_]+/g, '').slice(0, 40)
 }
 
 export async function reviewWithAgents(markdown: string, opt: ReviewOptions): Promise<{ markdown: string; agents: AgentStat[]; pending: Pending | null; questions: ReviewQuestion[] }> {
@@ -226,22 +277,43 @@ export async function reviewWithAgents(markdown: string, opt: ReviewOptions): Pr
   await writeFile(join(workdir, 'raw.md'), raw, 'utf8')
   const tools = pageTools(opt.pdf, new Map())
   const agents: AgentStat[] = []
-  let hints = ''
-  const total = targets.length + 1
+  const witness = opt.witness ?? ''
+  let total = targets.length + 1
   let done = 0
   const activity: AgentActivity[] = []
   const report = () => opt.onProgress?.(done, total, activity.map((a) => ({ ...a })))
   report()
 
-  const work = async (name: string, system: string, before: string, problems: (current: string) => string[], extra: { readable: string[]; maxTurns: number }): Promise<string> => {
+  interface Task {
+    /** 工作副本的文件名 */
+    name: string
+    /** 界面上叫什么 */
+    label: string
+    system: string
+    prompt: string
+    before: string
+    problems: (current: string) => string[]
+    /** 做完能不能收；不给就用 problems */
+    refuse?: (after: string) => string[]
+    remind?: (current: string) => string[]
+    readable?: string[]
+    maxTurns: number
+    layout?: boolean
+    light?: boolean
+    /** 没跑成也不算整次复核没完成：后面还有总控兜着 */
+    spare?: boolean
+    toolsFor?: (file: string) => AgentTool[]
+  }
+  const work = async (task: Task): Promise<{ text: string; stat: AgentStat; reply: string }> => {
+    const { name, before, problems } = task
     const file = join(workdir, name)
-    await writeFile(file, before, 'utf8')
-    const live: AgentActivity = { name: name === 'full.md' ? '终审' : `第 ${Number(/\d+/.exec(name)![0])} 部分`, doing: '思考中' }
+    const live: AgentActivity = { name: task.label, doing: '思考中' }
     activity.push(live)
     report()
     const t = Date.now()
     let stat: AgentStat
     let out = before
+    let reply = ''
     let asked: ReviewQuestion[] = []
     for (let attempt = 0; ; attempt++) {
       // 每次都从改前版本开始
@@ -250,14 +322,17 @@ export async function reviewWithAgents(markdown: string, opt: ReviewOptions): Pr
       try {
         const r = await opt.run({
           conf: opt.conf,
-          system: system + (opt.preferences ?? ''),
-          prompt: name === 'full.md' ? FINAL_GOAL + hints : `请复核 ${name}。`,
-          layout: name === 'full.md',
+          system: task.system + (opt.preferences ?? ''),
+          prompt: task.prompt,
+          layout: task.layout,
+          light: task.light,
+          problems,
           cwd: workdir,
-          readable: [name, ...extra.readable],
+          readable: [name, ...(task.readable ?? [])],
           editable: name,
-          tools: [...tools, checkTool(file, problems), uncertainTool(asked)],
-          maxTurns: extra.maxTurns,
+          tools: [...tools, uncertainTool(asked)],
+          toolsFor: (draft) => [checkTool(draft, problems, task.remind), ...(opt.render ? [renderTool(draft, opt.render)] : []), ...(task.toolsFor?.(draft) ?? [])],
+          maxTurns: task.maxTurns,
           timeoutMs: 15 * 60_000,
           signal,
           onStep: (tool, args) => {
@@ -265,16 +340,17 @@ export async function reviewWithAgents(markdown: string, opt: ReviewOptions): Pr
             report()
           }
         })
+        reply = r.reply ?? ''
         let after = await readFile(file, 'utf8')
         // 分段文件末尾的空行是拼接需要的。
         const tail = /\n*$/.exec(before)![0]
         after = after.replace(/\n*$/, '') + tail
-        const lost = gate(before, after, raw)
-        const worse = formatProblems(after, raw).length > formatProblems(before, raw).length
+        const lost = (task.refuse ?? problems)(after)
         const failed = (opt.strictCompletion && !!r.stopped) || r.stopped === '超时' || !!r.stopped?.startsWith(MODEL_ERROR)
-        const accepted = !failed && !lost.length && !(name === 'full.md' && worse)
+        const accepted = !failed && !lost.length
         if (accepted) out = after
         stat = { name, turns: r.turns, toolCalls: r.toolCalls, accepted, stopped: r.stopped, ...(failed ? { failed } : accepted ? {} : { rejected: lost.length || 1 }) }
+        if (!failed && lost.length) reply = `改动没有采用：${lost.join('；')}`
       } catch (e) {
         if (signal.aborted) throw e
         stat = { name, turns: 0, toolCalls: {}, accepted: false, failed: true, stopped: reasonOf(e) }
@@ -287,31 +363,100 @@ export async function reviewWithAgents(markdown: string, opt: ReviewOptions): Pr
       await sleep(delays[attempt], signal)
     }
     if (!stat.failed) questions.push(asked)
-    agents.push(stat)
     log.info(`${name}：${stat.turns} 轮，工具 ${JSON.stringify(stat.toolCalls)}，${stat.failed ? '失败' : stat.accepted ? '采纳' : '退回'}${stat.stopped ? '，' + stat.stopped : ''}，${Date.now() - t}ms`)
     done++
-    Object.assign(live, { done: true, failed: stat.failed, doing: stat.failed ? `保留原稿，${stat.stopped}` : !stat.accepted ? '未采纳，保留原稿' : stat.toolCalls.edit ? `完成，改了 ${stat.toolCalls.edit} 次` : '完成，无需修改' })
+    Object.assign(live, { done: true, failed: stat.failed, doing: stat.failed ? `保留原稿，${stat.stopped}` : !stat.accepted ? '未采纳，保留原稿' : stat.toolCalls.edit || out !== before ? `完成，改了 ${stat.toolCalls.edit || 1} 次` : '完成，无需修改' })
     report()
-    return out
+    if (task.spare) delete stat.failed
+    agents.push(stat)
+    return { text: out, stat, reply }
+  }
+  /** 一样一样并行做，最多几个同时 */
+  const each = async <T>(list: T[], job: (item: T, i: number) => Promise<void>) => {
+    let next = 0
+    await Promise.all(Array.from({ length: Math.min(opt.concurrency ?? 3, list.length) }, async () => { while (next < list.length) { const i = next++; await job(list[i], i) } }))
   }
 
+  // 一、分段：各管一段，逐页对照
   const results = segments.map((s) => s.text)
-  let next = 0
-  const lane = async () => {
-    while (next < targets.length) {
-      const i = targets[next++]
-      const { text: part, n } = segments[i]
-      const name = `part-${String(n).padStart(2, '0')}.md`
-      results[i] = await work(name, PART_SYSTEM, part, (current) => gate(part, current, raw), { readable: [], maxTurns: 20 })
-      if (agents.find((a) => a.name === name)?.failed) unfinished.push({ n: n!, text: part })
-    }
-  }
-  await Promise.all(Array.from({ length: Math.min(opt.concurrency ?? 3, targets.length) }, lane))
-
-  const joined = results.join('')
-  hints = (await opt.layoutHints?.(joined).catch(() => '')) ?? ''
+  const holes = opt.missing?.(markdown) ?? []
+  await each(targets, async (i) => {
+    const { text: part, n } = segments[i]
+    const mine = holesIn(markdown, part, holes)
+    const { text: after, stat } = await work({
+      name: `part-${String(n).padStart(2, '0')}.md`, label: `第 ${n} 部分`, system: PART_SYSTEM, before: part, maxTurns: 20,
+      prompt: `请复核 part-${String(n).padStart(2, '0')}.md。` + listed('程序把原页的文字往回找，这一段附近有这些没找到。逐条看原页：是正文就照原页补到该在的位置；是页眉页脚、图里的字这类就不管：', describeMissing(mine)),
+      problems: (current) => gate(part, current, raw, witness)
+    })
+    results[i] = after
+    if (stat.failed) unfinished.push({ n: n!, text: part })
+  })
+  let joined = results.join('')
   signal.throwIfAborted()
-  const final = await work('full.md', FINAL_SYSTEM, joined, (current) => [...gate(joined, current, raw), ...formatProblems(current, raw)], { readable: ['raw.md'], maxTurns: 40 })
+
+  // 二、单表：每张表单独核对，原图、抄录、成品三样对着看
+  const evidence = (await opt.tables?.(joined).catch((e) => { if (signal.aborted) throw e; log.warn(`表格依据没准备好：${reasonOf(e)}`); return [] })) ?? []
+  const paper = () => [witness, ...evidence.flatMap((e) => (e.blind ? [e.blind.grid.flat().join(' ')] : []))].join('\n')
+  const seen = paper()
+  const doubts = (current: string, list: TableEvidence[] = evidence) => {
+    const blocks = splitParagraphs(current)
+    return list.flatMap((e) => { const at = findTable(blocks, e); return at < 0 ? [] : describeDiffs(compareTable(blocks[at], e)).map((d) => `${titleOf(blocks, at)}：${d}`) })
+  }
+  total += evidence.length
+  report()
+  await each(evidence, async (e, k) => {
+    const blocks = splitParagraphs(joined)
+    const at = findTable(blocks, e)
+    if (at < 0) { done++; return report() }
+    const range = tableRange(blocks, at)
+    const before = blocks.slice(range[0], range[1] + 1).join('\n\n') + '\n'
+    const rest = [...blocks.slice(0, range[0]), ...blocks.slice(range[1] + 1)].join('\n\n')
+    const refuse = (current: string) => localGate(before, current, { raw, witness: seen, elsewhere: rest })
+    const name = `table-${String(k + 1).padStart(2, '0')}.md`
+    const { text: after } = await work({
+      name, label: `表格 ${k + 1}`, system: TABLE_SYSTEM, before, maxTurns: 30, light: true, spare: true,
+      prompt: `请核对 ${name} 里的表格，它在原页第 ${e.spots.map((s) => s.page).join('、')} 页。` + (e.blind ? listed('另有人没看稿子、只看原页截图抄了一份，和稿子不一致的地方：', describeDiffs(compareTable(blocks[at], e))) || '\n\n另有人只看原页截图抄了一份，和稿子一致。' : ''),
+      problems: refuse, remind: (current) => doubts(current, [e]),
+      toolsFor: () => (opt.pdf.photo ? [originalTool(e.spots, opt.pdf.photo.bind(opt.pdf))] : [])
+    })
+    if (after !== before) joined = swapRange(joined, before, after) ?? joined
+  })
+  signal.throwIfAborted()
+
+  // 三、总控：看全局，小处自己改，整块的派人改
+  const hints = ((await opt.layoutHints?.(joined).catch(() => '')) ?? '') +
+    listed('单表核对之后，这些格子仍和独立抄录的不一致，定夺一下：', doubts(joined)) +
+    listed('程序把原页的文字往回找，稿子里没找到这些。逐条看原页，是正文就补上，是版面噪声或图里的字就不管：', describeMissing(opt.missing?.(joined) ?? []))
+  const start = joined
+  const fixed: Fix[] = []
+  let jobs = 0
+  const whole = (current: string) => [...gate(start, current, raw, seen), ...formatProblems(current, raw)]
+  const chief = await work({
+    name: 'full.md', label: '终审', system: FINAL_SYSTEM, prompt: FINAL_GOAL + hints, before: start, readable: ['raw.md'], maxTurns: 60, layout: true,
+    problems: whole,
+    // 格式问题比改前多了才退回：本来就有的不能怪它
+    refuse: (after) => { const lost = gate(start, after, raw, seen); return lost.length ? lost : formatProblems(after, raw).length > formatProblems(start, raw).length ? ['格式问题比改前多'] : [] },
+    remind: (current) => [...doubts(current), ...describeMissing(opt.missing?.(current) ?? []).map((m) => '原页有、稿子里没找到。' + m)].slice(0, 60),
+    toolsFor: (draft) => [dispatchTool({
+      file: draft, history: fixed,
+      run: async (piece, order, current) => {
+        const n = ++jobs
+        total++
+        const name = `fix-${String(n).padStart(2, '0')}.md`
+        const mine = evidence.filter((e) => findTable(splitParagraphs(piece), e) >= 0)
+        const others = swapRange(current, piece, '') ?? ''
+        const r = await work({
+          name, label: `修改 ${n}`, system: FIX_SYSTEM, prompt: `请修改 ${name}。\n\n${order}`, before: piece, maxTurns: 30, light: true, spare: true,
+          problems: (after) => localGate(piece, after, { raw, witness: seen, elsewhere: others }), remind: (after) => doubts(after, mine),
+          toolsFor: () => (mine.length && opt.pdf.photo ? [originalTool(mine.flatMap((e) => e.spots), opt.pdf.photo.bind(opt.pdf))] : [])
+        })
+        return { after: r.text, said: r.stat.stopped ? `没做完：${r.stat.stopped}` : r.reply }
+      }
+    })]
+  })
+  const final = chief.text
+  // 到最后仍和 PDF 文字层对不上的格子，不替用户做主
+  questions.push(tableQuestions(final, evidence))
   await rm(workdir, { recursive: true, force: true })
   const finalFailed = !!agents.find((a) => a.name === 'full.md')?.failed
   const pending = unfinished.length || finalFailed

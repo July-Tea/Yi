@@ -6,7 +6,7 @@ import * as pdfjs from 'pdfjs-dist'
 import workerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url'
 import { pdfOptions } from '@/lib/pdf-options'
 import { readTextPage } from '@/lib/pdf-text'
-import type { PdfRect, PdfTextPage } from '@shared/pdf-location'
+import type { PageLines, PdfRect, PdfTextPage } from '@shared/pdf-location'
 
 pdfjs.GlobalWorkerOptions.workerSrc = workerUrl
 
@@ -41,8 +41,8 @@ const api = {
     }
     return items.flatMap((i) => ('str' in i && i.str.trim() && heavy(i.fontName) ? [i.str] : []))
   },
-  /** 该页上的竖线（坐标 0–1）：连续的深色像素，够长才算，文字的竖笔不会这么长 */
-  async verticals(n: number): Promise<{ x: number; y0: number; y1: number }[]> {
+  /** 该页上画的竖线和横线（坐标 0–1）：连续的深色像素，够长才算，文字的笔画不会这么长 */
+  async lines(n: number): Promise<PageLines> {
     const page = await doc!.getPage(n)
     const viewport = page.getViewport({ scale: 1200 / page.getViewport({ scale: 1 }).width })
     const canvas = document.createElement('canvas')
@@ -51,7 +51,7 @@ const api = {
     const { data } = canvas.getContext('2d')!.getImageData(0, 0, w, h)
     canvas.width = canvas.height = 0
     const dark = (x: number, y: number) => data[(y * w + x) * 4] + data[(y * w + x) * 4 + 1] + data[(y * w + x) * 4 + 2] < 480
-    const found: { x: number; y0: number; y1: number }[] = []
+    const found: PageLines = { down: [], across: [] }
     for (let x = 0; x < w; x++)
       for (let y = 0, from = -1; y <= h; y++) {
         const on = y < h && dark(x, y)
@@ -59,7 +59,17 @@ const api = {
         else if (!on && from >= 0) {
           // 填色块不是线：左右几个像素外都得是空的
           const mid = (from + y) >> 1
-          if (y - from >= 24 && !(x > 4 && dark(x - 5, mid) && x < w - 5 && dark(x + 5, mid))) found.push({ x: x / w, y0: from / h, y1: y / h })
+          if (y - from >= 24 && !(x > 4 && dark(x - 5, mid) && x < w - 5 && dark(x + 5, mid))) found.down.push({ x: x / w, y0: from / h, y1: y / h })
+          from = -1
+        }
+      }
+    for (let y = 0; y < h; y++)
+      for (let x = 0, from = -1; x <= w; x++) {
+        const on = x < w && dark(x, y)
+        if (on && from < 0) from = x
+        else if (!on && from >= 0) {
+          const mid = (from + x) >> 1
+          if (x - from >= 24 && !(y > 4 && dark(mid, y - 5) && y < h - 5 && dark(mid, y + 5))) found.across.push({ y: y / h, x0: from / w, x1: x / w })
           from = -1
         }
       }

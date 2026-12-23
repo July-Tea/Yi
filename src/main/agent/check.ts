@@ -5,6 +5,7 @@
  * 两者的结果既给 Agent 的 check 工具看，也决定最后是否退回改前版本。
  */
 import { splitParagraphs } from '@shared/paragraphs'
+import { layoutBody, layoutProblems } from '@shared/table-layout'
 import { groupsOf, markerOf } from '@shared/columns'
 import { directoryRanges, stripDirectory, tokens, verify } from '../verify'
 
@@ -13,10 +14,11 @@ const isContact = (p: string) => /corresponding author|e-?mail address|correspon
 const excerpt = (p: string) => (p.length > 160 ? p.slice(0, 160) + '…' : p).replace(/\n/g, ' ')
 
 /**
- * before：改之前；after：改之后；raw：原始提取稿（允许从中找回内容）。
+ * before：改之前；after：改之后；raw：原始提取稿（允许从中找回内容）；
+ * witness：PDF 文字层和表格抄录。照原页改对的字词、数字要在这里查得到，不能当成编出来的。
  * 返回空数组表示可以接受。
  */
-export function gate(before: string, after: string, raw: string): string[] {
+export function gate(before: string, after: string, raw: string, witness = ''): string[] {
   // 目录、图目录、表目录是版面产物，删不删都不算丢内容
   before = stripDirectory(before)
   after = stripDirectory(after)
@@ -33,7 +35,7 @@ export function gate(before: string, after: string, raw: string): string[] {
   })
   if (lost.length) problems.push(`丢了 ${lost.length} 段正文：${lost.slice(0, 3).map(excerpt).join(' ｜ ')}`)
 
-  const known = new Set([...tokens(before), ...tokens(raw)])
+  const known = new Set([...tokens(before), ...tokens(raw), ...tokens(witness)])
   const beforeSet = new Set(tokens(before))
   const afterTokens = tokens(after)
   const afterSet = new Set(afterTokens)
@@ -53,6 +55,26 @@ export function gate(before: string, after: string, raw: string): string[] {
   const table = verify(before, after).issues.find((i) => i.kind === 'table')
   if (table) problems.push(table.detail)
   return problems
+}
+
+/**
+ * 只改一小块时的护栏，比整篇的严：这一块里原有的词，除非别处还有、或原页上本来就没有，一个都不该没了。
+ * elsewhere 是稿子其余部分。
+ */
+export function localGate(before: string, after: string, { raw = '', witness = '', elsewhere = '' }: { raw?: string; witness?: string; elsewhere?: string } = {}): string[] {
+  const [a, b, page] = [new Set(tokens(before)), new Set(tokens(after)), new Set(tokens(witness))]
+  const others = new Set(tokens(elsewhere))
+  const solid = [...b].join(' ')
+  const lost = [...a].filter((t) => !b.has(t) && !others.has(t) && (!page.size || page.has(t)) && !solid.includes(t))
+  const known = new Set([...a, ...page, ...others, ...tokens(raw)])
+  const parts = [...known].join(' ')
+  const added = [...b].filter((t) => !known.has(t) && !parts.includes(t) && !/\p{Script=Han}/u.test(t))
+  const numbers = added.filter((t) => /\d/.test(t))
+  const out: string[] = []
+  if (lost.length > Math.max(2, a.size * 0.02)) out.push(`少了原页上有的内容：${lost.slice(0, 10).join(' ')}`)
+  if (numbers.length) out.push(`出现原页和原稿都没有的数字：${numbers.slice(0, 8).join('、')}`)
+  if (added.length - numbers.length > Math.max(3, b.size * 0.02)) out.push(`出现原页和原稿都没有的词：${added.slice(0, 8).join(' ')}`)
+  return out
 }
 
 /** 文首：第一个正文标题之前。 */
@@ -143,6 +165,31 @@ export function formatProblems(md: string, raw: string): string[] {
   if (source.images?.length) problems.push(`原稿里这些插图缺失：${source.images.map((u) => `![](${u})`).join(' ')}`)
   if (source.lost.length) problems.push(`原稿里这些段落在文中找不到：${source.lost.slice(0, 3).map(excerpt).join(' ｜ ')}`)
   return problems
+}
+
+/**
+ * 表格版式写错的地方。只用来提醒，不算进 formatProblems：那里的问题会让整份复核作废，
+ * 而版式写错最多是那一处合并不显示。
+ */
+export function tableProblems(md: string): string[] {
+  const blocks = splitParagraphs(md)
+  return blocks.flatMap((block, i) => {
+    if (layoutBody(block) !== null) return [`有一条表格版式注释没有紧跟在表格后面：${excerpt(block)}（中间不能空行）`]
+    const list = layoutProblems(block)
+    if (!list.length) return []
+    const caption = [blocks[i - 1], blocks[i + 1]].find((b) => b && CAPTION.test(unquote(b)))
+    return [`表格「${excerpt(caption ? unquote(caption) : block.split('\n')[0]).slice(0, 60)}」：${list.join('；')}`]
+  })
+}
+/** check 工具的回话：先说能不能过，再提醒表格版式和程序比对出的疑点。后两样不影响通过。 */
+export function checkReply(problems: string[], md: string, reminders: string[] = []): string {
+  const tables = tableProblems(md)
+  const head = problems.length ? `未通过：\n- ${problems.join('\n- ')}` : '通过'
+  return [
+    head,
+    ...(tables.length ? [`另外，这些表格的版式写错了，显示时会被忽略，请对照原页改好再 check 一次：\n- ${tables.join('\n- ')}`] : []),
+    ...(reminders.length ? [`程序比对后还有这些疑点，不一定都是错的。逐条看原页定：是错就改，不是就不动：\n- ${reminders.join('\n- ')}`] : [])
+  ].join('\n\n')
 }
 
 /** 按标题把全文切成几份交给并行的 Agent；各份拼起来与原文逐字相同。 */

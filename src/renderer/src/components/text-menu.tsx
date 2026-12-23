@@ -252,7 +252,7 @@ export function TextMenu({ marks, arrange, docId, onViewImage, root, rows, pairs
           ...(right ? [{ label: '与右边的格子合并', icon: <TableCellsMerge />, run: act((a) => a.replace(i, right)) }] : []),
           ...(down ? [{ label: '与下面的格子合并', icon: <TableCellsMerge />, run: act((a) => a.replace(i, down)) }] : []),
           ...(now.rows * now.cols > 1 ? [{ label: '拆分单元格', icon: <TableCellsSplit />, run: act((a) => a.replace(i, splitCell(text, r, c))) }] : []),
-          { label: shownLayout(text)?.lines ? '改成三线表' : '显示网格线', icon: <Grid3x3 />, run: act((a) => a.replace(i, setLooks(text, { lines: shownLayout(text)?.lines ? null : 'grid' }))) },
+          { label: shownLayout(text)?.lines ? '改成三线表' : '显示网格线', icon: <Grid3x3 />, run: act((a) => a.replace(i, setLooks(text, shownLayout(text)?.lines ? { lines: null, rules: [] } : { lines: 'grid' }))) },
           ...(td.tagName === 'TH' ? [{ label: shownLayout(text)?.bold ? '表头不加粗' : '表头加粗', icon: <Bold />, run: act((a) => a.replace(i, setLooks(text, { bold: !shownLayout(text)?.bold }))) }] : [])
         ])
       }

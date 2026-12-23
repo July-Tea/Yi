@@ -256,6 +256,8 @@
 .reading .yi-table[data-scrolls=""] { animation-timeline: scroll(self inline); }
 .reading .yi-table > table { line-height: 1.5; font-variant-numeric: tabular-nums lining-nums; border-block: 1.5px solid color-mix(in oklch, var(--foreground) 78%, transparent); }
 .reading .yi-table tr { border: 0; }
+/* 正文里分组的横线（rules=…） */
+.reading .yi-table .yi-rule { border-bottom: 1px solid color-mix(in oklch, var(--foreground) 55%, transparent); }
 .reading .yi-table .yi-break { display: block; height: 0; overflow: hidden; font-size: 0; }
 .reading .yi-table :is(td, th) { border: 0; padding: .32rem .7rem; vertical-align: baseline; text-align: start; }
 .reading .yi-table :is(td, th):first-child { padding-inline-start: .35rem; }
