@@ -298,5 +298,7 @@ export type TaskEvent = TaskCreatedEvent | TaskUpdatedEvent | TaskStepsDecompose
 export interface ReplayResult {
     state: TaskState;
     malformedEvents: string[];
+    /** Reused evidence or decision numbers were replaced while reading the log. */
+    repaired: boolean;
 }
 export declare function createEmptyState(): TaskState;

@@ -257,6 +257,9 @@ function addEvidence(state, event) {
         task.updatedAt = event.createdAt;
         return state;
     }
+    if (task.evidence.some((item) => item.id === evidence.id)) {
+        throw new TaskTransitionError(`Evidence ${evidence.id} already exists`);
+    }
     task.evidence.push(evidence);
     linkEvidenceToCriteria(task, evidence, event.criterionIds ?? []);
     linkEvidenceToSteps(task, evidence, event.stepIds ?? [], event.overrideReason);
@@ -346,6 +349,9 @@ function recordDecision(state, event) {
         throw new TaskTransitionError("Decision question is required");
     if (!event.decision.decision.trim())
         throw new TaskTransitionError("Decision text is required");
+    if (task.decisions.some((item) => item.id === event.decision.id)) {
+        throw new TaskTransitionError(`Decision ${event.decision.id} already exists`);
+    }
     task.decisions.push({
         ...event.decision,
         taskId: task.id,

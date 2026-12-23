@@ -1,4 +1,4 @@
-import { createEventId, SequentialIdGenerator } from "./ids.js";
+import { createEventId, nextItemId } from "./ids.js";
 import { isAtMaximumDecompositionDepth, MAX_EVIDENCE_OBSERVED_OUTPUT_LENGTH, MAX_EVIDENCE_REFERENCE_LENGTH, MAX_EVIDENCE_SUMMARY_LENGTH, } from "./model.js";
 import { findDuplicateEvidence, reduceTaskState, TaskTransitionError, } from "./reducer.js";
 import { buildTaskResume, formatTaskFocus, formatTaskList, formatTaskNext, formatTaskResume, } from "./render.js";
@@ -129,7 +129,7 @@ async function activateTaskTools(pi) {
         // Persistence succeeded; a legacy host must not turn that success into an error.
     }
 }
-export function registerTaskTools(pi, store, idGenerator = new SequentialIdGenerator()) {
+export function registerTaskTools(pi, store) {
     registerGuidedTool(pi, {
         name: "task_plan",
         label: "Task Plan",
@@ -536,7 +536,7 @@ export function registerTaskTools(pi, store, idGenerator = new SequentialIdGener
                 catch (error) {
                     return rejectedMutationResult(error, store.getState(), draftEvent);
                 }
-                const evidenceId = idGenerator.next("E");
+                const evidenceId = nextItemId("E", store.getState().tasks[params.task_id]?.evidence);
                 return appendAndReport(pi, store, ctx, evidenceEvent(params, evidenceId, ctx), duplicate
                     ? `Linked existing evidence ${duplicate.id} for task ${params.task_id}`
                     : `Recorded evidence ${evidenceId} for task ${params.task_id}`);
@@ -565,7 +565,7 @@ export function registerTaskTools(pi, store, idGenerator = new SequentialIdGener
                 catch (error) {
                     return rejectedMutationResult(error, store.getState(), assessedDraftEvent, run.usage);
                 }
-                const evidenceId = idGenerator.next("E");
+                const evidenceId = nextItemId("E", store.getState().tasks[params.task_id]?.evidence);
                 const event = evidenceEvent(params, evidenceId, ctx, run.assessment);
                 const success = currentDuplicate
                     ? `Linked existing evidence ${currentDuplicate.id} for task ${params.task_id}`
@@ -597,7 +597,7 @@ export function registerTaskTools(pi, store, idGenerator = new SequentialIdGener
             impact: Type.Optional(Type.String()),
         }),
         execute: async (_toolCallId, params, _signal, _onUpdate, ctx) => {
-            const decisionId = idGenerator.next("D");
+            const decisionId = nextItemId("D", store.getState().tasks[params.task_id]?.decisions);
             const decision = {
                 id: decisionId,
                 question: params.question,

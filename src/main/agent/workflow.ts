@@ -5,6 +5,7 @@ import { dirname, join } from 'node:path'
 import { createAgentSession, DefaultResourceLoader, ModelRuntime, SessionManager, SettingsManager, createEventBus, type ExtensionFactory, type ToolDefinition } from '@earendil-works/pi-coding-agent'
 import type { AgentEvent } from '@earendil-works/pi-agent-core'
 import type { ModelConf } from '../llm'
+import { logger } from '../log'
 import { modelError } from '../reason'
 import { stepsOf, type WorkStep } from '@shared/work'
 import { layoutTools } from './layout-tools'
@@ -14,6 +15,18 @@ import piTasks, { TASK_STATE_EVENT } from './vendor/pi-tasks/index.js'
 
 /** 没做完就停下的几种情形；界面按它说明停在哪 */
 export const STOP = { blocked: '任务已挂起，等待所需资料或说明', input: '需要补充资料，任务已挂起', stuck: '没有取得新进展，任务已挂起' }
+
+const log = logger('workflow')
+/** 这几步只是给任务进度另存一份备份，完整记录本来就在会话文件里：没存成也不耽误接着做 */
+const SPARE = new Set(['session_before_compact', 'session_compact', 'session_compact_failed'])
+/** 扩展报错的去向：备份没存成就记下来继续，别的停下（进度留着，可以继续）。报错原文可能带着论文内容，只记是哪一步、代码在哪 */
+export function extensionFailure(error: { event: string; error: string; stack?: string }): string | undefined {
+  const known = /^Invalid task snapshot: [\w .,:-]+$/.test(error.error) ? error.error : ''
+  const at = (error.stack ?? '').split('\n').filter((line) => /^\s+at /.test(line)).slice(0, 4).map((line) => line.trim().replace(/\(?(?:file:\/\/)?\/.*\/([^/]+)$/, '($1')).join(' < ')
+  const spare = SPARE.has(error.event)
+  log[spare ? 'warn' : 'error'](`Pi 扩展在 ${error.event} 出错${spare ? '，不影响任务，继续' : '，任务停下'}：${[known, at].filter(Boolean).join(' ') || '没有更多信息'}`)
+  return spare ? undefined : 'Pi 扩展执行出错'
+}
 
 export type WorkflowMode = 'plain' | 'tasks' | 'goal' | 'both'
 export const digest = (value: string) => createHash('sha256').update(value).digest('hex')
@@ -196,7 +209,7 @@ export async function runWorkflow(input: WorkflowInput): Promise<RunResult & { r
   signal.addEventListener('abort', abort, { once: true })
   try {
     if (extensionsResult.errors.length) throw new Error('Pi 扩展加载失败')
-    await session.bindExtensions({ mode: 'rpc', onError: () => stop('Pi 扩展执行出错') })
+    await session.bindExtensions({ mode: 'rpc', onError: (error) => { const reason = extensionFailure(error); if (reason) stop(reason) } })
     const finishTurn = session.agent.finishTurn
     session.agent.finishTurn = async (turn, turnSignal) => {
       const decision = await finishTurn?.(turn, turnSignal)
