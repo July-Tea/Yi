@@ -1,6 +1,6 @@
 import { cancelLocationOcr, ocrStatus, readOcrPages, recognizePages, saveOcrPages } from './location-ocr'
 import { app, BrowserWindow, dialog, ipcMain, nativeTheme, net, protocol, shell } from 'electron'
-import { readFile } from 'node:fs/promises'
+import { readFile, readdir } from 'node:fs/promises'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import type { ChatEvent, ChatMode, ChatRequest, ConvertEvent, ExportKind, LibraryState, MarkEvent, MarkerEvent, Settings, StoredChatMessage, TranslateEvent } from '@shared/types'
@@ -12,7 +12,7 @@ import { refigure } from './refigure'
 import { searchLibrary, warmSearch } from './search'
 import type { LibraryQuery } from '@shared/library-search'
 import { defaultName, exportAll, exportText, exportTo } from './export'
-import { atomicWrite, createFolder, docPath, importMarkdownFile, listDocs, moveDoc, moveFolder, removeFolder, renameDoc, renameFolder, trashDoc } from './library'
+import { atomicWrite, createFolder, docPath, importMarkdownFile, libraryDir, listDocs, moveDoc, moveFolder, removeFolder, renameDoc, renameFolder, trashDoc } from './library'
 import { appVersion, getSettings, markerHome, setSettings } from './settings'
 import { cancelInstall, installMarker, killAll as killMarker, markerStatus, uninstallMarker } from './marker'
 import { logPath, logger, ms, summarize } from './log'
@@ -107,6 +107,13 @@ const emit = (event: ConvertEvent) => {
 let chat: typeof import('./agent/chat') | null = null
 const loadChat = async () => (chat ??= await import('./agent/chat'))
 let chatRecovery: Promise<void> | undefined
+/** 上次退出时有没有做到一半的对话任务。绝大多数时候没有，先看一眼，免得每次启动都载入整套 Agent。 */
+async function chatInterrupted(): Promise<boolean> {
+  const dirs = await readdir(await libraryDir(), { withFileTypes: true }).catch(() => [])
+  const found = await Promise.all(dirs.filter((d) => d.isDirectory() && !d.name.startsWith('.')).map((d) =>
+    docPath(d.name, '.chat/workflow.json').then((file) => readFile(file, 'utf8')).then((t) => JSON.parse(t)?.state === 'running').catch(() => false)))
+  return found.includes(true)
+}
 
 const chatDeps = {
   busy: (id: string) => convert.isActive(id) || translator.isTranslating(id),
@@ -308,8 +315,9 @@ app.whenReady().then(() => {
   convert.onReady((id, file) => void translator.start(id, file, emitTranslate).catch((e) => log.warn(`自动翻译未启动 ${id}: ${e instanceof Error ? e.message : e}`)))
   // 先开窗口，页面加载与下面的日志并行；启动信息不挡界面
   const recovering = convert.recover(emit).catch(() => log.warn('恢复复核失败'))
-  chatRecovery = recovering.then(loadChat).then((mod) => mod.recover(chatDeps)).catch(() => log.warn('恢复对话任务失败'))
+  chatRecovery = recovering.then(chatInterrupted).then(async (left) => { if (left) await (await loadChat()).recover(chatDeps) }).catch(() => log.warn('恢复对话任务失败'))
   createWindow()
+  setTimeout(() => void loadChat().catch(() => {}), 4000) // 界面都稳下来了再载入，第一次打开对话时不用等
   app.on('activate', () => (mainWindow ? mainWindow.show() : createWindow()))
   void (async () => {
     const settings = await getSettings()

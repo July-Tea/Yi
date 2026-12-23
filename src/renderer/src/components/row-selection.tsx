@@ -4,6 +4,7 @@
  * 打字、输入法、复制、剪切、粘贴都走浏览器原生行为，焦点一离开选区即作废——不在全局监听按键改文档。
  */
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type RefObject } from 'react'
+import { rowsOf } from '@/lib/place'
 import { caretRect, lineHeight, offsetAt, renderedOffset, scrollerOf, showCaret, stepOffset } from '@/lib/caret'
 import { documentOwnsKeys, isSecondary, lentToMenu } from '@/lib/keys'
 import { underPoint } from '@/lib/text-target'
@@ -168,7 +169,7 @@ export function useRowSelection(rows: Rows) {
     let at = { x: 0, y: 0 }
     let frame = 0
 
-    const sourceRows = () => [...(latest.current.rows.wrap.current?.querySelectorAll<HTMLElement>('[data-src]') ?? [])]
+    const sourceRows = () => { const root = latest.current.rows.wrap.current; return root ? rowsOf(root, 'src') : [] }
     /** 屏幕坐标 → 最近的源码位置；横向超出源码栏（右侧预览、段号栏）按栏边算。 */
     const pointAt = (x: number, y: number): Point | null => {
       const list = sourceRows()
@@ -299,8 +300,9 @@ export function useRowSelection(rows: Rows) {
     /** 菜单里的「全选」等原生选区盖住了整篇：换成段落选区。 */
     const native = () => {
       const native = window.getSelection()
+      if (dragging.current || latest.current.sel || !native || native.isCollapsed || !native.rangeCount) return // 打字时光标每动一下都会来，先看有没有选中
       const list = sourceRows()
-      if (dragging.current || latest.current.sel || !native || native.isCollapsed || !native.rangeCount || list.length < 2 || !documentOwnsKeys()) return
+      if (list.length < 2 || !documentOwnsKeys()) return
       const range = native.getRangeAt(0)
       if (range.intersectsNode(list[0]) && range.intersectsNode(list[list.length - 1])) {
         native.removeAllRanges()

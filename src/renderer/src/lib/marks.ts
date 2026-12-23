@@ -1,9 +1,22 @@
 /** 批注在界面这边的状态：按文档存一份，先改界面再落盘；AI 加的由主进程推过来。 */
 import { useEffect, useSyncExternalStore } from 'react'
 import { toast } from 'sonner'
-import { applyMark, type Mark, type MarkComment, type MarkOp } from '@shared/marks'
+import { applyMark, haystack, locateMark, type Haystack, type Mark, type MarkComment, type MarkOp } from '@shared/marks'
 
 export const errorText = (e: unknown) => (e instanceof Error ? e.message : String(e)).replace(/^Error invoking remote method '[^']+': (Error: )?/, '')
+
+type Anchor = Pick<Mark, 'quote' | 'prefix' | 'suffix' | 'pos'>
+let hay: Haystack | null = null
+const hits = new WeakMap<Anchor, { hay: Haystack; hit: ReturnType<typeof locateMark> }>()
+/** 批注在这篇正文里的位置。正文和批注都没变就用上次的结果：来回切换页签时不必整篇重找。 */
+export function located(text: string, mark: Anchor) {
+  if (hay?.raw !== text) hay = haystack(text)
+  const known = hits.get(mark)
+  if (known?.hay === hay) return known.hit
+  const hit = locateMark(hay, mark)
+  hits.set(mark, { hay, hit })
+  return hit
+}
 
 const EMPTY: Mark[] = []
 const lists = new Map<string, Mark[]>()

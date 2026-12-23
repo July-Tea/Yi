@@ -1,54 +1,18 @@
 import * as React from "react"
-import { cn } from "@/lib/utils"
-import { Tooltip as TooltipPrimitive } from "radix-ui"
+import { Slot } from "radix-ui"
 
-function TooltipProvider({
-  delayDuration = 0,
-  ...props
-}: React.ComponentProps<typeof TooltipPrimitive.Provider>) {
-  return (
-    <TooltipPrimitive.Provider
-      data-slot="tooltip-provider"
-      delayDuration={delayDuration}
-      {...props}
-    />
-  )
+/**
+ * 鼠标移上去弹出的说明在整个应用里是关掉的。写法照旧，但不挂浮层那一套：
+ * 长文档里每段都有几个按钮，几千份用不上的浮层很占时间。
+ */
+const TooltipProvider = ({ children }: { children?: React.ReactNode; delayDuration?: number }) => <>{children}</>
+const Tooltip = TooltipProvider
+
+function TooltipTrigger({ asChild, ...props }: React.ComponentProps<"button"> & { asChild?: boolean }) {
+  return asChild ? <Slot.Root data-slot="tooltip-trigger" {...props} /> : <button type="button" data-slot="tooltip-trigger" {...props} />
 }
 
-function Tooltip({
-  ...props
-}: React.ComponentProps<typeof TooltipPrimitive.Root>) {
-  return <TooltipPrimitive.Root data-slot="tooltip" {...props} open={false} />
-}
-
-function TooltipTrigger({
-  ...props
-}: React.ComponentProps<typeof TooltipPrimitive.Trigger>) {
-  return <TooltipPrimitive.Trigger data-slot="tooltip-trigger" {...props} />
-}
-
-function TooltipContent({
-  className,
-  sideOffset = 0,
-  children,
-  ...props
-}: React.ComponentProps<typeof TooltipPrimitive.Content>) {
-  return (
-    <TooltipPrimitive.Portal>
-      <TooltipPrimitive.Content
-        data-slot="tooltip-content"
-        sideOffset={sideOffset}
-        className={cn(
-          "z-50 w-fit origin-(--radix-tooltip-content-transform-origin) animate-in rounded-md bg-foreground px-3 py-1.5 text-xs text-balance text-background fade-in-0 zoom-in-95 data-[side=bottom]:slide-in-from-top-2 data-[side=left]:slide-in-from-right-2 data-[side=right]:slide-in-from-left-2 data-[side=top]:slide-in-from-bottom-2 data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=closed]:zoom-out-95",
-          className
-        )}
-        {...props}
-      >
-        {children}
-        <TooltipPrimitive.Arrow className="z-50 size-2.5 translate-y-[calc(-50%_-_2px)] rotate-45 rounded-[2px] bg-foreground fill-foreground" />
-      </TooltipPrimitive.Content>
-    </TooltipPrimitive.Portal>
-  )
-}
+// 说明文字留在各处的代码里，不渲染
+const TooltipContent = (_props: { children?: React.ReactNode; className?: string; side?: string; align?: string; sideOffset?: number; hidden?: boolean }) => null
 
 export { Tooltip, TooltipTrigger, TooltipContent, TooltipProvider }

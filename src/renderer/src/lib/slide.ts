@@ -17,7 +17,9 @@ export const isSliding = () => running > 0
  * 每帧只排眼前这几段；停稳后还原。上方的段落冻住，也让正在读的这一行不上下跳。
  */
 function freeze(): () => void {
-  const blocks = [...document.querySelectorAll<HTMLElement>('[data-doc-body] :is(.reading-column > .reading > *, .reading-column > [data-src], [data-pos], [data-row], [data-col] > [data-src])')]
+  // 编辑、翻译页的段落本来就跳过屏外排版；只有预览里标题、引文、图片这些没有
+  const page = document.querySelector('[data-doc-body] [data-place="line"] .reading-column > .reading')
+  const blocks = ([...(page?.children ?? [])] as HTMLElement[])
     .filter((el) => el.tagName !== 'TABLE' && !el.contains(document.activeElement)) // 表格不支持跳过渲染；正在编辑的那段冻住会丢焦点
     .filter((el) => getComputedStyle(el).contentVisibility !== 'auto') // 本来就跳过屏外排版的，浏览器记着原高度，不必再冻
     .map((el) => ({ el, r: el.getBoundingClientRect(), zoom: (el as { currentCSSZoom?: number }).currentCSSZoom ?? 1 }))

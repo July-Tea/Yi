@@ -22,6 +22,7 @@ import { CellEditor, caretIn, type CellMove } from '@/components/cell-editor'
 import { cn } from '@/lib/utils'
 import { columnSelect, SplitHandle, useSplit } from '@/components/split'
 import { useGradual } from '@/hooks/use-gradual'
+import { useKept } from '@/hooks/use-kept'
 import { useZoom, Zoomable, ZoomBadge } from '@/components/zoomable'
 
 const Preview = memo(function Preview({ docId, text, cell }: { docId: string; text: string; cell?: { index: number; editor: React.ReactNode } }) {
@@ -487,9 +488,9 @@ export function RowEditor({ place, docId, text, onChange, linked, history, inlin
   global.current = { active, travel, close, selectAll: selection.selectAll }
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (!documentOwnsKeys()) return
-      const c = global.current
       const mod = e.metaKey || e.ctrlKey
+      if ((!mod && e.key !== 'Escape') || !documentOwnsKeys()) return // 普通打字不必往下查
+      const c = global.current
       const cell = document.activeElement?.closest('.yi-cell')
       const inEditor = !!cell || !!document.activeElement?.closest('.yi-row-cm')
       if (mod && e.key.toLowerCase() === 'z') {
@@ -545,9 +546,49 @@ export function RowEditor({ place, docId, text, onChange, linked, history, inlin
       <pre
         data-pre={i}
         className="yi-row-src cursor-text"
-        onClick={(e) => { if (!selection.justDragged()) activate(i, caretFromPoint(e.currentTarget, e.clientX, e.clientY), { side: 'source', y: e.clientY }) }}
+        onClick={(e) => clicks.current.plain(i, e)}
       >{text}</pre>
     )
+
+  // 点在某一段上。段落元素没变就沿用，手里的回调不能是旧的，所以都从这里转一道
+  const clicks = useRef<{ inline(i: number, e: React.MouseEvent<HTMLDivElement>): void; plain(i: number, e: React.MouseEvent<HTMLPreElement>): void; source(i: number, e: React.MouseEvent): void; preview(i: number, e: React.MouseEvent<HTMLDivElement>): void; right(i: number): void }>(null!)
+  clicks.current = {
+    inline(i, e) {
+      if (selection.justDragged() || (e.target as HTMLElement).closest('a,button,input') || window.getSelection()?.isCollapsed === false) return
+      const { clientX, clientY, currentTarget } = e
+      const hit = e.target as HTMLElement
+      if (hit.closest('.yi-cell')) return
+      const td = hit.closest<HTMLTableCellElement>('.reading :is(td, th)')
+      // 已经在这张表里编辑：换一格不必等着分辨双击
+      if (td && active?.cell && active.index === i && openCell(i, td, { x: clientX, y: clientY })) return
+      // 点在表格的缝隙、旁边的空白上：不展开源码
+      const gap = !td && !!currentTarget.querySelector('.reading > .yi-table') && (!!hit.closest('table') || !hit.closest('.reading > *'))
+      const reading = currentTarget.querySelector<HTMLElement>('.reading')
+      const editor = view.current
+      const caret = reading ? renderedOffset(reading, blocks[i], clientX, clientY)
+        : editor && currentTarget.contains(editor.dom) ? editor.posAtCoords({ x: clientX, y: clientY }) ?? 0 : 0
+      const enter = () => {
+        if (gap || (td && openCell(i, td, { x: clientX, y: clientY }))) return
+        if (active?.index !== i) activate(i, onLocation ? caret : -1)
+      }
+      if (!onLocation) { enter(); return }
+      locationClick.schedule(e, () => {
+        onLocation(i, caret / Math.max(1, blocks[i].length), clientY)
+        enter()
+      })
+    },
+    plain(i, e) { if (!selection.justDragged()) activate(i, caretFromPoint(e.currentTarget, e.clientX, e.clientY), { side: 'source', y: e.clientY }) },
+    source(i, e) {
+      const editor = view.current
+      if (!clickLocation || active?.index !== i || !editor?.contentDOM.contains(e.target as Node) || selection.justDragged() || e.shiftKey || e.detail > 1 || !editor.state.selection.main.empty) return
+      const caret = editor.posAtCoords({ x: e.clientX, y: e.clientY })
+      if (caret !== null) jumpPreview(i, blocks[i], caret, e.clientY)
+    },
+    preview: jumpSource,
+    right(i) { if (!selection.justDragged() && window.getSelection()?.isCollapsed !== false) activate(i, -1) }
+  }
+  // 长文档有上千段，打一个字只有一段在变：别的段沿用上次的元素，React 直接跳过
+  const keep = useKept()
 
   if (!blocks.length)
     return (
@@ -568,41 +609,18 @@ export function RowEditor({ place, docId, text, onChange, linked, history, inlin
         <ZoomBadge zoom={zoom} />
         <Zoomable expandable onPointerDownCapture={locationClick.onPointerDownCapture} onDoubleClickCapture={locationClick.onDoubleClickCapture} ref={attach} zoom={zoom} data-place="src" className="yi-inline h-full" onClick={(e) => { if ((e.target === e.currentTarget || (e.target as Element).hasAttribute('data-stage')) && !selection.justDragged()) close() }}>
         <div className="reading-column px-6 py-6">
-          {order.map((i) => (
+          {order.map((i) => keep(i, [docId, blocks[i], active?.index === i ? {} : null, reveal?.row === i || covered.has(i), near(i), layout.groups.get(i)], () => (
             <div
               key={i}
               data-src={i}
               data-block={i}
               className={cn('relative cursor-text rounded-md px-2 py-2', lazy, active?.index === i && '[content-visibility:visible]')}
-              onClick={(e) => {
-                if (selection.justDragged() || (e.target as HTMLElement).closest('a,button,input') || window.getSelection()?.isCollapsed === false) return
-                const { clientX, clientY, currentTarget } = e
-                const hit = e.target as HTMLElement
-                if (hit.closest('.yi-cell')) return
-                const td = hit.closest<HTMLTableCellElement>('.reading :is(td, th)')
-                // 已经在这张表里编辑：换一格不必等着分辨双击
-                if (td && active?.cell && active.index === i && openCell(i, td, { x: clientX, y: clientY })) return
-                // 点在表格的缝隙、旁边的空白上：不展开源码
-                const gap = !td && !!currentTarget.querySelector('.reading > .yi-table') && (!!hit.closest('table') || !hit.closest('.reading > *'))
-                const reading = currentTarget.querySelector<HTMLElement>('.reading')
-                const editor = view.current
-                const caret = reading ? renderedOffset(reading, blocks[i], clientX, clientY)
-                  : editor && currentTarget.contains(editor.dom) ? editor.posAtCoords({ x: clientX, y: clientY }) ?? 0 : 0
-                const enter = () => {
-                  if (gap || (td && openCell(i, td, { x: clientX, y: clientY }))) return
-                  if (active?.index !== i) activate(i, onLocation ? caret : -1)
-                }
-                if (!onLocation) { enter(); return }
-                locationClick.schedule(e, () => {
-                  onLocation(i, caret / Math.max(1, blocks[i].length), clientY)
-                  enter()
-                })
-              }}
+              onClick={(e) => clicks.current.inline(i, e)}
             >
               <GroupLine at={layout.groups.get(i)} className="left-0" />
               {(active?.index === i && !active.cell) || reveal?.row === i || covered.has(i) ? <div className="yi-source" data-kind={sourceKind(blocks[i])} lang={readingLang(blocks[i])}>{source(blocks[i], i)}</div> : (near(i) || active?.index === i) && <Preview docId={docId} text={active?.index === i && active.cell ? active.cell.base : blocks[i]} cell={active?.index === i ? cellEditor() : undefined} />}
             </div>
-          ))}
+          )))}
           <div className="h-24" />
         </div>
         </Zoomable>
@@ -616,39 +634,34 @@ export function RowEditor({ place, docId, text, onChange, linked, history, inlin
       <ZoomBadge zoom={zoom} />
       {aligned ? (
         <Zoomable zoom={zoom} data-place="src" className="h-full">
-          {order.map((i) => [blocks[i], i] as const).map(([b, i]) => (
+          {order.map((i) => [blocks[i], i] as const).map(([b, i]) => keep(i * 2, [docId, b, active?.index === i ? {} : null, near(i), layout.number(i), layout.groups.get(i), split.ratio], () => (
             <section key={i} data-row={i} style={split.rows} className={cn(rowCls, 'grid')}>
               <Gutter index={layout.number(i)} active={active?.index === i} group={layout.groups.get(i)} />
               <div data-src={i} data-col="a" className="min-w-0 px-6 py-4 @max-2xl:px-3">{source(b, i)}</div>
-              <div data-col="b" className="min-w-0 cursor-text border-l px-6 py-4 @max-2xl:px-3" onClick={() => { if (!selection.justDragged() && window.getSelection()?.isCollapsed !== false) activate(i, -1) }}>
+              <div data-col="b" className="min-w-0 cursor-text border-l px-6 py-4 @max-2xl:px-3" onClick={() => clicks.current.right(i)}>
                 {near(i) && <Preview docId={docId} text={b} />}
               </div>
             </section>
-          ))}
+          )))}
           <div className="h-24" />
         </Zoomable>
       ) : (
         <div className="grid h-full" style={split.columns}>
           <div ref={sourceCol} data-place="src" data-col="a" className="min-h-0 overflow-auto">
-            {order.map((i) => [blocks[i], i] as const).map(([b, i]) => (
+            {order.map((i) => [blocks[i], i] as const).map(([b, i]) => keep(i * 2, [docId, b, active?.index === i ? {} : null, layout.number(i), layout.groups.get(i), 'a'], () => (
               <div key={i} data-src={i} className={cn('flex pr-6', lazy)}>
                 <Gutter index={layout.number(i)} active={active?.index === i} group={layout.groups.get(i)} />
-                <div className="min-w-0 flex-1 py-4" onClick={(e) => {
-                  const editor = view.current
-                  if (!clickLocation || active?.index !== i || !editor?.contentDOM.contains(e.target as Node) || selection.justDragged() || e.shiftKey || e.detail > 1 || !editor.state.selection.main.empty) return
-                  const caret = editor.posAtCoords({ x: e.clientX, y: e.clientY })
-                  if (caret !== null) jumpPreview(i, b, caret, e.clientY)
-                }}>{source(b, i)}</div>
+                <div className="min-w-0 flex-1 py-4" onClick={(e) => clicks.current.source(i, e)}>{source(b, i)}</div>
               </div>
-            ))}
+            )))}
             <div className="h-24" />
           </div>
           <Zoomable ref={previewCol} zoom={zoom} expandable data-place="row" data-col="b" className="min-h-0 border-l">
-            {order.map((i) => [blocks[i], i] as const).map(([b, i]) => (
-              <div key={i} data-row={i} className={cn('cursor-text px-6 py-4', lazy)} onClick={(e) => jumpSource(i, e)}>
+            {order.map((i) => [blocks[i], i] as const).map(([b, i]) => keep(i * 2 + 1, [docId, b, near(i), 'b'], () => (
+              <div key={i} data-row={i} className={cn('cursor-text px-6 py-4', lazy)} onClick={(e) => clicks.current.preview(i, e)}>
                 {near(i) && <Preview docId={docId} text={b} />}
               </div>
-            ))}
+            )))}
             <div className="h-24" />
           </Zoomable>
         </div>

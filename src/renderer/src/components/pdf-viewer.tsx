@@ -1,5 +1,5 @@
 import { isSliding, SLID } from '@/lib/slide'
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Document, Page, pdfjs } from 'react-pdf'
 import workerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url'
 import { pdfOptions } from '@/lib/pdf-options'
@@ -43,7 +43,7 @@ function textColumn(page: Element | null, x: number): { l: number; r: number } |
 }
 
 /** 懒渲染的一页：进入视口附近才绘制，其余用同尺寸占位，长文档也不卡。 */
-function LazyPage({ n, width, ratio, onVisible }: { n: number; width: number; ratio: number; onVisible(n: number): void }) {
+const LazyPage = memo(function LazyPage({ n, width, ratio, onVisible }: { n: number; width: number; ratio: number; onVisible(n: number): void }) {
   const box = useRef<HTMLDivElement>(null)
   const [near, setNear] = useState(n <= 2)
   const [renderFailed, setRenderFailed] = useState(false)
@@ -63,7 +63,7 @@ function LazyPage({ n, width, ratio, onVisible }: { n: number; width: number; ra
       {near && renderFailed && <div className="absolute inset-x-0 top-0 bg-white" role="status">{unavailable}</div>}
     </div>
   )
-}
+})
 
 /** PDF 阅览：灰底、居中的白纸页、可选中文字；底部浮动小条显示页码与缩放。 */
 export function PdfViewer({ docId, onPdf, onLocation, destination }: {

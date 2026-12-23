@@ -29,7 +29,7 @@ export function splitParagraphs(text: string): string[] {
   const lines = text.replace(/\r\n/g, '\n').split('\n')
   for (const [i, line] of lines.entries()) {
     const stripped = line.trim()
-    const marker = /^(`{3,}|~{3,})/.exec(stripped)
+    const marker = stripped[0] === '`' || stripped[0] === '~' ? /^(`{3,}|~{3,})/.exec(stripped) : null
     if (fence) {
       if (new RegExp('^' + escapeRe(fence[0]) + '{' + fence.length + ',}$').test(stripped)) fence = ''
     } else if (marker) {
@@ -39,12 +39,14 @@ export function splitParagraphs(text: string): string[] {
         if (stripped.startsWith('$$') && oddMath(stripped)) mathTo = mathEnd(lines, i, oddMath)
         else if (stripped === '\\[') mathTo = mathEnd(lines, i, (l) => l.endsWith('\\]'))
       }
-      tableDepth += (line.match(/<table\b/gi) ?? []).length
-      tableDepth -= (line.match(/<\/table\s*>/gi) ?? []).length
-      tableDepth = Math.max(0, tableDepth)
-      for (const tag of line.match(/<\/?svg\b[^>]*(?:>|$)/gi) ?? []) {
-        if (tag.startsWith('</')) svgDepth = Math.max(0, svgDepth - 1)
-        else if (!tag.endsWith('/>')) svgDepth++
+      if (line.includes('<')) { // 绝大多数行没有标签，不必逐行跑这几条正则
+        tableDepth += (line.match(/<table\b/gi) ?? []).length
+        tableDepth -= (line.match(/<\/table\s*>/gi) ?? []).length
+        tableDepth = Math.max(0, tableDepth)
+        for (const tag of line.match(/<\/?svg\b[^>]*(?:>|$)/gi) ?? []) {
+          if (tag.startsWith('</')) svgDepth = Math.max(0, svgDepth - 1)
+          else if (!tag.endsWith('/>')) svgDepth++
+        }
       }
     }
     // 并排的标记总是自成一段，紧挨着正文写也一样

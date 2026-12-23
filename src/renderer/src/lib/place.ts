@@ -15,7 +15,6 @@ export type Place = Caret & { d: number; y: number; cursor: boolean; head?: bool
 /** 一次切换。rest 记下各栏对齐后停在哪：回头没动过，就沿用原来的位置，来回切换不漂移。 */
 export type Arrival = { place: Place; rest: Map<HTMLElement, number>; text: string }
 
-const LINES = ':scope .reading-column > .reading > [data-line]'
 const ATTR = { src: 'data-src', row: 'data-row', pair: 'data-pair' } as const
 type Kind = keyof typeof ATTR | 'line'
 const kindOf = (scroller: HTMLElement) => scroller.dataset.place as Kind
@@ -32,13 +31,30 @@ function lastIndex(length: number, ok: (i: number) => boolean): number {
   return lo
 }
 
+/**
+ * 一个滚动容器里的各段。长文档有十几万个节点，用选择器找要从头扫到尾；各段都是同一个父元素的孩子，看这一层就够了。
+ * 逐段对齐的编辑页里，段号写在每行的格子上，往上再看一层。
+ */
+export function rowsOf(scroller: HTMLElement, kind: Kind): HTMLElement[] {
+  if (kind === 'line') {
+    const reading = scroller.querySelector(':scope .reading-column > .reading')
+    return reading ? ([...reading.children] as HTMLElement[]).filter((el) => el.hasAttribute('data-line')) : []
+  }
+  const name = ATTR[kind]
+  const first = scroller.querySelector<HTMLElement>(`[${name}]`)
+  if (!first) return []
+  const line = first.parentElement!.tagName === 'SECTION' ? first.parentElement! : null
+  if (!line) return ([...first.parentElement!.children] as HTMLElement[]).filter((el) => el.hasAttribute(name))
+  return [...line.parentElement!.children].flatMap((row) => ([...row.children] as HTMLElement[]).find((el) => el.hasAttribute(name)) ?? [])
+}
+
 const lineOf = (el: Element) => Number(el.getAttribute('data-line'))
 export const rowAtLine = (starts: number[], line: number) => Math.max(0, lastIndex(starts.length, (i) => starts[i] <= line))
 
 function elementOf(scroller: HTMLElement, row: number, starts: number[]): HTMLElement | null {
   const kind = kindOf(scroller)
-  if (kind !== 'line') return scroller.querySelector<HTMLElement>(`[${ATTR[kind]}="${row}"]`)
-  const list = scroller.querySelectorAll<HTMLElement>(LINES)
+  const list = rowsOf(scroller, kind)
+  if (kind !== 'line') return list.find((el) => el.getAttribute(ATTR[kind]) === String(row)) ?? null
   const line = starts[row]
   // 这一段的第一个元素；注释之类挪到文末的，落在它前面那一段
   const i = lastIndex(list.length, (n) => lineOf(list[n]) < line) + 1
@@ -62,7 +78,7 @@ function visibleIn(group: HTMLElement, top: number): HTMLElement {
 /** 视口顶上那一段。 */
 export function topPlace(scroller: HTMLElement, starts: number[]): Place | null {
   const kind = kindOf(scroller)
-  const list = scroller.querySelectorAll<HTMLElement>(kind === 'line' ? LINES : `[${ATTR[kind]}]`)
+  const list = rowsOf(scroller, kind)
   if (!list.length) return null
   const top = scroller.getBoundingClientRect().top
   const i = Math.min(list.length - 1, lastIndex(list.length, (n) => list[n].getBoundingClientRect().bottom <= top + 1) + 1)

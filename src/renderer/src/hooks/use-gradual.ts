@@ -1,6 +1,6 @@
 import { startTransition, useCallback, useEffect, useState } from 'react'
 
-const FIRST = 40
+const FIRST = 20 // 一屏放得下的段数还有富余
 const STEP = 90
 
 /**

@@ -177,6 +177,9 @@
 }
 .yi-side-card { position: absolute; top: 0; left: 0; width: 280px; visibility: hidden; transition: transform 180ms cubic-bezier(.2,.7,.2,1); animation: yi-side-in 160ms ease-out; }
 .yi-side-card:has([data-thread]) { z-index: 1; }
+/* 刚译好的一段淡入 */
+.yi-arrive { animation: yi-arrive 250ms ease-out; }
+@keyframes yi-arrive { from { opacity: .5; } }
 @keyframes yi-side-in { from { opacity: 0; } }
 @media (prefers-reduced-motion: reduce) { .yi-side-card { transition: none; animation: none; } }
 .reading blockquote p::before, .reading blockquote p::after { content: none; }

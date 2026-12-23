@@ -35,7 +35,8 @@ export default defineConfig({
   },
   preload: { plugins: [externalizeDepsPlugin()], resolve: { alias: { '@shared': resolve('src/shared') } } },
   renderer: {
-    build: { minify: true, rollupOptions: { input: { index: resolve('src/renderer/index.html'), pdfrender: resolve('src/renderer/pdfrender.html') } } },
+    build: { minify: !process.env.YI_PROFILE, // 剖析性能时留着函数名
+       rollupOptions: { input: { index: resolve('src/renderer/index.html'), pdfrender: resolve('src/renderer/pdfrender.html') } } },
     plugins: [react(), tailwindcss(), pdfResources()],
     worker: { format: 'es' },
     // 这两个包的浏览器版要用 document，后台线程里没有：统一用不依赖页面的那份

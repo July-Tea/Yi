@@ -26,3 +26,12 @@
 - 表格对照原页（`src/main/table-check.ts`）不调用模型，只列疑问，不自动改稿子；宁可漏报不误报。
 - 预览里屏幕外的段落不排版（`content-visibility`），量文字位置前先滚过去。
 - 编辑页、原文页先渲染看得见的段落，其余分批补上（`use-gradual.ts`）；整篇预览在后台线程里提前解析（`markdown-worker.ts`）。`markdown-tree.ts` 两边共用，里面不能碰 `document`。
+
+## 性能
+
+- 基准脚本 `tests/bench.mjs`（先 build）：自造 1500 段、300 页、120 张图的长文，量冷启动、切页、切文档、打字、滚动和动画。改了渲染、滚动、切换相关的代码要前后各跑一次；`OUT=` 存结果，`BASE=` 对比，`PROFILE=名字` 看剖析（用 `YI_PROFILE=1` 构建能看到函数名）。
+- 外层容器上不要写 `:has()` 去找后代：长文有十几万个节点，页面上每插入一个元素都会把整棵树找一遍。
+- 长文里按段取元素用 `place.ts` 的 `rowsOf`，不要对整个正文 `querySelectorAll`；键盘监听先看按键，再查弹窗。
+- 编辑页、翻译页的段落用 `use-kept.ts` 沿用没变的元素：依赖写全，回调从 ref 里取最新的。屏外段落不排版，别去量里面的字（先用 `checkVisibility({ contentVisibilityAuto: true })` 判断）。
+- 公式经 `math-cache.ts` 缓存，结果是共用的，后面的处理不能改它。
+- 启动时不载入对话 Agent（几 MB）：先看有没有做到一半的任务，没有就等界面稳下来再载入。

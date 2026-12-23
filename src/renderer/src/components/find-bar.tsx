@@ -91,6 +91,15 @@ export function scrollToRange(range: Range) {
   start.scrollIntoView({ block: 'center' }) // 屏外段落是懒排版的，先让它排出来
   const r = range.getBoundingClientRect()
   if (hidden()) box.scrollTop += r.top - box.getBoundingClientRect().top - box.clientHeight / 2
+  // 周围的段落接着排出来，可能把它挤出去：头两帧再各看一眼，期间人滚动了就不管
+  let at = box.scrollTop
+  let left = 2
+  const again = () => {
+    if (!start.isConnected || Math.abs(box.scrollTop - at) > 2) return
+    if (hidden()) { start.scrollIntoView({ block: 'center' }); at = box.scrollTop }
+    if (--left) requestAnimationFrame(again)
+  }
+  requestAnimationFrame(again)
 }
 
 function Action({ label, pressed, disabled, onClick, children }: { label: string; pressed?: boolean; disabled?: boolean; onClick(): void; children: ReactNode }) {

@@ -504,7 +504,20 @@ export function DocumentView({ doc, notes, chat, chatSlot, onOpenChat, onQuestio
     return place
   }
   /** jump：接下来有明确要去的地方，不必保持位置。 */
+  // 长文档换一页要排一会儿：点下去页签先亮，下一帧再换内容，手上不觉得卡
+  const [pressed, setPressed] = useState<Mode | null>(null)
+  const pressing = useRef(0)
+  const release = () => { cancelAnimationFrame(pressing.current); pressing.current = 0; setPressed(null) }
+  const press = (next: Mode) => {
+    if (sourceBlocks.length < 300) return changeMode(next)
+    release()
+    flushSync(() => setPressed(next))
+    // 等这一帧画出来，再一口气换完
+    const token = (pressing.current = requestAnimationFrame(() => setTimeout(() => { if (pressing.current === token) flushSync(() => go.current(next)) })))
+  }
+  useEffect(() => () => { cancelAnimationFrame(pressing.current); pressing.current = 0 }, [])
   const changeMode = (next: Mode, jump = false) => {
+    if (pressing.current) release()
     if (next === mode) return
     const place = stay(jump)
     if (mode === 'source') leftSource.current = place
@@ -612,7 +625,7 @@ export function DocumentView({ doc, notes, chat, chatSlot, onOpenChat, onQuestio
   useEffect(() => {
     if (!shown || mode === 'preview') return
     let cancel = () => {}
-    const timer = window.setTimeout(() => { warmed.current = true; cancel = warmPage(shown, doc.id) }, warmed.current ? 900 : 50) // 刚打开就做；之后等打字停下来
+    const timer = window.setTimeout(() => { warmed.current = true; cancel = warmPage(shown, doc.id) }, warmed.current ? 400 : 50) // 刚打开就做；之后等打字停下来
     return () => { window.clearTimeout(timer); cancel() }
   }, [shown, mode, doc.id])
   useEffect(() => {
@@ -654,7 +667,7 @@ export function DocumentView({ doc, notes, chat, chatSlot, onOpenChat, onQuestio
   return (
     <div className="flex h-full flex-col">
       <div className="@container flex h-10 shrink-0 items-center gap-3 border-b pr-2 pl-4 select-none">
-        <Tabs value={mode} onValueChange={(v) => changeMode(v as Mode)}>
+        <Tabs value={pressed ?? mode} onValueChange={(v) => press(v as Mode)}>
           <TabsList className="@max-xs:-ml-2 @max-xs:[&_button]:px-1 group-data-[orientation=horizontal]/tabs:h-7">
             {doc.hasPdf && <TabsTrigger value="source">原文</TabsTrigger>}
             <TabsTrigger value="edit">编辑</TabsTrigger>
@@ -711,7 +724,7 @@ export function DocumentView({ doc, notes, chat, chatSlot, onOpenChat, onQuestio
         >
         <div ref={content} className="yi-paper h-full">
         {mode === 'pair' ? (
-          <PairView actions={pairActions} doc={doc} pairs={pairsView} linked={linked} reveal={byRow ? reveal : null} zoom={zoom} />
+          <PairView at={arrival?.place.row ?? 0} actions={pairActions} doc={doc} pairs={pairsView} linked={linked} reveal={byRow ? reveal : null} zoom={zoom} />
         ) : text === null ? (
           <div className="space-y-3 p-8"><Skeleton className="h-6 w-1/2" /><Skeleton className="h-4 w-full" /><Skeleton className="h-4 w-5/6" /></div>
         ) : mode === 'source' ? (

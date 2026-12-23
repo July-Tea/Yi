@@ -1,3 +1,4 @@
+import { flushSync } from 'react-dom'
 import { memo, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react'
 import { AnimatePresence, motion } from 'motion/react'
 import { AlertCircle, Pencil, RefreshCw } from 'lucide-react'
@@ -19,6 +20,8 @@ import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip
 import { cn } from '@/lib/utils'
 import { columnSelect, SplitHandle, useSplit } from '@/components/split'
 import { documentOwnsKeys, isSelectAll, lentToMenu } from '@/lib/keys'
+import { useGradual } from '@/hooks/use-gradual'
+import { useKept } from '@/hooks/use-kept'
 import { useZoom, Zoomable, ZoomBadge, type Zoom } from '@/components/zoomable'
 
 /** 右键菜单对某段译文的操作。 */
@@ -57,6 +60,7 @@ const TranslationCell = memo(function TranslationCell({ row, docId, busy, asSour
 }) {
   const [editing, setEditing] = useState(false)
   const [draft, setDraft] = useState('')
+  const arrived = useRef(row.translation) // 打开页面时就有的译文直接显示，后来译好的才淡入
   const begin = () => { setDraft(row.translation ?? ''); setEditing(true) }
   useEffect(() => { if (editNow) begin() }, [editNow])
   const commit = async () => {
@@ -83,9 +87,9 @@ const TranslationCell = memo(function TranslationCell({ row, docId, busy, asSour
       {row.status === 'running' && !row.translation ? (
         <div className="space-y-2 pt-2"><Skeleton className="h-4 w-full" /><Skeleton className="h-4 w-11/12" /><Skeleton className="h-4 w-2/3" /></div>
       ) : row.translation ? (
-        <motion.div key={row.translation.length} initial={{ opacity: 0.5 }} animate={{ opacity: 1 }} transition={{ duration: 0.25 }} onDoubleClick={begin}>
+        <div key={row.translation.length} className={cn(row.translation !== arrived.current && 'yi-arrive')} onDoubleClick={begin}>
           <Markdown fragment docId={docId} className={cn(row.status === 'stale' && 'opacity-60')}>{row.translation}</Markdown>
-        </motion.div>
+        </div>
       ) : (
         <p className="text-muted-foreground/50 text-sm select-none">—</p>
       )}
@@ -105,7 +109,10 @@ const SourceCell = memo(function SourceCell({ docId, text }: { docId: string; te
   return <div className="text-foreground/70"><Markdown fragment docId={docId}>{text}</Markdown></div>
 })
 
-export function PairView({ doc, pairs, linked, reveal, zoom, actions }: { actions: React.RefObject<PairActions | null>; doc: DocRecord; pairs: Pairs; linked: boolean; reveal: { row: number } | null; zoom: Zoom }) {
+/** 屏外的段落先不排版，滚近了再排 */
+const LAZY = '[content-visibility:auto] [contain-intrinsic-size:auto_8rem]'
+
+export function PairView({ at, doc, pairs, linked, reveal, zoom, actions }: { /** 从第几段看起 */ at: number; actions: React.RefObject<PairActions | null>; doc: DocRecord; pairs: Pairs; linked: boolean; reveal: { row: number } | null; zoom: Zoom }) {
   const { rows, running, stats } = pairs
   const wrap = useRef<HTMLDivElement>(null)
   const layout = useGroups(useMemo(() => (rows ?? []).map((r) => r.source), [rows]))
@@ -124,6 +131,9 @@ export function PairView({ doc, pairs, linked, reveal, zoom, actions }: { action
   useImperativeHandle(actions, () => ({ edit: (index) => setEditing({ index }), retranslate }), [retranslate])
   const saveOne = useCallback((index: number, text: string) => latest.current.saveRow(index, text), [])
   const split = useSplit()
+  const keep = useKept()
+  const [whole, setWhole] = useState(false) // 全选、复制要用到整篇，等不及分批
+  const near = useGradual(rows?.length ?? 0, at, whole || !!reveal)
   // 不联动时两栏各放各的
   const zoomA = useZoom()
   const zoomB = useZoom()
@@ -134,6 +144,7 @@ export function PairView({ doc, pairs, linked, reveal, zoom, actions }: { action
       const root = wrap.current
       if (!root || !isSelectAll(e) || !documentOwnsKeys()) return
       e.preventDefault()
+      flushSync(() => setWhole(true))
       const col = (root.dataset.selecting ??= 'b')
       const cells = root.querySelectorAll(`[data-col="${col}"]`)
       if (!cells.length) return
@@ -149,11 +160,13 @@ export function PairView({ doc, pairs, linked, reveal, zoom, actions }: { action
   if (!rows) return <div className="space-y-3 p-8"><Skeleton className="h-6 w-1/2" /><Skeleton className="h-4 w-full" /></div>
   if (!rows.length) return <p className="text-muted-foreground p-8 text-sm">原文是空的，没有可对照的段落。</p>
 
-  const source = (row: PairRow) => <SourceCell docId={doc.id} text={row.source} />
+  const source = (row: PairRow) => near(row.index) && <SourceCell docId={doc.id} text={row.source} />
   const ordered = footnotesLast(layout.hidden.size ? rows.filter((r) => !layout.hidden.has(r.index)) : rows, (r) => r.source)
+  /** 一行里会变的东西；都没变就沿用上次的元素 */
+  const shared = (row: PairRow) => [doc.id, row, running, near(row.index), layout.number(row.index), layout.groups.get(row.index), reveal?.row === row.index, editing?.index === row.index ? editing : null]
   const translation = (row: PairRow) => (
     <div data-unit={row.index}>
-      <TranslationCell row={row} docId={doc.id} busy={running} asSource={reveal?.row === row.index} editNow={editing?.index === row.index ? editing : null} onRetranslate={retranslate} onSave={saveOne} />
+      {near(row.index) && <TranslationCell row={row} docId={doc.id} busy={running} asSource={reveal?.row === row.index} editNow={editing?.index === row.index ? editing : null} onRetranslate={retranslate} onSave={saveOne} />}
     </div>
   )
 
@@ -173,13 +186,13 @@ export function PairView({ doc, pairs, linked, reveal, zoom, actions }: { action
       {linked ? (
         // 联动：同一个滚动容器，段落逐行对齐，每段以虚线分隔
         <Zoomable zoom={zoom} data-place="pair" className="min-h-0 flex-1">
-          {ordered.map((row) => (
-            <section key={row.index} data-pos="" data-pair={row.index} style={split.rows} className="grid border-b border-dashed last:border-0">
+          {ordered.map((row) => keep(row.index * 2, [...shared(row), split.ratio], () => (
+            <section key={row.index} data-pos="" data-pair={row.index} style={split.rows} className={cn('grid border-b border-dashed last:border-0', LAZY)}>
               <Gutter row={row} n={layout.number(row.index)} group={layout.groups.get(row.index)} />
               <div data-col="a" className="min-w-0 px-6 py-4 @max-2xl:px-3">{source(row)}</div>
               <div data-col="b" className="min-w-0 border-l py-4 pr-10 pl-6 @max-2xl:pr-8 @max-2xl:pl-3">{translation(row)}</div>
             </section>
-          ))}
+          )))}
           <div className="h-24" />
         </Zoomable>
       ) : (
@@ -188,19 +201,19 @@ export function PairView({ doc, pairs, linked, reveal, zoom, actions }: { action
           <div className="min-h-0 min-w-0">
             <ZoomBadge zoom={zoomA} />
             <Zoomable expandable zoom={zoomA} data-place="pair" data-col="a" className="h-full">
-              {ordered.map((row) => (
-                <div key={row.index} data-pos="" data-pair={row.index} className="flex pr-6">
+              {ordered.map((row) => keep(row.index * 2, [...shared(row), 'a'], () => (
+                <div key={row.index} data-pos="" data-pair={row.index} className={cn('flex pr-6', LAZY)}>
                   <Gutter row={row} n={layout.number(row.index)} group={layout.groups.get(row.index)} />
                   <div className="min-w-0 flex-1 py-4">{source(row)}</div>
                 </div>
-              ))}
+              )))}
               <div className="h-24" />
             </Zoomable>
           </div>
           <div className="min-h-0 min-w-0 border-l">
             <ZoomBadge zoom={zoomB} />
             <Zoomable expandable zoom={zoomB} data-place="pair" data-col="b" className="h-full">
-              {ordered.map((row) => <div key={row.index} data-pos="" data-pair={row.index} className="py-4 pr-10 pl-6">{translation(row)}</div>)}
+              {ordered.map((row) => keep(row.index * 2 + 1, [...shared(row), 'b'], () => <div key={row.index} data-pos="" data-pair={row.index} className={cn('py-4 pr-10 pl-6', LAZY)}>{translation(row)}</div>))}
               <div className="h-24" />
             </Zoomable>
           </div>

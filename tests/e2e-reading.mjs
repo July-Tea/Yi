@@ -48,7 +48,7 @@ process.on('uncaughtException', async (e) => { console.error(e); await page.scre
 /** 把指针移到某段文字上（在给定范围内找第一处）。 */
 async function hoverText(scope, needle) {
   await page.mouse.move(5, 5); await wait(350)
-  const p = await page.evaluate(([scope, needle]) => {
+  const found = await page.evaluate(([scope, needle]) => {
     for (const root of document.querySelectorAll(scope)) {
       const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT)
       for (let n = walker.nextNode(); n; n = walker.nextNode()) {
@@ -56,14 +56,16 @@ async function hoverText(scope, needle) {
         if (at < 0) continue
         n.parentElement.scrollIntoView({ block: 'center' })
         const r = document.createRange(); r.setStart(n, at); r.setEnd(n, at + needle.length)
-        const b = r.getClientRects()[0]
-        return { x: b.x + b.width / 2, y: b.y + b.height / 2 }
+        window.__hover = r
+        return true
       }
     }
-    return null
+    return false
   }, [scope, needle])
-  assert(p, `页面上找不到「${needle}」`)
+  assert(found, `页面上找不到「${needle}」`)
   await wait(200)
+  // 屏外的段落滚到了才排版，停稳后再量位置
+  const p = await page.evaluate(() => { const b = window.__hover.getClientRects()[0]; return { x: b.x + b.width / 2, y: b.y + b.height / 2 } })
   await page.mouse.move(p.x, p.y, { steps: 3 })
   await wait(450)
 }

@@ -5,7 +5,6 @@ import remarkRehype from 'remark-rehype'
 import remarkGfm from 'remark-gfm'
 import remarkMath from 'remark-math'
 import remarkBreaks from 'remark-breaks'
-import rehypeKatex from 'rehype-katex'
 import rehypeRaw from 'rehype-raw'
 import rehypeSanitize, { defaultSchema, type Options as Schema } from 'rehype-sanitize'
 import { toParse5 } from 'hast-util-to-parse5'
@@ -13,6 +12,7 @@ import { serializeOuter } from 'parse5'
 import type { Root } from 'hast'
 import type { Root as MarkdownRoot } from 'mdast'
 import { stripLayout } from '@shared/table-layout'
+import { rehypeMath } from '@/lib/math-cache'
 import { rehypeColumns, remarkColumns } from '@/lib/columns'
 import { rehypeTables, remarkTableLayout } from '@/lib/tables'
 
@@ -99,8 +99,8 @@ const parser = unified().use(remarkParse).use(remarkGfm).use(remarkMath).use(rem
   .use(remarkTableLayout).use(remarkColumns).use(remarkHtmlPreviews).use(remarkRehype, { allowDangerousHtml: true, footnoteLabel: '注释', footnoteLabelProperties: {} })
 
 // 纯 Markdown 生成的树不必绕经 HTML 解析器。两条路径都经过同一套安全过滤。
-const plain = parser().use(rehypeSanitize, schema).use(rehypeLines).use(rehypeColumns).use(rehypeTables).use(rehypeKatex).freeze()
-const rich = parser().use(rehypeRaw).use(rehypeSvgImages).use(rehypeSanitize, schema).use(rehypeLines).use(rehypeColumns).use(rehypeTables).use(rehypeKatex).freeze()
+const plain = parser().use(rehypeSanitize, schema).use(rehypeLines).use(rehypeColumns).use(rehypeTables).use(rehypeMath).freeze()
+const rich = parser().use(rehypeRaw).use(rehypeSvgImages).use(rehypeSanitize, schema).use(rehypeLines).use(rehypeColumns).use(rehypeTables).use(rehypeMath).freeze()
 
 /** 并排与图片大小的注释由 remarkColumns 收走，不必为它们绕经 HTML 解析器 */
 const OWN = /<!--[ \t]*(?:columns:[\d. \t]*|column|\/columns|image:[ \t]*width[ \t]*=[ \t]*\d+%)[ \t]*-->/gi

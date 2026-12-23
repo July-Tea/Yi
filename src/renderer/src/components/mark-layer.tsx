@@ -5,13 +5,13 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react'
 import { createPortal } from 'react-dom'
 import { MessageSquareText, NotebookPen, Sparkles, Trash2 } from 'lucide-react'
-import { anchorOf, haystack, locateMark, COLORS, type Haystack, type Mark, type MarkColor } from '@shared/marks'
+import { anchorOf, COLORS, type Mark, type MarkColor } from '@shared/marks'
 import { Button } from '@/components/ui/button'
 import { ColorDots, Composer, Glance, NoColor, Thread } from '@/components/thread'
 import { scrollToRange } from '@/components/find-bar'
 import { useCommentMargin } from '@/hooks/use-comment-margin'
 import { domText, fromRange, toRange, type DomText } from '@/lib/dom-text'
-import { askReply, changeMark, lastColor, newComment, newMark, rememberColor, clearColor, removeMark, setLost, useMarks } from '@/lib/marks'
+import { askReply, changeMark, lastColor, newComment, newMark, rememberColor, clearColor, located, removeMark, setLost, useMarks } from '@/lib/marks'
 import { underPoint } from '@/lib/text-target'
 import { documentOwnsKeys } from '@/lib/keys'
 import { cn } from '@/lib/utils'
@@ -52,7 +52,7 @@ export function MarkLayer({ docId, scroller, content, side, text, beside, zoomed
   const all = useMarks(docId)
   const marks = useMemo(() => all.filter((m) => m.side === side), [all, side])
   const layer = useRef<HTMLDivElement>(null)
-  const cache = useRef<{ content: unknown; dom: DomText; hay?: Haystack } | null>(null)
+  const cache = useRef<{ content: unknown; dom: DomText } | null>(null)
   const ranges = useRef(new Map<string, Range>())
   const [picked, setPicked] = useState<{ range: Range; anchor: Anchor } | null>(null)
   const [open, setOpen] = useState<{ id: string; focus: boolean; /** 点右侧图标打开的：浮窗从图标那里出来 */ bubble?: boolean } | null>(null)
@@ -72,7 +72,7 @@ export function MarkLayer({ docId, scroller, content, side, text, beside, zoomed
   const find = useCallback((m: Pick<Mark, 'quote' | 'prefix' | 'suffix' | 'pos'>) => {
     const p = page()
     if (!p) return null
-    const hit = locateMark((p.hay ??= haystack(p.dom.text)), m)
+    const hit = located(p.dom.text, m)
     return hit && toRange(p.dom, hit.start, hit.end)
   }, [page])
 
@@ -139,9 +139,10 @@ export function MarkLayer({ docId, scroller, content, side, text, beside, zoomed
       const origin = column.getBoundingClientRect()
       const right = reading()!.getBoundingClientRect().right
       const at = items.map(({ range }) => {
-        const r = range.getClientRects()[0]
-        // 屏幕外的段落还没排版，量不到字：先放在段首，排出来以后会再量
-        const line = r?.height ? r.top + r.height / 2 : (range.startContainer.parentElement?.closest('.reading > *')?.getBoundingClientRect().top ?? 0) + 14 * zoom
+        // 屏幕外的段落还没排版，去量字会逼着它排：先放在段首，排出来以后会再量
+        const block = range.startContainer.parentElement?.closest('.reading > *')
+        const r = !block || block.checkVisibility({ contentVisibilityAuto: true }) ? range.getClientRects()[0] : undefined
+        const line = r?.height ? r.top + r.height / 2 : (block?.getBoundingClientRect().top ?? 0) + 14 * zoom
         return (line - origin.top) / zoom
       })
       if (cards) {

@@ -128,8 +128,9 @@ export async function recover(emit: Emit) {
     const id = entry.name
     const folder = await docPath(id)
     const saved = await readFile(await recoveryFile(id), 'utf8').then(JSON.parse).catch(() => null)
+    if (!saved) continue
     const meta = await readMeta(id)
-    if (!saved || meta?.stage !== 'converting') continue
+    if (meta?.stage !== 'converting') continue
     const names = await readdir(folder)
     if (saved.reviewOnly === true) {
       const file = names.find((name) => name.endsWith('_cleaned.md'))
