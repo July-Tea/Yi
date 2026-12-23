@@ -46,6 +46,14 @@ describe('原页对应稿子的哪几段', () => {
     expect(pagesWith([A, B, C, D].join('\n\n'), texts, (b) => b === D)).toEqual([3])
     expect(new Set(pagesOfParts([`${A}\n\n${B}\n\n`, `${C}\n\n${D}\n`], ['', '', '', '']).flat())).toEqual(new Set([1, 2, 3, 4]))
   })
+  it('目录页上有每一章的标题，也只归挨着它的那一段', () => {
+    const names = ['Early Evidence on Machine Adoption', 'Matching Firms with Payroll Records', 'Hiring Slows after Large Purchases', 'What Remains for Future Work']
+    const words = 'amber birch cedar dune ember fjord grove heath inlet jetty knoll larch maple north ocean plume quartz ridge slate thorn umber vale willow yarrow'.split(' ')
+    const body = (n: number) => Array.from({ length: 30 }, (_, i) => words[(i * (n + 3) + n) % words.length] + n).join(' ')
+    const parts = names.map((name, i) => `# ${name}\n\n${body(2 * i)}\n\n${body(2 * i + 1)}\n\n`)
+    const texts = ['Contents\n' + names.join('\n'), ...names.flatMap((name, i) => [`${name}\n${body(2 * i)}`, body(2 * i + 1)])]
+    expect(pagesOfParts(parts, texts)).toEqual([[1, 2, 3], [4, 5], [6, 7], [8, 9]])
+  })
   it('并排的一组不拆开', () => {
     const doc = [A, '<!-- columns: 1 1 -->', '![](assets/a.png)', '<!-- column -->', '![](assets/b.png)', '<!-- /columns -->', B].join('\n\n')
     expect(matchPages(doc, [A, B]).map((p) => p.rows)).toEqual([[0, 1, 2, 3, 4, 5], [1, 2, 3, 4, 5, 6]])

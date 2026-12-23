@@ -480,3 +480,13 @@
 :root[data-slide-left] #sidebar-resize, :root[data-slide-agent] #agent-resize { opacity: 0; }
 :root[data-slide-left] [data-main], :root[data-slide-agent] [data-agent-box] { box-shadow: -1px 0 0 var(--border); }
 :root[data-slide-left] [data-header-toggle] { display: block; overflow: hidden; }
+
+/* 复核进度的页片：一页一片，四个阶段上下对齐。没有这一页的事只留一个点 */
+.yi-leaves { display: grid; grid-template-columns: repeat(var(--n), minmax(0, 1fr)); column-gap: var(--gap); align-items: end; height: 1.75rem; margin-top: .625rem; }
+.yi-leaves > i { height: 1.25rem; border-radius: 1.5px; background: transparent; transition: height .25s ease, background-color .25s ease; }
+.yi-leaves > [data-leaf=none] { height: 2px; background: color-mix(in oklab, var(--foreground) 14%, transparent); }
+.yi-leaves > [data-leaf=todo] { box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--foreground) 26%, transparent); }
+.yi-leaves[data-dense] > [data-leaf=todo] { box-shadow: none; background: color-mix(in oklab, var(--foreground) 13%, transparent); }
+.yi-leaves > [data-leaf=done] { background: color-mix(in oklab, var(--signal) 42%, var(--background)); }
+.yi-leaves > [data-leaf=now] { height: 1.75rem; background: var(--signal); }
+.yi-leaves > [data-at] { outline: 1.5px solid var(--foreground); outline-offset: 1px; }

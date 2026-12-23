@@ -21,6 +21,7 @@ const jobs = [
   ['sidebar', 'tests/e2e-sidebar.mjs'],
   ['search', 'tests/e2e-search.mjs'],
   ['errors', 'tests/e2e-errors.mjs'],
+  ['review-steps', 'tests/e2e-review-steps.mjs'],
   ['model-test', 'tests/e2e-model-test.mjs'],
   ['pdf-resize', 'tests/e2e-pdf-resize.mjs'],
   ['smart-zoom', 'tests/e2e-smart-zoom.mjs'],

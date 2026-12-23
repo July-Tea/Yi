@@ -1,77 +1,95 @@
-import { motion } from 'motion/react'
-import { AlertCircle, Check, Clock, Loader2, RotateCcw, X } from 'lucide-react'
+import { useEffect, useState, type CSSProperties } from 'react'
+import { ArrowLeft, BookOpen, RotateCcw } from 'lucide-react'
 import type { ConvertEvent, DocRecord } from '@shared/types'
+import { AgentLine, ReviewSteps, reviewHeadline, Step, type StepState } from '@/components/review-steps'
+import { Markdown } from '@/components/markdown'
 import { Button } from '@/components/ui/button'
-import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from '@/components/ui/card'
-import { Progress } from '@/components/ui/progress'
+
+/** 已经跑了多久。不报还剩多久：每一页要不要改、改几次，事先不知道。 */
+function Elapsed({ since }: { since: number }) {
+  const [, tick] = useState(0)
+  useEffect(() => { const timer = setInterval(() => tick((n) => n + 1), 15_000); return () => clearInterval(timer) }, [])
+  const minutes = Math.floor((Date.now() - since) / 60_000)
+  return <span className="text-muted-foreground shrink-0 text-xs tabular-nums">{minutes < 1 ? '刚开始' : minutes < 60 ? `已用 ${minutes} 分钟` : `已用 ${Math.floor(minutes / 60)} 小时 ${minutes % 60} 分`}</span>
+}
+
+/** 复核时先读现在的稿子。只能看：这时改了稿子，复核结果就写不回去。 */
+function Draft({ doc, headline, onBack }: { doc: DocRecord; headline: string; onBack(): void }) {
+  const [text, setText] = useState<string | null>(null)
+  const [error, setError] = useState(false)
+  const file = doc.files[0]
+  useEffect(() => {
+    let alive = true
+    void window.yi.library.read(doc.id, file).then((t) => alive && setText(t), () => alive && setError(true))
+    return () => { alive = false }
+  }, [doc.id, file])
+  return (
+    <div className="flex h-full flex-col">
+      <div className="flex h-11 shrink-0 items-center gap-3 border-b px-3">
+        <Button variant="ghost" size="sm" autoFocus onClick={onBack}><ArrowLeft /> 回到进度</Button>
+        <p role="status" className="text-muted-foreground min-w-0 truncate text-xs">{headline}。这是复核前的稿子，只能看，复核完再改。</p>
+      </div>
+      <div className="min-h-0 flex-1 overflow-y-auto" data-draft="" tabIndex={0}>
+        <div className="reading-column px-8 py-10" style={{ '--beside': 0 } as CSSProperties}>
+          {error ? <p className="text-destructive text-sm">稿子没有读出来，回到进度再试一次。</p> : text !== null && <Markdown docId={doc.id}>{text}</Markdown>}
+        </div>
+      </div>
+    </div>
+  )
+}
 
 export function ConvertStatus({ doc, event }: { doc: DocRecord; event?: ConvertEvent }) {
+  const [reading, setReading] = useState(false)
   const failed = doc.stage === 'failed'
   const queued = doc.stage === 'queued'
   /** 上一段做完了，在等下一段的名额 */
   const waiting = !queued && !!event?.waiting
+  const idle = queued || waiting
   const total = event?.total ?? 0
-  const all = [['extracting', '提取版面、公式与图片'], ['cleaning', '整理 Markdown 排版'], ['reviewing', 'Agent 复核']] as const
-  const steps = doc.reviewing ? all.slice(2) : all
-  const at = steps.findIndex(([k]) => k === event?.stage)
-  const fraction = total ? (event?.current ?? 0) / total : 0
-  const value = queued ? 0 : event?.stage === 'extracting' ? (total ? 2 + 8 * fraction : 5) : event?.stage === 'reviewing' ? 80 + 20 * fraction : total ? 10 + 70 * fraction : 10
+  const current = event?.current ?? 0
+  const at = queued ? -1 : ['extracting', 'cleaning', 'reviewing'].indexOf(event?.stage ?? '')
+  const agents = event?.agents ?? []
 
+  const [headline, sub] = failed ? ['转换失败', '']
+    : idle ? ['排队中', '前面的文档处理完后会自动开始']
+    : at === 0 ? ['正在提取版面、公式与图片', total ? '' : '通常要一到两分钟，可以先做别的事']
+    : at === 1 ? ['正在整理排版', '接上断开的段落，理顺标题和注释']
+    : at === 2 ? reviewHeadline(event)
+    : [event?.message ?? '准备中', '']
+  const state = (i: number): StepState => (at > i ? 'done' : at === i && !idle ? 'now' : 'todo')
+
+  if (reading && doc.reviewing && !failed) return <Draft doc={doc} headline={headline} onBack={() => setReading(false)} />
   return (
-    <div className="flex h-full items-center justify-center p-8">
-      <motion.div initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} className="w-full max-w-md">
-        <Card>
-          <CardHeader>
-            <CardTitle className="flex items-center gap-2">
-              {failed ? <AlertCircle className="text-destructive size-5" /> : <Loader2 className="size-5 animate-spin" />}
-              {failed ? '转换失败' : queued ? '排队中' : event?.message ?? '准备中…'}
-            </CardTitle>
-            <CardDescription className="truncate">{doc.title}</CardDescription>
-          </CardHeader>
-          <CardContent className="space-y-2">
-            {failed ? (
-              <p className="text-destructive text-sm break-words select-text">{doc.error}</p>
-            ) : (
-              <>
-                <ol className="text-muted-foreground mb-3 space-y-1.5 text-sm">
-                  {steps.map(([k, label], i) => {
-                    const state = queued ? 'todo' : i === at ? 'now' : i < at ? 'done' : 'todo'
-                    return (
-                      <li key={k} className={state === 'now' ? 'text-foreground flex items-center gap-2' : 'flex items-center gap-2'}>
-                        {state === 'done' ? <Check className="text-signal size-4" /> : state === 'now' ? (waiting ? <Clock className="text-muted-foreground size-4" /> : <Loader2 className="size-4 animate-spin" />) : <span className="size-4 rounded-full border" />}
-                        {label}
-                      </li>
-                    )
-                  })}
-                </ol>
-                <Progress value={value} className="*:data-[slot=progress-indicator]:bg-signal" />
-                <p className="text-muted-foreground text-xs">
-                  {queued || waiting ? '前面的文档处理完后会自动开始' : event?.stage === 'extracting' ? (total ? `已提取 ${event.current}/${total} 页` : '通常需要一到两分钟，可以先做别的事') : event?.stage === 'reviewing' ? (total ? `已完成 ${event?.current}/${total} 个 Agent` : '正在准备页面') : total ? `整理段落 ${event?.current}/${total}` : '正在准备'}
-                </p>
-                {!queued && !waiting && !!event?.agents?.length && (
-                  <ul className="yi-agents max-h-40 space-y-1 overflow-auto border-t pt-2 text-xs" aria-label="进展">
-                    {/* 正在跑的排前面：列表有高度限制，新开始的不能被压在下面 */}
-                    {[...event.agents.filter((a) => !a.done), ...event.agents.filter((a) => a.done).reverse()].map((a) => (
-                      <li key={a.name} className="flex items-start gap-2 [&>svg]:mt-0.5">
-                        {a.failed ? <AlertCircle className="text-destructive size-3 shrink-0" /> : a.done ? <Check className="text-signal size-3 shrink-0" /> : <Loader2 className="size-3 shrink-0 animate-spin" />}
-                        <span className="w-16 shrink-0">{a.name}</span>
-                        <span className={a.failed ? 'min-w-0 break-words' : 'text-muted-foreground line-clamp-2 min-w-0 break-words'}>{a.doing}</span>
-                      </li>
-                    ))}
-                  </ul>
-                )}
-              </>
+    <div className="h-full overflow-y-auto" data-convert="">
+      <div className="mx-auto flex min-h-full w-full max-w-2xl flex-col justify-center px-8 py-10">
+        <header className="mb-5">
+          <div role="status"><h2 className="font-serif text-[1.75rem] leading-tight font-semibold text-balance tabular-nums">{headline}</h2></div>
+          <div className="mt-2 flex items-baseline justify-between gap-6">
+            <p className="text-muted-foreground min-w-0 text-sm">{sub || doc.title}</p>
+            {!idle && !failed && event?.flow && <Elapsed since={event.flow.startedAt} />}
+          </div>
+        </header>
+        {failed ? <p className="text-destructive text-sm break-words select-text">{doc.error}</p> : (
+          <div className="border-t">
+            {!doc.reviewing && (
+              <ol className="divide-y border-b">
+                <Step name="提取版面、公式与图片" state={state(0)} count={at === 0 && total ? `${current}/${total} 页` : ''} />
+                <Step name="整理排版" state={state(1)} count={at === 1 && total ? `${current}/${total} 段` : ''} lines={at === 1 && agents.length ? agents.filter((a) => !a.done || a.failed).map((a) => <AgentLine key={a.name} agent={a} />) : undefined} />
+                {at !== 2 && <Step name="Agent 复核" state="todo" />}
+              </ol>
             )}
-          </CardContent>
-          <CardFooter className="gap-2">
-            {failed ? (
-              doc.hasPdf && <Button onClick={() => void window.yi.convert.retry(doc.id)}><RotateCcw /> 重试</Button>
-            ) : (
-              <Button variant="outline" onClick={() => void window.yi.convert.cancel(doc.id)}><X /> 取消</Button>
-            )}
-          </CardFooter>
-        </Card>
-      </motion.div>
+            {(doc.reviewing || at === 2) && <ReviewSteps flow={idle ? undefined : event?.flow} agents={idle ? [] : agents} />}
+          </div>
+        )}
+        <footer className="mt-6 flex gap-2">
+          {failed ? doc.hasPdf && <Button onClick={() => void window.yi.convert.retry(doc.id)}><RotateCcw /> 重试</Button> : (
+            <>
+              {doc.reviewing && !!doc.files.length && <Button variant="outline" onClick={() => setReading(true)}><BookOpen /> 先读现在的稿子</Button>}
+              <Button variant={doc.reviewing && doc.files.length ? 'ghost' : 'outline'} className="text-muted-foreground" onClick={() => void window.yi.convert.cancel(doc.id)}>{doc.reviewing ? '取消复核' : '取消'}</Button>
+            </>
+          )}
+        </footer>
+      </div>
     </div>
   )
 }

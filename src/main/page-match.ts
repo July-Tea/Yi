@@ -87,13 +87,30 @@ export function pagesOfParts(parts: string[], texts: string[]): number[][] {
   const blocks = splitParagraphs(parts.join(''))
   const owner: number[] = []
   parts.forEach((p, i) => { for (const _ of splitParagraphs(p)) owner.push(i) })
-  const out: number[][] = parts.map(() => [])
-  matchPages(parts.join(''), texts).forEach(({ rows }, n) => {
+  // 每一段在每一页上占多少字、占这一页的几成
+  const share = matchPages(parts.join(''), texts).map(({ rows }) => {
     const size = parts.map(() => 0)
     for (const r of rows) size[owner[r] ?? parts.length - 1] += blocks[r].length
     const total = size.reduce((a, b) => a + b, 0)
-    const most = size.indexOf(Math.max(...size))
-    size.forEach((k, i) => { if (i === most || (total && k / total >= 0.15)) out[i].push(n + 1) })
+    return size.map((k) => ({ size: k, part: total ? k / total : 0, most: k === Math.max(...size) }))
+  })
+  const out = parts.map((_, i) => {
+    const pages = share.flatMap((s, n) => (s[i].part >= 0.15 || (s[i].most && s[i].size) ? [n + 1] : []))
+    // 目录页上有每一章的标题，看着像每段都有份：只留这一段成片的那几页，离得远的要占到一半才算
+    const runs: number[][] = []
+    for (const n of pages) { const last = runs.at(-1); if (last && n - last.at(-1)! <= 2) last.push(n); else runs.push([n]) }
+    const weight = (run: number[]) => run.reduce((sum, n) => sum + share[n - 1][i].size, 0)
+    const main = runs.reduce((a, b) => (weight(b) > weight(a) ? b : a), [])
+    return pages.filter((n) => main.includes(n) || share[n - 1][i].part >= 0.5)
+  })
+  // 没人要的页归最近的那一段，一页都不漏
+  texts.forEach((_, at) => {
+    const n = at + 1
+    if (out.some((p) => p.includes(n))) return
+    const far = out.map((p) => Math.min(...p.map((x) => Math.abs(x - n))))
+    const near = out[Math.max(0, far.indexOf(Math.min(...far)))]
+    near.push(n)
+    near.sort((a, b) => a - b)
   })
   return out
 }

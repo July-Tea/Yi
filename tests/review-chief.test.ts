@@ -1,3 +1,4 @@
+import type { AgentActivity, ReviewFlow } from '../src/shared/types'
 import { describe, expect, it, vi } from 'vitest'
 import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -188,6 +189,7 @@ describe('整条流程', () => {
     const seen = new Set<string>()
     const tools: Record<string, string[]> = {}
     const turns: Record<string, number> = {}
+    let last!: { agents: AgentActivity[]; flow: ReviewFlow }
     await reviewWithAgents(doc, {
       conf: { model: 'm', baseUrl: 'http://x', apiKey: 'k' }, raw: doc, witness: PAGE, signal: new AbortController().signal,
       workdir: join(mkdtempSync(join(tmpdir(), 'yi-chief-')), '.agent'), retryDelays: [],
@@ -195,7 +197,7 @@ describe('整条流程', () => {
       pageTexts: ['Title\n' + para(1), PAGE, para(2), ...Array(27).fill('')],
       render: async () => ['data:image/jpeg;base64,BBBB'],
       tables: async (_md, onProgress) => { onProgress?.(0, 2); onProgress?.(1, 2); onProgress?.(2, 2); return [] },
-      onProgress: (_d, _t, agents) => agents.forEach((a) => seen.add(`${a.name}：${a.doing}`)),
+      onProgress: (_d, _t, agents, flow) => { agents.forEach((a) => seen.add(`${a.name}：${a.doing}`)); last = { agents, flow } },
       run: async (input: RunInput) => {
         prompts[input.editable] = input.prompt
         turns[input.editable] = input.maxTurns
@@ -211,6 +213,10 @@ describe('整条流程', () => {
     expect(turns['part-01.md']).toBe(75) // 30 页：轮数跟着页数走
     expect(prompts['full.md']).toContain('前面改动过：第 3 页')
     expect(tools['part-01.md']).toEqual(expect.arrayContaining(['compare_page', 'hand_over']))
+    // 界面按这些画：阶段的先后、哪些页看过、终审重看哪几页
+    expect(last.agents.map((a) => a.stage)).toEqual(['part', 'copy', 'final'])
+    expect(last.flow).toMatchObject({ pages: 30, looked: [3], again: [{ page: 3, why: '前面改动过' }], rechecked: [3] })
+    expect(last.flow.mine).toHaveLength(30)
     expect([...seen]).toEqual(expect.arrayContaining(['第 1 部分：对照第 3 页（1/30）', '抄录表格：对着原页抄 1/2', '抄录表格：完成，抄了 2 张', '终审：准备中：比对版面、找要重看的页', '终审：对照第 3 页（1/1）']))
   })
 })

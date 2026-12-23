@@ -143,6 +143,8 @@ export interface ConvertEvent {
   waiting?: boolean
   /** 整理与复核阶段正在做什么（只含页码、次数，不含正文） */
   agents?: AgentActivity[]
+  /** 复核阶段：各页走到哪了 */
+  flow?: ReviewFlow
   /** 只重新复核（不重新提取、整理） */
   reviewOnly?: boolean
   /** 结束时：有 Agent 没能完成复核 */
@@ -153,9 +155,33 @@ export interface ConvertEvent {
   summary?: { figures: number; rescued: number; questions: number }
 }
 
+/** 复核的四个阶段，按先后 */
+export type ReviewStage = 'part' | 'copy' | 'table' | 'final'
+
+/** 复核走到哪了，按页记（只有页码和原因的种类，不含正文） */
+export interface ReviewFlow {
+  startedAt: number
+  /** 原页一共几页 */
+  pages: number
+  /** 分段要看的页、看过的页 */
+  mine: number[]
+  looked: number[]
+  /** 抄过表格的页 */
+  copied: number[]
+  /** 终审要重看的页和原因；看过的页 */
+  again: { page: number; why: string }[]
+  rechecked: number[]
+}
+
 export interface AgentActivity {
   name: string
   doing: string
+  /** 复核里属于哪个阶段 */
+  stage?: ReviewStage
+  /** 正在看（或负责）原页第几页 */
+  page?: number
+  /** 还没轮到 */
+  waiting?: boolean
   done?: boolean
   failed?: boolean
 }

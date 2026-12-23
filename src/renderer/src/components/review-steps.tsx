@@ -1,0 +1,171 @@
+import { memo, useState, type CSSProperties, type ReactNode } from 'react'
+import { Check, ChevronRight, CircleAlert, Circle, Loader2 } from 'lucide-react'
+import type { AgentActivity, ConvertEvent, ReviewFlow, ReviewStage } from '@shared/types'
+import { cn } from '@/lib/utils'
+
+/* ── 页片：每个阶段一排，一页一片，几排上下对齐。同一竖列就是同一页 ── */
+
+type Leaf = 'none' | 'todo' | 'now' | 'done'
+
+const Leaves = memo(function Leaves({ leaves, at, label }: { leaves: Leaf[]; at: number | null; label: string }) {
+  return (
+    <div role="img" aria-label={label} className="yi-leaves" data-dense={leaves.length > 120 || undefined} style={{ '--n': leaves.length, '--gap': leaves.length > 120 ? '1px' : '2px' } as CSSProperties}>
+      {leaves.map((leaf, i) => <i key={i} data-leaf={leaf} data-at={at === i + 1 || undefined} />)}
+    </div>
+  )
+}, (a, b) => a.at === b.at && a.label === b.label && a.leaves.join() === b.leaves.join())
+
+/** 一排有没有轮到的页：在看的、看过的、要看还没看的，其余和这个阶段无关 */
+const leavesOf = (pages: number, wanted: number[], done: number[], now: number[]): Leaf[] =>
+  Array.from({ length: pages }, (_, i) => (now.includes(i + 1) ? 'now' : done.includes(i + 1) ? 'done' : wanted.includes(i + 1) ? 'todo' : 'none'))
+
+/* ── 一个阶段一行 ── */
+
+export type StepState = 'todo' | 'now' | 'done' | 'failed'
+export function Step({ name, state, note, count, children, lines, more }: { name: string; state: StepState; note?: string; count?: string; children?: ReactNode; lines?: ReactNode; more?: ReactNode }) {
+  const [open, setOpen] = useState(false)
+  const Icon = state === 'done' ? Check : state === 'failed' ? CircleAlert : state === 'now' ? Loader2 : Circle
+  const head = (
+    <>
+      <Icon aria-label={{ done: '已完成', failed: '有没做成的', now: '进行中', todo: '还没开始' }[state]}
+        className={cn('mt-0.5 size-4', state === 'done' ? 'text-signal' : state === 'failed' ? 'text-destructive' : state === 'now' ? 'text-signal animate-spin motion-reduce:animate-none' : 'text-muted-foreground/40')} />
+      <span className={cn('text-sm', state === 'now' ? 'font-medium' : state === 'todo' && 'text-muted-foreground')}>
+        {name}
+        {note && <span className="text-muted-foreground ml-2.5 text-xs font-normal">{note}</span>}
+      </span>
+      <span className="text-muted-foreground flex items-center gap-1.5 text-xs leading-5 tabular-nums">
+        {count}
+        {more && <ChevronRight aria-hidden className={cn('size-3.5 motion-safe:transition-transform', open && 'rotate-90')} />}
+      </span>
+    </>
+  )
+  const grid = 'grid w-full grid-cols-[1rem_minmax(0,1fr)_auto] gap-x-3 text-left'
+  return (
+    <li className="py-3.5" data-step={state} aria-current={state === 'now' ? 'step' : undefined}>
+      {more
+        ? <button type="button" aria-expanded={open} onClick={() => setOpen(!open)} className={cn(grid, 'focus-visible:ring-ring rounded-md outline-none focus-visible:ring-2 focus-visible:ring-offset-4 focus-visible:ring-offset-background')}>{head}</button>
+        : <div className={grid}>{head}</div>}
+      <div className="pl-7">
+        {children}
+        {open && more ? <ul className="mt-3 grid gap-1.5 text-xs" aria-label={`${name}的明细`}>{more}</ul> : lines ? <ul className="mt-3 grid gap-1.5 text-xs" aria-label="进展">{lines}</ul> : null}
+      </div>
+    </li>
+  )
+}
+
+/** 一个 Agent 一行 */
+export function AgentLine({ agent: a }: { agent: AgentActivity }) {
+  return (
+    <li className="grid grid-cols-[7.5rem_minmax(0,1fr)] gap-3">
+      <span className={cn(a.waiting && 'text-muted-foreground')}>{a.name}</span>
+      <span className={cn('min-w-0 break-words', a.failed ? 'text-destructive' : 'text-muted-foreground', !a.failed && 'line-clamp-2')}>{a.doing}</span>
+    </li>
+  )
+}
+
+const STAGES: { id: ReviewStage; name: string; todo: string }[] = [
+  { id: 'part', name: '分段对照', todo: '' },
+  { id: 'copy', name: '抄录表格', todo: '对着原页另抄一份，用来核对' },
+  { id: 'table', name: '核对表格', todo: '每张表单独核对一遍' },
+  { id: 'final', name: '终审', todo: '通读全文，重看有改动和疑点的页' }
+]
+
+const running = (list: AgentActivity[]) => list.filter((a) => !a.done && !a.waiting)
+const pagesIn = (list: AgentActivity[]) => running(list).flatMap((a) => a.page ?? [])
+
+/** 一句话说清走到哪了 */
+export function reviewHeadline(event?: ConvertEvent): [string, string] {
+  const { flow, agents = [] } = event ?? {}
+  if (!flow) return ['正在准备复核', '载入原页，切分稿子']
+  const of = (id: ReviewStage) => agents.filter((a) => a.stage === id)
+  const chief = of('final').find((a) => a.name === '终审')
+  if (chief) {
+    const fixing = running(of('final')).filter((a) => a !== chief)
+    if (fixing.length) return ['终审派人修改', '改完后由终审验收']
+    if (!chief.page) return chief.doing.startsWith('准备中') ? ['正在准备终审', '比对版面，挑出要重看的页'] : ['终审在通读全文', flow.again.length ? `读完后重看 ${flow.again.length} 页` : '看标题、注释和前后衔接']
+    const nth = flow.rechecked.filter((n) => flow.again.some((x) => x.page === n)).length
+    return [`终审看到第 ${chief.page} 页`, nth ? `要重看 ${flow.again.length} 页，已打开 ${nth} 页` : '通读时发现可疑，打开原页核对']
+  }
+  if (of('table').length) return ['正在逐张核对表格', '原页、另抄的一份和稿子，三样对着看']
+  if (of('copy').length) return of('copy')[0].done ? ['正在准备核对表格', '比对抄录和稿子'] : ['正在抄录表格', '只看原页另抄一份，用来核对稿子']
+  const busy = running(of('part')).length
+  return ['正在逐页对照原文', busy > 1 ? `${busy} 个 Agent 各看一段` : busy ? '一个 Agent 在看' : '马上开始']
+}
+
+export function ReviewSteps({ flow, agents }: { flow?: ReviewFlow; agents: AgentActivity[] }) {
+  const [at, setAt] = useState<number | null>(null)
+  const of = (id: ReviewStage) => agents.filter((a) => a.stage === id)
+  const [parts, copy, tables, final] = STAGES.map((s) => of(s.id))
+  const reached = final.length ? 3 : tables.length ? 2 : copy.length ? 1 : 0
+  const pages = flow?.pages ?? 0
+  const chief = final.find((a) => a.name === '终审')
+
+  const again = flow?.again.map((x) => x.page) ?? []
+  const again2 = flow?.rechecked.filter((n) => again.includes(n)) ?? []
+  const looked = flow?.looked.filter((n) => flow.mine.includes(n)) ?? []
+  const sheets = tables.flatMap((a) => a.page ?? [])
+  const rows = flow && pages ? [
+    leavesOf(pages, flow.mine, flow.looked, pagesIn(parts)),
+    leavesOf(pages, sheets, flow.copied, []),
+    leavesOf(pages, sheets, tables.filter((a) => a.done).flatMap((a) => a.page ?? []), pagesIn(tables)),
+    leavesOf(pages, again, flow.rechecked, pagesIn(final))
+  ] : null
+
+  const ready = tables.filter((a) => a.done).length
+  const counts = [
+    flow?.mine.length ? `${looked.length}/${flow.mine.length} 页` : parts.length ? `${parts.filter((a) => a.done).length}/${parts.length} 段` : '',
+    /(\d+)\/(\d+)$/.exec(copy[0]?.doing ?? '')?.[0].concat(' 张') ?? (copy[0]?.done ? `${tables.length || flow?.copied.length || ''} 张`.trim() : ''),
+    tables.length ? `${ready}/${tables.length} 张` : '',
+    again.length ? `${again2.length}/${again.length} 页` : ''
+  ]
+
+  /** 指着的那一页在各阶段经过了什么 */
+  const story = (n: number) => {
+    if (!flow || !rows) return ''
+    const [a, , c, d] = rows.map((r) => r[n - 1])
+    const why = flow.again.find((x) => x.page === n)?.why
+    return [
+      a === 'now' ? '正在对照' : a === 'done' ? '对照过' : a === 'todo' ? '还没对照' : '',
+      c === 'now' ? '表格正在核对' : c === 'done' ? '表格核对过' : c === 'todo' ? '有表格要核对' : '',
+      d === 'now' ? '终审正在看' : d === 'done' ? '终审看过' : d === 'todo' ? '等终审重看' : '',
+    ].filter(Boolean).join('，') + (why ? `（${why}）` : '')
+  }
+  const point = (e: React.PointerEvent) => {
+    const box = (e.currentTarget as HTMLElement).querySelector('.yi-leaves')?.getBoundingClientRect()
+    if (!box || !pages) return
+    const n = Math.floor(((e.clientX - box.left) / box.width) * pages) + 1
+    setAt(n >= 1 && n <= pages ? n : null)
+  }
+
+  return (
+    <div onPointerMove={point} onPointerLeave={() => setAt(null)}>
+      {/* 页片的表头：平时标两头的页码，指着哪一页就说哪一页 */}
+      {!!pages && (
+        <div className="text-muted-foreground flex h-9 items-end justify-between gap-4 pl-7 text-xs tabular-nums" aria-hidden>
+          {at ? <p className="truncate"><b className="text-foreground mr-2 font-medium">第 {at} 页</b>{story(at)}</p> : <><span>第 1 页</span><span>第 {pages} 页</span></>}
+        </div>
+      )}
+      <ol className="divide-y">
+        {STAGES.map(({ id, name, todo }, i) => {
+          const list = [parts, copy, tables, final][i]
+          const skipped = !list.length && i < reached
+          const state: StepState = i > reached || !flow ? 'todo' : i === reached && !(chief?.done && i === 3) ? 'now' : list.some((a) => a.failed) ? 'failed' : 'done'
+          const live = i === 1 ? [] : [...running(list), ...list.filter((a) => a.failed)]
+          return (
+            <Step key={id} name={name} state={state} count={skipped ? '' : counts[i]}
+              note={skipped ? '没有表格，跳过' : state === 'todo' ? todo : undefined}
+              lines={state === 'now' || state === 'failed' ? live.map((a) => <AgentLine key={a.name} agent={a} />) : undefined}
+              more={i !== 1 && list.length > live.length || (i === 3 && again.length) ? (
+                <>
+                  {list.map((a) => <AgentLine key={a.name} agent={a} />)}
+                  {i === 3 && flow!.again.map(({ page, why }) => <AgentLine key={page} agent={{ name: `第 ${page} 页`, doing: `${why}，${chief?.page === page && !chief.done ? '正在看' : flow!.rechecked.includes(page) ? '看过' : '等着重看'}`, waiting: !flow!.rechecked.includes(page) }} />)}
+                </>
+              ) : undefined}>
+              {rows && !skipped && (i <= reached || i === 0) && <Leaves leaves={rows[i]} at={at} label={`${name}，${counts[i] || '进行中'}`} />}
+            </Step>
+          )
+        })}
+      </ol>
+    </div>
+  )
+}
