@@ -1,4 +1,4 @@
-// 端到端：任务做到一半应用被强行杀掉，再启动后从断的地方接着做，界面也接得上。模型是本地假的，内容都是自造的。
+// 端到端：任务做到一半应用被强行杀掉，再启动后停着等用户，按了继续从断的地方接着做。模型是本地假的，内容都是自造的。
 import { launch as launchApp } from './launch.mjs'
 import { createServer } from 'node:http'
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
@@ -21,7 +21,13 @@ const asked = []
 const server = createServer(async (req, res) => {
   let body = ''
   for await (const part of req) body += part
-  asked.push(JSON.parse(body).messages)
+  const input = JSON.parse(body)
+  if (input.tools?.some((t) => t.function.name === 'submit_plan_semantic_assessment')) {
+    const sure = (value) => ({ value, confidence: 1 })
+    res.writeHead(200, { 'content-type': 'text/event-stream' })
+    return res.end(frame(tool('submit_plan_semantic_assessment', { steps: [0, 1, 2].map((index) => ({ index, specific: sure(true), actionCount: sure('one'), outputCount: sure('one'), verificationCount: sure('one'), hiddenSubtasks: sure(false) })) }), null) + frame({}, 'tool_calls') + 'data: [DONE]\n\n')
+  }
+  asked.push(input.messages)
   const answer = await (script.shift() ?? { content: '好的。' })
   if (answer === 'hold') return
   res.writeHead(200, { 'content-type': 'text/event-stream' })
@@ -42,10 +48,12 @@ const panel = () => page.locator('aside[aria-label="右侧面板"]')
 const until = async (test, what) => { for (let i = 0; i < 300; i++) { if (test()) return; await new Promise((r) => setTimeout(r, 40)) } throw new Error('等不到：' + what) }
 try {
   await launch()
-  script.push(fix('frist', 'first'), 'hold')
+  script.push(tool('yi_enable_tasks', {}), tool('task_plan', { title: '核对', objective: '核对稿子', acceptance_criteria: ['无误'], initial_steps: ['看标题', '看第一段', '看第二段'] }), fix('frist', 'first'), 'hold')
   await panel().getByRole('textbox').fill('/goal 改掉错字')
   await page.keyboard.press('Enter')
-  await until(() => asked.length === 2, '改完第一处')
+  await until(() => !script.length, '改完第一处')
+  await panel().locator('[data-work-bar]').getByText('0/3').waitFor()
+  const before = asked.length
   const gone = new Promise((done) => app.process().once('exit', done))
   app.process().kill('SIGKILL') // 不给它收尾的机会
   await gone
@@ -58,20 +66,29 @@ try {
   writeFileSync(session, lines.slice(0, at + 1).join('\n') + '\n' + lines[at + 1].slice(0, 30))
 
   let release
-  script.push(new Promise((done) => { release = () => done(fix('secnd', 'second')) }), tool('update_goal', { status: 'complete' }), { content: '错字改好了。' })
+  script.push(new Promise((done) => { release = () => done(fix('secnd', 'second')) }), 'hold')
   await launch()
-  await until(() => asked.length === 3, '重启后自己接着做')
+  const bar = panel().locator('[data-work-bar]')
+  await bar.getByText('已暂停').waitFor()
+  await bar.getByText('0/3').waitFor()
+  await panel().getByText('退出 Yi 时停在这里').waitFor()
+  await page.waitForTimeout(800)
+  assert.equal(asked.length, before, '没按继续之前不自己跑')
+  await bar.getByRole('button', { name: '继续目标' }).click()
+  await until(() => asked.length === before + 1, '按了继续接着做')
   await panel().locator('[data-work-bar]').getByText('进行中').waitFor()
   await panel().getByRole('button', { name: '停止' }).waitFor()
-  const sent = asked[2]
+  const sent = asked[before]
   const wanted = sent.flatMap((m) => (m.tool_calls ?? []).map((c) => c.id))
   assert.ok(wanted.length > 0, '之前做过的还记得')
   for (const id of wanted) assert.ok(sent.some((m) => m.role === 'tool' && m.tool_call_id === id), '断在半路的那一步也有交代')
   assert.match(JSON.stringify(sent.at(-1)), /接续上次/)
   release()
-  await panel().getByText('目标已达成').waitFor()
-  await panel().getByRole('button', { name: '采纳' }).click()
-  await until(() => { const t = readFileSync(join(folder, 'in.md'), 'utf8'); return t.includes('The first') && t.includes('The second') }, '断开前后的改动都在')
+  await until(() => asked.length === before + 2, '改完第二处')
+  await bar.getByRole('button', { name: '暂停目标' }).click()
+  await bar.getByText('已暂停').waitFor()
+  const draft = readFileSync(join(folder, '.chat', 'workflow.md'), 'utf8')
+  assert.ok(draft.includes('The first') && draft.includes('The second'), '断开前后的改动都在')
   console.log('强行退出后接着做通过')
 } finally {
   await app?.close().catch(() => {})

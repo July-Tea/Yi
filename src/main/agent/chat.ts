@@ -124,6 +124,7 @@ type Checkpoint = { req: ChatRequest; mode: Exclude<WorkflowMode, 'plain'>; vers
 interface Again { draft: boolean; said: string }
 const checkpointFile = async (id: string) => join(await chatDir(id), 'workflow.json')
 const readCheckpoint = async (id: string): Promise<Checkpoint | undefined> => readFile(await checkpointFile(id), 'utf8').then(JSON.parse).catch(() => undefined)
+const STEPS = 'workflow-steps.json' // 步骤的最新进度；突然退出时靠它知道做到哪
 const DRAFT = 'workflow.md' // 停下时的半成品；之后随便聊几句会改掉 doc.md，所以另存一份
 
 /** 正在做的目标和任务，键是文档 id */
@@ -227,6 +228,7 @@ async function execute(id: string, req: ChatRequest, deps: ChatDeps, controller:
     deps.emitMark({ id, type: 'note-draft', draft })
   }
   let checkpoint = resume
+  let saving = Promise.resolve() // 步骤按先后存
   /** 目标或任务没做完就停下：存好进度和半成品，等用户继续 */
   const pause = async (out: ChatResult, by: PauseReason): Promise<ChatResult> => {
     const result = { ...out, paused: by }
@@ -274,6 +276,7 @@ async function execute(id: string, req: ChatRequest, deps: ChatDeps, controller:
       await rm(sessionFile, { force: true })
       await rm(await checkpointFile(id), { force: true })
       await rm(join(dir, DRAFT), { force: true })
+      await rm(join(dir, STEPS), { force: true })
       if (mode === 'plain') works.delete(id)
       else {
         await atomicWrite(join(dir, 'doc.md'), req.text)
@@ -317,7 +320,12 @@ async function execute(id: string, req: ChatRequest, deps: ChatDeps, controller:
         conf: session.conf, cwd: dir, sessionFile, system: CHAT_SYSTEM + prefs,
         prompt, objective, mode, resume: handover, readable: source ? ['doc.md', 'raw.md'] : ['doc.md'], editable: 'doc.md',
         tools: [...session.chat.base.filter((tool) => !['read', 'edit'].includes(tool.name)), ...tools],
-        signal: controller.signal, onEvent, onSteps: (steps) => { const view = works.get(id); if (view) showWork(id, deps, { ...view, steps }) }
+        signal: controller.signal, onEvent, onSteps: (steps) => {
+          const view = works.get(id)
+          if (!view) return
+          showWork(id, deps, { ...view, steps })
+          saving = saving.then(() => atomicWrite(join(dir, STEPS), JSON.stringify(steps))).catch(() => {})
+        }
       }),
       signal: controller.signal,
       onText: (delta) => tell(deps, { id, mode: chatMode, type: 'text', delta }),
@@ -347,6 +355,7 @@ async function execute(id: string, req: ChatRequest, deps: ChatDeps, controller:
     throw new Error(reasonOf(e))
   } finally {
     onNoteDraft(null)
+    await saving
     if (captured.length) await dropCaptures(id, captured.map((c) => c.file), await readFile(join(session.chat.dir, 'doc.md'), 'utf8').catch(() => '')).catch(() => {})
     await pages.close()
     session.busy = false
@@ -377,21 +386,26 @@ export async function resumeWork(id: string, req: ChatRequest, keep: boolean, de
 export async function endWork(id: string, deps: ChatDeps) {
   await cancel(id)
   const dir = await chatDir(id)
-  for (const file of ['workflow.json', 'workflow.jsonl', DRAFT]) await rm(join(dir, file), { force: true })
+  for (const file of ['workflow.json', 'workflow.jsonl', DRAFT, STEPS]) await rm(join(dir, file), { force: true })
   showWork(id, deps, null)
 }
 
+/** 上次退出时还没做完的：停在那里，等用户按继续，不自己接着跑 */
 export async function recover(deps: ChatDeps) {
   const dirs = await readdir(await libraryDir(), { withFileTypes: true }).catch(() => [])
-  for (const dir of dirs) {
-    if (!dir.isDirectory() || dir.name.startsWith('.') || isActive(dir.name) || deps.busy(dir.name)) continue
-    const saved = await readCheckpoint(dir.name)
+  for (const { name: id } of dirs.filter((dir) => dir.isDirectory() && !dir.name.startsWith('.'))) {
+    if (isActive(id) || deps.busy(id)) continue
+    const saved = await readCheckpoint(id)
     if (saved?.state !== 'running') continue
-    if (!saved.version || await versionOf(dir.name, saved.req.file) !== saved.version) {
-      await atomicWrite(await checkpointFile(dir.name), JSON.stringify({ ...saved, state: 'done', result: { reply: '', stopped: '文档版本已变化，未恢复任务' } })).catch(() => {})
-      continue
-    }
-    void send(dir.name, saved.req, deps, 'edit', saved).catch(() => {})
+    const dir = await chatDir(id)
+    const last = await stat(join(dir, 'workflow.jsonl')).then((s) => s.mtimeMs, () => 0) // 没在跑的时间不算进用时
+    const old: WorkView = saved.view ?? { file: saved.req.file, title: plainWords(saved.req.message), goal: saved.mode !== 'tasks', steps: [], state: 'running', spent: 0, startedAt: last }
+    const steps = await readFile(join(dir, STEPS), 'utf8').then(JSON.parse).catch(() => old.steps)
+    const view: WorkView = { ...old, steps, state: 'paused', pausedBy: 'you', spent: old.spent + Math.max(0, last - old.startedAt) }
+    const result: ChatResult = { reply: '退出 Yi 时停在这里，点「继续」接着做。', stopped: '已停止', paused: 'you' }
+    await copyFile(join(dir, 'doc.md'), join(dir, DRAFT)).catch(() => {})
+    await atomicWrite(await checkpointFile(id), JSON.stringify({ ...saved, state: 'stopped', result, view })).catch(() => {})
+    log.info('上次没做完的任务已暂停，等用户继续')
   }
 }
 
