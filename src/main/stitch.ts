@@ -10,9 +10,9 @@ const CAPTION = /^(?:>\s*)?(?:\*\*)?(?:Figure|Fig\.|Table|图|表)\s*\d+/i
 const TABLE = /^(?:\||<table\b)/i
 const NOTE = /^(?:>\s*)?(?:\*\*)?(?:Note|Source|Notes)[:.]/i
 
-const isFloat = (b: string) => IMAGE.test(b.trim()) || CAPTION.test(b) || TABLE.test(b) || NOTE.test(b)
+export const isFloat = (b: string) => IMAGE.test(b.trim()) || CAPTION.test(b) || TABLE.test(b) || NOTE.test(b)
 /** 普通正文段：不是标题、列表、引用、公式、代码、表格、图 */
-const isProse = (b: string) => !/^(?:#|>|[-*+]\s|\d+\.\s|\$\$|```|~~~|!\[|\||<)/.test(b) && !isFloat(b)
+export const isProse = (b: string) => !/^(?:#|>|[-*+]\s|\d+\.\s|\$\$|```|~~~|!\[|\||<)/.test(b) && !isFloat(b)
 const ENDS = /[.!?。！？;；:：…)"”’\]*_]\s*$/
 const CONT_START = /^[a-z]|^[,;)\]]|^[）、，；]/
 

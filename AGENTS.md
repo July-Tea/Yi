@@ -22,6 +22,7 @@
 - 预览里排版面在 `arrange-layer.tsx`：拖动途中只改样式，松手才改稿子，和编辑页共用一份撤销历史（带 `layout` 的步骤在预览里也能撤）。预览的正文不再都是 `.reading` 的直接子元素，按段取用 `place.ts` 的 `PIECE`。
 - Agent 排版只用 `layout-tools.ts` 的三个工具，标记由程序写；复核有自己的工作副本，工具要绑到那一份（`RunInput.layout`）。原页上哪些图表并排由 `src/main/abreast.ts` 判断，不调用模型，只当线索，双栏页面不算。
 - 误认成表格的图：判断在 `src/shared/charts.ts`，「修改」里的「换回原图」走 `src/main/refigure.ts`，不调用模型，结果同样要用户采纳，放弃时删掉截图。
+- 找疑似断段（`src/main/breaks.ts`，工具 `find_breaks`，只给「修改」）不调用模型、不改稿子，只列线索；能确定的在转换时已由 `stitch.ts` 自动接好。宁可多列，由 Agent 对照原页判断。
 - 表格对照原页（`src/main/table-check.ts`）不调用模型，只列疑问，不自动改稿子；宁可漏报不误报。
 - 预览里屏幕外的段落不排版（`content-visibility`），量文字位置前先滚过去。
 - 编辑页、原文页先渲染看得见的段落，其余分批补上（`use-gradual.ts`）；整篇预览在后台线程里提前解析（`markdown-worker.ts`）。`markdown-tree.ts` 两边共用，里面不能碰 `document`。

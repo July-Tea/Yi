@@ -189,6 +189,7 @@ export function describeStep(tool?: string, args?: unknown): string {
   if (tool === 'check') return '自检'
   if (tool === 'find_figure') return '在 PDF 里找图'
   if (tool === 'capture_figure') return '从 PDF 截图'
+  if (tool === 'find_breaks') return '找疑似断段'
   if (tool === 'arrange') return '并排图文'
   if (tool === 'unarrange') return '取消并排'
   if (tool === 'set_image_width') return '调图片大小'

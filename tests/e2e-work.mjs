@@ -164,9 +164,18 @@ await until(() => readFileSync(join(folder, 'in.md'), 'utf8').includes('The firs
 await page.waitForTimeout(500)
 await shot('done')
 
+// ── 找疑似断段：工具读的是稿子现在的内容，结果交给模型 ──
+await page.evaluate(() => window.yi.chat.reset('doc1', 'edit'))
+const cut = '# Work Probe\n\n## Method\n\nWe asked every participant to report the\n\naverage hours of sleep.\n'
+script.push({ content: 'plain' }, tool('find_breaks', {}), { content: '有一处断开了。' })
+const found = await page.evaluate((text) => window.yi.chat.send('doc1', { file: 'in.md', text, message: '有没有被截断的段落' }), cut)
+assert.equal(found.reply, '有一处断开了。')
+assert.equal(found.proposal, undefined, '只查不改')
+assert.match(asked.at(-1), /共 1 处可疑[^]*第 5 行[^]*接第 7 行/)
+
 // ── 日志不带目标的内容 ──
 const log = readFileSync(join(process.env.YI_LOG_DIR ?? join(data, 'logs'), 'main.log'), 'utf8')
-for (const secret of ['把错字都改对', 'Smith 2020', '核对第一段']) assert.ok(!log.includes(secret), '日志里不能有：' + secret)
+for (const secret of ['把错字都改对', 'Smith 2020', '核对第一段', 'report the']) assert.ok(!log.includes(secret), '日志里不能有：' + secret)
 assert.deepEqual(errors, [])
 console.log('目标与任务通过', data)
 await app.close()
