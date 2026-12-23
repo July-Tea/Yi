@@ -50,7 +50,7 @@ export function QuestionCard({ list, canTake, busy, onTake, onKeep, onKeepAll, o
     setIndex(at + 1 < list.length ? at : 0)
     if (next !== q) onStep(next)
   }
-  const line = 'hover:bg-accent -mx-1.5 grid w-[calc(100%+0.75rem)] grid-cols-[2.25rem_minmax(0,1fr)_auto] items-baseline gap-x-2 rounded-md px-1.5 py-1 text-left'
+  const line = 'hover:bg-accent grid w-full grid-cols-[2.25rem_minmax(0,1fr)_auto] items-baseline gap-x-2 rounded-md px-1.5 py-1 text-left'
   return (
     <section aria-label="需要确认的地方" className="mx-3 mt-3 shrink-0 rounded-lg border text-xs" onKeyDown={(e) => {
       if (!open || list.length < 2 || (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight')) return
@@ -72,8 +72,8 @@ export function QuestionCard({ list, canTake, busy, onTake, onKeep, onKeepAll, o
       </header>
       {open && (
         <div className="px-3 pb-2.5">
-          <div data-no-scrollbar="" className="flex max-h-36 min-h-14 flex-col overflow-x-hidden overflow-y-auto overscroll-contain">
-            {!reading && <p className="pb-1 text-[13px] leading-relaxed break-words">{q.question}</p>}
+          <div data-no-scrollbar="" className="-mx-1.5 flex max-h-36 min-h-14 flex-col overflow-x-hidden overflow-y-auto overscroll-contain">
+            {!reading && <p className="px-1.5 pb-1 text-[13px] leading-relaxed break-words">{q.question}</p>}
             <button type="button" className={line} title="在稿子里看" onClick={() => onLocate(q)}>
               <span className="text-muted-foreground">稿子</span>
               <span className={cn('break-words tabular-nums', reading ? 'text-[13px] leading-5' : 'line-clamp-2')}>{reading ? <Reading text={draft} other={seen} /> : q.where}</span>
