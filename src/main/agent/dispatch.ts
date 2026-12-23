@@ -30,12 +30,23 @@ export function widen(blocks: string[], [from, to]: Range): Range {
 }
 
 export interface Order { range: Range; problems: string[] }
-/** 有重叠的合成一件。 */
-export function mergeOrders(orders: Order[]): Order[] {
+/** 结尾写的是下一处开头的那个标题（「从第 2 节到第 3 节」）：标题归下一处，不算重叠。 */
+export function trimEnds(blocks: string[], orders: Order[]): Order[] {
+  const starts = new Set(orders.map((o) => o.range[0]))
+  return orders.map((o) => (o.range[1] > o.range[0] && starts.has(o.range[1]) && /^#{1,6}\s/.test(blocks[o.range[1]]) ? { ...o, range: [o.range[0], o.range[1] - 1] } : o))
+}
+
+/** 有重叠的合成一件；合起来放不下的（fits 说了算）交给 later，等这一批改完再派。 */
+export function mergeOrders(orders: Order[], fits: (range: Range) => boolean = () => true, later: (order: Order) => void = () => {}): Order[] {
   const out: Order[] = []
   for (const o of [...orders].sort((a, b) => a.range[0] - b.range[0])) {
     const last = out.at(-1)
-    if (last && o.range[0] <= last.range[1]) { last.range = [last.range[0], Math.max(last.range[1], o.range[1])]; last.problems.push(...o.problems) }
+    if (last && o.range[0] <= last.range[1]) {
+      const both: Range = [last.range[0], Math.max(last.range[1], o.range[1])]
+      if (!fits(both)) { later(o); continue }
+      last.range = both
+      last.problems.push(...o.problems)
+    }
     else out.push({ range: [...o.range], problems: [...o.problems] })
   }
   return out
@@ -72,6 +83,7 @@ export function dispatchTool({ file, history, run }: Desk): AgentTool {
       const current = await readFile(file, 'utf8')
       const blocks = splitParagraphs(current)
       const refused: string[] = []
+      const fits = ([from, to]: Range) => blocks.slice(from, to + 1).join('\n\n').length <= MAX_SIZE
       const orders = tasks.flatMap((t: { start?: unknown; end?: unknown; problem?: unknown }): Order[] => {
         const [start, end, problem] = [t?.start, t?.end, t?.problem].map((v) => String(v ?? '').trim())
         try {
@@ -79,14 +91,14 @@ export function dispatchTool({ file, history, run }: Desk): AgentTool {
           const from = findBlock(blocks, start)
           const to = end ? findBlock(blocks, end) : from
           const range = widen(blocks, [Math.min(from, to), Math.max(from, to)])
-          if (blocks.slice(range[0], range[1] + 1).join('\n\n').length > MAX_SIZE) throw new Error('范围太大，拆成几处再派')
+          if (!fits(range)) throw new Error('范围太大，拆成几处再派')
           return [{ range, problems: [problem] }]
         } catch (e) {
           refused.push(`「${start.slice(0, 40)}」没派出去：${e instanceof Error ? e.message : e}`)
           return []
         }
       })
-      const jobs = mergeOrders(orders)
+      const jobs = mergeOrders(trimEnds(blocks, orders), fits, (o) => refused.push(`「${blocks[o.range[0]].slice(0, 40)}」没派出去：和前一处重叠，合起来太大，等前一处改完再派`))
       if (history.length + jobs.length > MAX_JOBS) throw new Error(`已经派过 ${history.length} 件，不能再派了。剩下的自己改，拿不准的用 uncertain 记下。`)
       const lines: string[] = []
       const done: { piece: string; after: string }[] = []

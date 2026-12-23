@@ -9,7 +9,7 @@ import { findMissing } from '../src/main/coverage'
 import { PageFinder } from '../src/main/figures'
 import { compareTable, describeDiffs, findTable, locateTable, normCell, parseSheet, tableQuestions, type TableEvidence } from '../src/main/table-diff'
 import { gate, localGate } from '../src/main/agent/check'
-import { dispatchTool, mergeOrders, swapRange, widen, type Fix } from '../src/main/agent/dispatch'
+import { dispatchTool, mergeOrders, swapRange, trimEnds, widen, type Fix } from '../src/main/agent/dispatch'
 import { screenEnd } from '../src/main/agent/look'
 import { reviewWithAgents } from '../src/main/agent/review'
 import type { RunInput } from '../src/main/agent/run'
@@ -97,6 +97,13 @@ describe('总控派工', () => {
     expect(widen(blocks, [3, 3])).toEqual([2, 4])
     expect(mergeOrders([{ range: [5, 6], problems: ['c'] }, { range: [2, 4], problems: ['a'] }, { range: [4, 5], problems: ['b'] }])).toEqual([{ range: [2, 6], problems: ['a', 'b', 'c'] }])
     expect(mergeOrders([{ range: [1, 1], problems: ['a'] }, { range: [2, 4], problems: ['b'] }])).toHaveLength(2)
+    // 「从第 2 节到第 3 节」「从第 3 节到第 4 节」只碰到标题：各做各的，不会一路接成整篇
+    const chain = trimEnds(['# 2', 'x', '# 3', 'y', '# 4'], [{ range: [0, 2], problems: ['a'] }, { range: [2, 4], problems: ['b'] }])
+    expect(mergeOrders(chain).map((o) => o.range)).toEqual([[0, 1], [2, 4]])
+    // 真重叠、合起来又太大的：先不派，不硬合
+    const later: number[] = []
+    expect(mergeOrders([{ range: [0, 3], problems: ['a'] }, { range: [2, 6], problems: ['b'] }, { range: [8, 9], problems: ['c'] }], ([f, t]) => t - f < 5, (o) => later.push(o.range[0])).map((o) => o.range)).toEqual([[0, 3], [8, 9]])
+    expect(later).toEqual([2])
   })
   it('换不准位置就不换', () => {
     expect(swapRange('A\n\nB\n\nC\n', 'B\n', 'B2\n\nB3')).toBe('A\n\nB2\n\nB3\n\nC\n')
