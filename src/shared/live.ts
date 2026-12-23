@@ -32,6 +32,7 @@ export function grow<T extends LiveReply>(m: T, e: ChatEvent): T {
   switch (e.type) {
     case 'activity': return { ...m, parts: recordActivity(m.parts ?? [], e.activity) }
     case 'text': return { ...m, parts: appendReply(m.parts ?? [], e.delta) }
+    case 'retract': return m.parts?.at(-1)?.type === 'text' ? { ...m, parts: m.parts.slice(0, -1) } : m
     case 'image': return { ...m, images: [...(m.images ?? []), { edit: e.edit }] }
     case 'capture': return { ...m, captures: [...(m.captures ?? []), e.capture] }
     case 'wrote': return { ...m, wrote: [...(m.wrote ?? []), { what: e.what, text: e.text, ref: e.ref }] }

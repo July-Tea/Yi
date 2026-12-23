@@ -125,7 +125,7 @@ export class Llm {
       await writeFile(cachePath.replace(/\.md$/, '.request.json'), JSON.stringify(shown, null, 2), 'utf8')
     }
 
-    const backoff = this.opt.backoffMs ?? [2000, 6000, 15000]
+    const backoff = this.opt.backoffMs ?? [2000, 5000, 15_000, 30_000, 60_000]
     let response: OpenAI.ChatCompletion | undefined
     for (let attempt = 0; ; attempt++) {
       const t = performance.now()

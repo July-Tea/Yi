@@ -13,6 +13,7 @@ import { describeStep } from './review'
 import { breaksTool } from './breaks-tool'
 import { layoutTools } from './layout-tools'
 import { createReadTool } from 'pi-tools/read.js'
+import { retryWords } from '../reason'
 import { runDurable, type RunEvent } from './durable'
 import { fileTools, guardPaths, type AgentTool } from './run'
 
@@ -114,6 +115,8 @@ export interface TurnInput {
   /** 上次没答完，从断的地方接着答；是要先告诉它的话，可以是空的 */
   again?: string
   onText?(delta: string): void
+  /** 刚说的半截作废，会重新说 */
+  onRetract?(): void
   onStep?(doing: string): void
   onActivity?(activity: ChatActivity): void
   /** 正在写进笔记的内容，边生成边给 */
@@ -136,6 +139,8 @@ export async function runTurn(chat: ChatAgent, input: TurnInput): Promise<ChatRe
   const toolCalls: Record<string, number> = {}
   let reply = ''
   let turns = 0
+  let spoke = false
+  let retries = 0
   let stopped: string | undefined
   const tools = [...chat.base, ...(input.tools ?? [])]
   const active = new Map<string, ChatActivity>()
@@ -151,13 +156,23 @@ export async function runTurn(chat: ChatAgent, input: TurnInput): Promise<ChatRe
     input.onActivity?.({ ...activity, status, finishedAt: Date.now() })
   }
   const onEvent = (event: RunEvent) => {
+    if (event.type === 'retry') {
+      if (spoke) input.onRetract?.()
+      input.onNoteDraft?.(null)
+      const label = retryWords(event.reason, event.wait, event.attempt, event.max)
+      input.onStep?.(label)
+      start('retry:' + ++retries, label)
+    }
     if (event.type === 'turn_start') {
+      finish('retry:' + retries, 'succeeded')
+      spoke = false
       turns++
       input.onStep?.(describeStep())
       start('turn:' + turns, '思考与生成回复')
     }
     if (event.type === 'delta' && event.event.type === 'text_delta') {
       finish('turn:' + turns, 'succeeded')
+      spoke = true
       input.onText?.(event.event.delta)
     }
     if (event.type === 'delta' && event.event.type === 'toolcall_delta') {

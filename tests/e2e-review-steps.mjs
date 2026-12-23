@@ -56,6 +56,11 @@ try {
   assert.deepEqual((await page.locator('[data-step] > :first-child').allTextContents()).map((t) => t.replace(/复查 |\d.*/g, '')), ['逐页对照', '重录表格', '核对表格', '终审'])
   await page.waitForTimeout(300); await shot('final')
 
+  // ── 接口断了在重试：直说，计数不动 ──
+  await review([...before, { stage: 'final', name: '终审', doing: '连接断了，15 秒后接着做（第 2/5 次重试）', page: 17, retrying: true }], { ...seen, rechecked: [8, 11, 17] })
+  await page.locator('header').getByText('连接断了，15 秒后接着做（第 2/5 次重试）').waitFor(); await shot('retry')
+  await review([...before, { stage: 'final', name: '终审', doing: '对照第 17 页（3/7）', page: 17 }], { ...seen, rechecked: [8, 11, 17] })
+
   // ── 指着第 25 页：几排同一列标出来，下面说它经过了什么 ──
   const leaf = page.locator('.yi-leaves').last().locator('i').nth(24)
   const box = await leaf.boundingBox()
@@ -116,8 +121,10 @@ try {
   assert.equal(await list('逐页对照').count(), 0, '一次只展开一个')
   const visible = (name) => list('终审').evaluate((e, name) => { const r = e.querySelector(`[data-name="${name}"]`).getBoundingClientRect(), b = e.getBoundingClientRect(); return r.top >= b.top && r.bottom <= b.bottom }, name)
   assert.ok(await visible('第 350 页')); await shot('huge-final')
-  await huge(420); await page.waitForTimeout(700)
-  assert.ok(await visible('第 420 页'), '没在看列表时跟着走')
+  await huge(420)
+  let followed = false
+  for (let i = 0; i < 25 && !(followed = await visible('第 420 页')); i++) await page.waitForTimeout(200) // 平滑滚动，忙的时候慢一些
+  assert.ok(followed, '没在看列表时跟着走')
   await list('终审').hover(); await page.mouse.wheel(0, -4000); await page.waitForTimeout(400)
   await huge(427); await page.waitForTimeout(500)
   assert.equal(await list('终审').evaluate((e) => e.scrollTop), 0, '正在翻列表时不抢')

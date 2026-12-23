@@ -19,7 +19,7 @@ import { dispatchTool, tableRange, swapRange, type Fix } from './dispatch'
 import { describeEdges, handoverTool, receivePrompt, takeHandover, type Passed } from './handover'
 import { FINAL_GOAL, FINAL_SYSTEM, FIX_SYSTEM, PART_SYSTEM, TABLE_SYSTEM } from './prompt'
 import { pagesOfParts, pagesWith } from '../page-match'
-import { comparePageTool, imagesReply, originalTool, renderTool, type Render } from './look'
+import { comparePageTool, imagesReply, pagesSeen, originalTool, renderTool, type Render } from './look'
 import { captureTools, type CaptureDeps } from './study-tools'
 import type { AgentTool, Runner } from './run'
 
@@ -63,8 +63,6 @@ export interface ReviewOptions {
   witness?: string
   /** 上次没跑成的部分；给了就只补跑它们，再终审全篇 */
   resume?: Pending
-  /** 临时错误的重试间隔（测试里调小） */
-  retryDelays?: number[]
   /** 工作流的挂起原因也属于未完成。 */
   strictCompletion?: boolean
   onProgress?: (done: number, total: number, agents: AgentActivity[], flow: ReviewFlow) => void
@@ -114,7 +112,6 @@ export function uncertainTool(asked: ReviewQuestion[]): AgentTool {
 }
 
 /** 证书、密钥、请求本身不对这类错误，重试也没用。 */
-const PERMANENT = /certificate|altnames|self.signed|\b(400|401|403|404)\b|unauthori|forbidden|api.?key|quota|insufficient/i
 
 interface Segment {
   text: string
@@ -282,7 +279,6 @@ export async function reviewWithAgents(markdown: string, opt: ReviewOptions): Pr
   const resumed = opt.resume ? resumeSegments(markdown, opt.resume.parts) : null
   const segments: Segment[] = resumed ?? splitParts(markdown).map((text, i) => ({ text, n: i + 1 }))
   const targets = segments.flatMap((s, i) => (s.n === undefined ? [] : [i]))
-  const delays = opt.retryDelays ?? [5000, 20_000]
   const unfinished: Pending['parts'] = []
   const questions: ReviewQuestion[][] = []
   await rm(workdir, { recursive: true, force: true })
@@ -333,57 +329,49 @@ export async function reviewWithAgents(markdown: string, opt: ReviewOptions): Pr
     let stat: AgentStat
     let out = before
     let reply = ''
-    let asked: ReviewQuestion[] = []
-    for (let attempt = 0; ; attempt++) {
-      // 每次都从改前版本开始
-      await writeFile(file, before, 'utf8')
-      asked = []
-      try {
-        const r = await opt.run({
-          conf: opt.conf,
-          system: task.system + (opt.preferences ?? ''),
-          prompt: task.prompt,
-          layout: task.layout,
-          goal: task.goal,
-          cwd: workdir,
-          readable: [name, ...(task.readable ?? [])],
-          editable: name,
-          tools: [...tools, uncertainTool(asked)],
-          toolsFor: (draft) => [checkTool(draft, problems, task.remind), ...(opt.render ? [renderTool(draft, opt.render)] : []), ...(task.toolsFor?.(draft, (doing, page) => { Object.assign(live, { doing, page }); report() }) ?? [])],
-          maxTurns: task.maxTurns,
-          timeoutMs: 15 * 60_000,
-          signal,
-          onStep: (tool, args) => {
-            live.doing = describeStep(tool, args)
-            report()
-          }
-        })
-        reply = r.reply ?? ''
-        let after = await readFile(file, 'utf8')
-        // 分段文件末尾的空行是拼接需要的。
-        const tail = /\n*$/.exec(before)![0]
-        after = after.replace(/\n*$/, '') + tail
-        // 整份稿子交回来是空的，那是跑坏了，不是它的判断
-        const lost = name === 'full.md' && before.trim() && !after.trim()
-        const failed = (opt.strictCompletion && !!r.stopped) || r.stopped === '超时' || !!r.stopped?.startsWith(MODEL_ERROR)
-        const accepted = !failed && !lost
-        if (accepted) out = after
-        stat = { name, turns: r.turns, toolCalls: r.toolCalls, accepted, stopped: r.stopped, ...(failed ? { failed } : accepted ? {} : { rejected: 1 }) }
-      } catch (e) {
-        if (signal.aborted) throw e
-        stat = { name, turns: 0, toolCalls: {}, accepted: false, failed: true, stopped: reasonOf(e) }
-      }
-      // 超时已经等了很久，不再重试
-      if (!stat.failed || (opt.strictCompletion && !stat.stopped?.startsWith(MODEL_ERROR)) || attempt >= delays.length || stat.stopped === '超时' || PERMANENT.test(stat.stopped ?? '')) break
-      log.warn(`${name}：${stat.stopped}，${delays[attempt]}ms 后第 ${attempt + 1} 次重试`)
-      live.doing = `稍后重试（${attempt + 1}/${delays.length}）：${stat.stopped}`
-      report()
-      await sleep(delays[attempt], signal)
+    const asked: ReviewQuestion[] = []
+    // 接口断了由运行器接着做，这里不从头重来：那样会丢掉已经做好的
+    await writeFile(file, before, 'utf8')
+    try {
+      const r = await opt.run({
+        conf: opt.conf,
+        system: task.system + (opt.preferences ?? ''),
+        prompt: task.prompt,
+        layout: task.layout,
+        goal: task.goal,
+        cwd: workdir,
+        readable: [name, ...(task.readable ?? [])],
+        editable: name,
+        tools: [...tools, uncertainTool(asked)],
+        toolsFor: (draft) => [checkTool(draft, problems, task.remind), ...(opt.render ? [renderTool(draft, opt.render)] : []), ...(task.toolsFor?.(draft, (doing, page) => { Object.assign(live, { doing, page }); report() }) ?? [])],
+        maxTurns: task.maxTurns,
+        timeoutMs: 15 * 60_000,
+        signal,
+        onStep: (tool, args) => {
+          Object.assign(live, { doing: describeStep(tool, args), retrying: false })
+          report()
+        },
+        onRetry: (said) => { Object.assign(live, { doing: said, retrying: true }); report() }
+      })
+      reply = r.reply ?? ''
+      let after = await readFile(file, 'utf8')
+      // 分段文件末尾的空行是拼接需要的。
+      const tail = /\n*$/.exec(before)![0]
+      after = after.replace(/\n*$/, '') + tail
+      // 整份稿子交回来是空的，那是跑坏了，不是它的判断
+      const lost = name === 'full.md' && before.trim() && !after.trim()
+      const failed = (opt.strictCompletion && !!r.stopped) || r.stopped === '超时' || !!r.stopped?.startsWith(MODEL_ERROR)
+      const accepted = !failed && !lost
+      if (accepted) out = after
+      stat = { name, turns: r.turns, toolCalls: r.toolCalls, accepted, stopped: r.stopped, ...(failed ? { failed } : accepted ? {} : { rejected: 1 }) }
+    } catch (e) {
+      if (signal.aborted) throw e
+      stat = { name, turns: 0, toolCalls: {}, accepted: false, failed: true, stopped: reasonOf(e) }
     }
     if (!stat.failed) questions.push(asked)
     log.info(`${name}：${stat.turns} 轮，工具 ${JSON.stringify(stat.toolCalls)}，${stat.failed ? '失败' : stat.accepted ? '采纳' : '退回'}${stat.stopped ? '，' + stat.stopped : ''}，${Date.now() - t}ms`)
     done++
-    Object.assign(live, { done: true, failed: stat.failed, doing: stat.failed ? `保留原稿，${stat.stopped}` : !stat.accepted ? '未采纳，保留原稿' : stat.toolCalls.edit || out !== before ? `完成，改了 ${stat.toolCalls.edit || 1} 次` : '完成，无需修改' })
+    Object.assign(live, { done: true, retrying: false, failed: stat.failed, doing: stat.failed ? `保留原稿，${stat.stopped}` : !stat.accepted ? '未采纳，保留原稿' : stat.toolCalls.edit || out !== before ? `完成，改了 ${stat.toolCalls.edit || 1} 次` : '完成，无需修改' })
     report()
     if (task.spare) delete stat.failed
     agents.push(stat)
@@ -396,13 +384,16 @@ export async function reviewWithAgents(markdown: string, opt: ReviewOptions): Pr
   }
 
   /** 逐页对照和重新截图：分段、接上文、终审都用 */
-  const pageKit = (draft: string, say: Say, seenPages: number[], pages?: number[], focus?: number[]): AgentTool[] => [
+  const pageKit = (draft: string, say: Say, seenPages: number[], pages?: number[], focus?: number[]): AgentTool[] => {
+    for (const n of pagesSeen(draft)) note(seenPages, n) // 接着上次做的，看过的页先补上
+    return [
     ...(opt.render && opt.pageTexts?.length ? [comparePageTool(draft, {
       texts: opt.pageTexts, image: (n) => opt.pdf.image(n), render: opt.render, pages, focus,
       onLook: (n, seen, all) => { note(seenPages, n); say(`对照第 ${n} 页${all ? `（${seen}/${all}）` : ''}`, n) }
     })] : []),
     ...(opt.capture ? captureTools({ ...opt.capture, ready: async () => ({ pages: opt.pdf.pages }) }, '稿子') : [])
-  ]
+    ]
+  }
   /** 每一段管哪几页；拿不到文字层的信息就不分 */
   const pagesOf = opt.pageTexts?.length ? pagesOfParts(segments.map((s) => s.text), opt.pageTexts) : []
 

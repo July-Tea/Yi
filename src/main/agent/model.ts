@@ -1,5 +1,6 @@
 /** 模型接口：设置里的地址、密钥和模型名，变成 Pi 认得的样子。 */
 import { streamSimple } from '@earendil-works/pi-ai/api/openai-completions'
+import { createAssistantMessageEventStream } from '@earendil-works/pi-ai/utils/event-stream'
 import type { ModelConf } from '../llm'
 
 export const modelOf = (conf: ModelConf) => ({
@@ -38,5 +39,28 @@ export function shedImages(context: Transcript): Transcript {
   return { ...context, messages } as Transcript
 }
 
-export const streamFor = (conf: ModelConf) => (m: unknown, context: Transcript, options?: Parameters<typeof streamSimple>[2]) =>
-  streamSimple(m as ReturnType<typeof modelOf>, shedImages(context), { ...options, apiKey: conf.apiKey, maxRetries: 4, timeoutMs: 240_000 })
+/** 断线、限流、接口出错后隔多久接着要，最多五次；复核没人守着，等得久一些。stall 是多久没有一点动静就算断了 */
+export const RETRY = { chat: [2000, 5000, 15_000, 30_000, 60_000], review: [5000, 15_000, 45_000, 120_000, 300_000], stall: 300_000 }
+
+type Options = Parameters<typeof streamSimple>[2]
+export const streamFor = (conf: ModelConf, maxRetries = 4) => (m: unknown, context: Transcript, options?: Options): ReturnType<typeof streamSimple> => {
+  // 接口有时开了头就再没下文，也不断开：太久没动静就自己掐掉，当成一次出错
+  const cut = new AbortController()
+  const source = streamSimple(m as ReturnType<typeof modelOf>, shedImages(context), { ...options, apiKey: conf.apiKey, maxRetries, timeoutMs: 240_000, signal: options?.signal ? AbortSignal.any([options.signal, cut.signal]) : cut.signal })
+  const out = createAssistantMessageEventStream()
+  let timer = setTimeout(() => cut.abort(), RETRY.stall)
+  void (async () => {
+    for await (const event of source) {
+      clearTimeout(timer)
+      if (event.type === 'error' && cut.signal.aborted && !options?.signal?.aborted) {
+        const error = { ...event.error, stopReason: 'error' as const, errorMessage: '模型太久没有回应' }
+        out.push({ type: 'error', reason: 'error', error })
+        return out.end(error)
+      }
+      out.push(event)
+      if (event.type !== 'done' && event.type !== 'error') timer = setTimeout(() => cut.abort(), RETRY.stall)
+    }
+    out.end(await source.result())
+  })().finally(() => clearTimeout(timer))
+  return out
+}

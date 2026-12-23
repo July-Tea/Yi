@@ -4,6 +4,7 @@ import { createEditTool } from 'pi-tools/edit.js'
 import { createReadTool } from 'pi-tools/read.js'
 import { isAbsolute, join } from 'node:path'
 import type { ModelConf } from '../llm'
+import { retryWords } from '../reason'
 import { runDurable } from './durable'
 import { layoutTools } from './layout-tools'
 
@@ -29,6 +30,8 @@ export interface RunInput {
   signal: AbortSignal
   /** 模型开始思考（无参数）或开始调用某个工具 */
   onStep?: (tool?: string, args?: unknown) => void
+  /** 接口断了，等一会儿接着做 */
+  onRetry?: (said: string) => void
 }
 
 export interface RunResult {
@@ -70,6 +73,7 @@ export const runAgent: Runner = async (input) => {
       onEvent: (event) => {
         if (event.type === 'turn_start') { counted.turns++; input.onStep?.() }
         if (event.type === 'tool_start') input.onStep?.(event.name, event.args)
+        if (event.type === 'retry') input.onRetry?.(retryWords(event.reason, event.wait, event.attempt, event.max))
         if (event.type === 'tool_end') counted.toolCalls[event.name] = (counted.toolCalls[event.name] ?? 0) + 1
       }
     })

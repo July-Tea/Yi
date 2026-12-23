@@ -182,6 +182,8 @@ export interface AgentActivity {
   page?: number
   /** 还没轮到 */
   waiting?: boolean
+  /** 接口断了，等着接上 */
+  retrying?: boolean
   done?: boolean
   failed?: boolean
 }
@@ -328,6 +330,8 @@ export interface Capture { file: string; page: number; width: number; height: nu
 export type ChatEvent = { id: string; mode: ChatMode } & (
   | { type: 'activity'; activity: ChatActivity }
   | { type: 'text'; delta: string }
+  /** 说到一半接口断了，会重新说：刚才那半截不要了 */
+  | { type: 'retract' }
   | { type: 'step'; doing: string }
   /** 目标和任务的最新进度；null 是没有了 */
   | { type: 'work'; work: WorkView | null }

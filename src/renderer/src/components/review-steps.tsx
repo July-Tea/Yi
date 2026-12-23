@@ -38,17 +38,20 @@ function Lines({ label, reveal, children }: { label: string; reveal?: boolean; c
   // 窗口矮时，点开的明细可能在屏幕外或按钮底下
   useLayoutEffect(() => { if (reveal) box.current?.scrollIntoView({ block: 'nearest' }) }, [reveal])
   const last = useRef<string>(undefined)
-  // 打开时停在正在做的那一行，之后它换到哪就跟到哪；正在看列表（指着或用键盘）时不动
+  const browsing = useRef(false)
+  const took = () => { browsing.current = true }
+  const left = () => { browsing.current = false }
+  // 打开时停在正在做的那一行，之后它换到哪就跟到哪；自己翻过就不动，鼠标移开再跟。光是指着不算：展开时列表可能正好移到鼠标底下
   useLayoutEffect(() => {
     const list = box.current
     const now = list?.querySelector<HTMLElement>('[data-now=page]') ?? list?.querySelector<HTMLElement>('[data-now]')
     if (!list || !now || last.current === now.dataset.name) return
     const first = last.current === undefined
-    if (!first && list.matches(':hover, :focus-within')) return
+    if (!first && browsing.current) return
     last.current = now.dataset.name
     list.scrollTo({ top: now.offsetTop - list.clientHeight / 3, behavior: first || matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth' })
   })
-  return <ul ref={box} aria-label={label} className="yi-lines focus-visible:ring-ring mt-3 grid gap-1.5 rounded-sm text-xs outline-none focus-visible:ring-2">{children}</ul>
+  return <ul ref={box} aria-label={label} onWheel={took} onKeyDown={took} onPointerLeave={left} onBlur={left} className="yi-lines focus-visible:ring-ring mt-3 grid gap-1.5 rounded-sm text-xs outline-none focus-visible:ring-2">{children}</ul>
 }
 
 /* ── 一个阶段一行 ── */
@@ -114,8 +117,14 @@ const whyOf = (why: string) => WHY[why] ?? why
 const running = (list: AgentActivity[]) => list.filter((a) => !a.done && !a.waiting)
 const pagesIn = (list: AgentActivity[]) => running(list).flatMap((a) => a.page ?? [])
 
-/** 一句话说清走到哪了 */
+/** 一句话说清走到哪了；接口断了、都在等着接上时直说 */
 export function reviewHeadline(event?: ConvertEvent): [string, string] {
+  const [title, sub] = whereabouts(event)
+  const busy = running(event?.agents ?? []).filter((a) => a.name !== '重录表格' || a.stage !== 'copy')
+  return busy.length && busy.every((a) => a.retrying) ? [title, busy[0].doing] : [title, sub]
+}
+
+function whereabouts(event?: ConvertEvent): [string, string] {
   const { flow, agents = [] } = event ?? {}
   if (!flow) return ['正在准备复核', '载入 PDF，把稿子分成几部分']
   const of = (id: ReviewStage) => agents.filter((a) => a.stage === id)

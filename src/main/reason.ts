@@ -40,4 +40,14 @@ export function reasonOf(e: unknown): string {
   return clean.length > LIMIT ? clean.slice(0, LIMIT) + '…' : clean || '没有返回原因'
 }
 
+/** 再试也没用的：地址、密钥、证书、额度、请求本身不对 */
+const PERMANENT = /certificate|altnames|self.signed|\b(400|401|402|403|404|405|413|422)\b|unauthori|forbidden|api.?key|quota|insufficient/i
+export const canRetry = (reason: string) => !PERMANENT.test(reason)
+
+/** 重试时给人看的一句，不带原始报错 */
+export function retryWords(reason: string, wait: number, attempt: number, max: number): string {
+  const what = /没有回应|timed? ?out/i.test(reason) ? '模型太久没有回应' : /\b429\b|rate.?limit/i.test(reason) ? '接口限流' : /\b5\d\d\b|unavailable|overloaded/i.test(reason) ? '模型接口暂时出错' : '连接断了'
+  return `${what}，${wait >= 60_000 ? Math.round(wait / 60_000) + ' 分钟' : Math.max(1, Math.round(wait / 1000)) + ' 秒'}后接着做（第 ${attempt}/${max} 次重试）`
+}
+
 export const modelError = (e: unknown) => `${MODEL_ERROR}：${reasonOf(e)}`

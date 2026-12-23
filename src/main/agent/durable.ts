@@ -13,10 +13,11 @@ import { CompactionTask, createRegistry, defineExtension, defineTask, Generation
 import { openNodeSqliteStorage } from '@earendil-works/pi-durable/storage/sqlite/node'
 import { EventEmitter } from 'node:events'
 import { rm } from 'node:fs/promises'
+import { setTimeout as sleep } from 'node:timers/promises'
 import type { ModelConf } from '../llm'
 import { logger } from '../log'
-import { modelError } from '../reason'
-import { modelOf, streamFor } from './model'
+import { canRetry, modelError, reasonOf } from '../reason'
+import { modelOf, RETRY, streamFor } from './model'
 
 const log = logger('durable')
 const context: Context = BACKGROUND_CONTEXT
@@ -29,6 +30,8 @@ export type RunEvent =
   | { type: 'turn_start' }
   | { type: 'delta'; event: AssistantMessageEvent }
   | { type: 'turn_end'; failed: boolean }
+  /** 接口出错，等 wait 毫秒后从断的地方接着要 */
+  | { type: 'retry'; attempt: number; max: number; wait: number; reason: string }
   | { type: 'tool_start'; id: string; name: string; args: unknown }
   | { type: 'tool_end'; id: string; name: string; failed: boolean }
 
@@ -37,6 +40,8 @@ export interface CustomEntry { type: 'custom'; customType: string; data: any }
 
 export interface DurableInput {
   conf: ModelConf
+  /** 接口出错后隔多久再要，几个数就是最多几次；做成一步后重新数 */
+  retry?: number[]
   /** 存在哪个文件；不给就只在内存里（一次性的活） */
   store?: string
   system: string
@@ -179,7 +184,8 @@ export async function runDurable(input: DurableInput): Promise<DurableResult> {
   signal.throwIfAborted()
   const result: DurableResult = { turns: 0, toolCalls: {}, reply: '' }
   const model = modelOf(conf)
-  const stream = streamFor(conf)
+  const stream = streamFor(conf, 0) // 重试统一在下面做：次数算得清，界面也看得到
+  let answered = 0
   // 边生成边转给界面。压缩对话时也会请求模型，那种请求用的是它自己的提示词，不显示
   const streamSimple: ProviderStreams['streamSimple'] = (_model, transcript, options) => {
     const source = stream(model, transcript, options)
@@ -190,6 +196,7 @@ export async function runDurable(input: DurableInput): Promise<DurableResult> {
     void host.emit('turn_start', {}).then(async () => {
       for await (const event of source) {
         if (event.type === 'text_delta' || event.type === 'toolcall_delta') input.onEvent?.({ type: 'delta', event })
+        if (event.type === 'done') answered++
         if (event.type === 'done') result.reply = wordsOf(event.message) || result.reply
         if (event.type === 'done' || event.type === 'error') input.onEvent?.({ type: 'turn_end', failed: event.type === 'error' && event.reason !== 'aborted' })
         out.push(event)
@@ -230,7 +237,7 @@ export async function runDurable(input: DurableInput): Promise<DurableResult> {
 
   const harness = await Harness.open(input.store ? await openNodeSqliteStorage(input.store) : new MemoryStorage(), {
     models, registry, identity: { attribution: null },
-    settings: { retry: { enabled: false, maxRetries: 0 }, stream: {} }, // 接口瞬时出错由 streamFor 重试
+    settings: { retry: { enabled: false, maxRetries: 0 }, stream: {} }, // 重试在这个文件的末尾：由 Yi 自己来
     // 报错原文可能带着论文内容，只记是哪一类
     onReport: (report) => log.warn(`${report.kind}${'reason' in report && report.reason ? '（' + String(report.reason) + '）' : ''}`)
   }, context)
@@ -273,6 +280,20 @@ export async function runDurable(input: DurableInput): Promise<DurableResult> {
     }
     if (failure?.reason === 'nothing_to_answer') {
       await say(AGAIN)
+      await idle()
+      failure = (await live())?.runFailure
+    }
+    // 接口出错：前面做过的都在库里，从断的地方接着要，不从头来
+    const waits = input.retry ?? RETRY.chat
+    for (let tries = 0, since = answered; failure?.reason === 'model_error' && canRetry(reasonOf(failure.detail ?? '')) && !input.stopped?.();) {
+      if (answered > since) [tries, since] = [0, answered]
+      if (tries >= waits.length) break
+      const wait = waits[tries++]
+      const reason = reasonOf(failure.detail ?? '')
+      log.warn(`模型接口出错：${reason.slice(0, 120)}，${wait}ms 后接着要（第 ${tries}/${waits.length} 次）`)
+      input.onEvent?.({ type: 'retry', attempt: tries, max: waits.length, wait, reason })
+      await sleep(wait, undefined, { signal }).catch(() => signal.throwIfAborted())
+      await root.submit({ type: 'continue' }, context)
       await idle()
       failure = (await live())?.runFailure
     }

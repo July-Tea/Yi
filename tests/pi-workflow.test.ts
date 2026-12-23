@@ -1,8 +1,9 @@
-import { mkdtemp, readdir, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, expect, test, vi } from 'vitest'
 import { runDurable } from '../src/main/agent/durable'
+import { RETRY } from '../src/main/agent/model'
 import { runReviewWorkflow, runWorkflow, routeWorkflow, STOP } from '../src/main/agent/workflow'
 
 const dirs: string[] = []
@@ -123,4 +124,24 @@ test('有目标却一直只说话才算卡住；没跑成的记录挪到 failed�
   expect(fetch).toHaveBeenCalledTimes(5)
   expect(await readdir(root)).toEqual(['failed'])
   expect(await readdir(join(root, 'failed', 'part-01.md'))).toContain('session.sqlite')
+}, 15000)
+
+test('接口一直不通：半成品留在原处，下次从断的地方接着做', async () => {
+  const waits = RETRY.review
+  RETRY.review = [1, 1]
+  try {
+    const down = async () => new Response('{"error":{"message":"overloaded"}}', { status: 503, headers: { 'content-type': 'application/json' } })
+    const fetch = says('Done')
+    fetch.mockImplementationOnce(async () => toolCall('edit', { path: 'part-01.md', edits: [{ oldText: 'Paper', newText: 'Fixed paper' }] }))
+    for (let i = 0; i < 3; i++) fetch.mockImplementationOnce(down)
+    const { result, root, again } = await reviewRun(fetch)
+    expect(result.stopped).toContain('overloaded')
+    expect(fetch).toHaveBeenCalledTimes(4)
+    expect(await readdir(root)).toEqual([expect.stringMatching(/^part-01\.md-/)])
+    const second = await again()
+    expect(second).toMatchObject({ reply: 'Done', turns: 1 })
+    expect(second.stopped).toBeUndefined()
+    expect(await readFile(join(root, '..', 'part-01.md'), 'utf8')).toBe('Fixed paper')
+    expect(String(fetch.mock.calls[4][1]!.body)).toContain('Fixed paper')
+  } finally { RETRY.review = waits }
 }, 15000)

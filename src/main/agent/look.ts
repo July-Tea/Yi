@@ -1,4 +1,5 @@
 /** 看图的工具：原页上的表格、稿子排出来的样子。都只看不改。 */
+import { readFileSync } from 'node:fs'
 import { readFile, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { groupsOf, isImage } from '@shared/columns'
@@ -82,6 +83,11 @@ export interface ComparePages {
   onLook?(n: number, seen: number, total: number): void
   image(n: number): Promise<string>
   render: Render
+}
+
+/** 这份工作副本已经对照过哪几页 */
+export const pagesSeen = (file: string): number[] => {
+  try { return Object.keys(JSON.parse(readFileSync(join(dirname(file), 'pages.json'), 'utf8'))).map(Number) } catch { return [] }
 }
 
 /** 终审逐页用的：原页、这一页的内容排出来的样子、源码，一次都给它。 */

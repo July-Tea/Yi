@@ -101,7 +101,7 @@ describe('偏好进入复核', () => {
 describe('复核疑问', () => {
   const doc = '# Title\n\n> Authors\n\n# Introduction\n\nShort paragraph one about methods.\n'
   const pdf = { pages: 1, text: async () => '', image: async () => 'data:image/jpeg;base64,AAAA' }
-  const opt = (run: Runner) => ({ conf: { model: 'm', baseUrl: 'http://x', apiKey: 'k' }, pdf, raw: doc, workdir: join(mkdtempSync(join(tmpdir(), 'yi-q-')), '.agent'), signal: new AbortController().signal, run, retryDelays: [0] })
+  const opt = (run: Runner) => ({ conf: { model: 'm', baseUrl: 'http://x', apiKey: 'k' }, pdf, raw: doc, workdir: join(mkdtempSync(join(tmpdir(), 'yi-q-')), '.agent'), signal: new AbortController().signal, run })
   const ask = async (input: RunInput, where: string, question: string) => {
     const tool = input.tools.find((t) => t.name === 'uncertain')!
     const out = await tool.execute('1', { where, question } as never, undefined as never)
@@ -123,17 +123,13 @@ describe('复核疑问', () => {
     expect(r.questions.length).toBe(41)
     expect(new Set(r.questions.map((q) => q.where)).size).toBe(r.questions.length)
   })
-  it('跑失败的 Agent 不留疑问；重试时只算最后一次', async () => {
-    let n = 0
+  it('跑失败的 Agent 不留疑问，做完的照留', async () => {
     const r = await reviewWithAgents(doc, opt(async (input) => {
-      if (input.editable.startsWith('part') && ++n === 1) {
-        await ask(input, 'first try', '不该留下')
-        return { turns: 1, toolCalls: {}, stopped: '模型接口出错：502' }
-      }
-      if (input.editable.startsWith('part')) await ask(input, 'second try', '留下')
-      return { turns: 1, toolCalls: {} }
+      const part = input.editable.startsWith('part')
+      await ask(input, part ? 'failed part' : 'final', '?')
+      return { turns: 1, toolCalls: {}, ...(part ? { stopped: '模型接口出错：502' } : {}) }
     }))
-    expect(r.questions.map((q) => q.where)).toEqual(['second try'])
+    expect(r.questions.map((q) => q.where)).toEqual(['final'])
   })
   it('合并：同一处去重，总数不封顶', () => {
     const q = (where: string) => ({ where, question: '?' })

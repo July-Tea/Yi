@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, expect, test, vi } from 'vitest'
 import type { AgentTool } from '../src/main/agent/run'
+import { RETRY } from '../src/main/agent/model'
 import { runDurable, type DurableInput } from '../src/main/agent/durable'
 
 const dirs: string[] = []
@@ -114,4 +115,56 @@ test('轮数有上限', async () => {
   model(call('look'), call('look'), call('look'))
   const r = await runDurable({ ...input, signal: new AbortController().signal })
   expect([r.turns, r.toolCalls.look, r.stopped]).toEqual([2, 2, '超过 2 轮'])
+})
+
+/** 开了头、说到一半就断线 */
+const broken = (text: string) => new Response(new ReadableStream({ start(c) {
+  c.enqueue(new TextEncoder().encode('data: ' + JSON.stringify({ id: 't', model: 'mock', choices: [{ index: 0, delta: { content: text }, finish_reason: null }] }) + '\n\n'))
+  setTimeout(() => c.error(new Error('terminated: read ECONNRESET')), 5)
+} }), { headers: { 'content-type': 'text/event-stream' } })
+const busy = () => new Response('{"error":{"message":"overloaded"}}', { status: 503, headers: { 'content-type': 'application/json' } })
+const counting = () => { const c = { ran: 0, tool: { name: 'change', label: 'change', description: 'change', parameters: { type: 'object', properties: {} }, execute: async () => { c.ran++; return { content: [{ type: 'text', text: '改好了' }], details: {} } } } as AgentTool }; return c }
+const go = (input: DurableInput | Omit<DurableInput, 'signal'>) => runDurable({ signal: new AbortController().signal, ...input })
+
+test('说到一半断线：从断的地方接着要，做过的不重做，也不重复提问', async () => {
+  const c = counting()
+  const waits: string[] = []
+  const input = await setup({ tools: [c.tool], retry: [1, 1, 1, 1, 1], onEvent: (e) => { if (e.type === 'retry') waits.push(`${e.attempt}/${e.max} ${e.reason}`) } })
+  const asked = model(call('change'), broken('半截'), say({ content: '答完了' }))
+  const r = await go(input)
+  expect(r).toMatchObject({ reply: '答完了' })
+  expect(r.stopped).toBeUndefined()
+  expect(c.ran).toBe(1)
+  expect(waits).toEqual([expect.stringMatching(/^1\/5 .*ECONNRESET/)])
+  expect(asked[2].filter((m) => m.role === 'user')).toHaveLength(1)
+  expect(words(asked[2])).toContain('改好了')
+  expect(words(asked[2])).not.toContain('半截')
+})
+
+test('最多重试五次；中间做成一步就重新数；密钥不对不重试', async () => {
+  const c = counting()
+  const input = await setup({ tools: [c.tool], retry: [1, 1, 1, 1, 1] })
+  expect((await go({ ...input, ...(model(...Array.from({ length: 9 }, busy)), {}) })).stopped).toContain('overloaded')
+  expect(fetch).toHaveBeenCalledTimes(6)
+  const next = await setup({ tools: [c.tool], retry: [1, 1, 1, 1, 1] })
+  model(...Array.from({ length: 4 }, busy), call('change'), ...Array.from({ length: 4 }, busy), say({ content: '好' }))
+  expect(await go(next)).toMatchObject({ reply: '好' })
+  expect(c.ran).toBe(1)
+  model(new Response('{"error":{"message":"Invalid API key"}}', { status: 401, headers: { 'content-type': 'application/json' } }))
+  expect((await go(await setup({ retry: [1] }))).stopped).toContain('Invalid API key')
+  expect(fetch).toHaveBeenCalledTimes(1)
+})
+
+test('太久没有一点动静，当成断线重来；等着重试时可以取消', async () => {
+  const stall = RETRY.stall
+  RETRY.stall = 60
+  try {
+    const asked = model('hold', say({ content: '来了' }))
+    expect(await go(await setup({ retry: [1] }))).toMatchObject({ reply: '来了' })
+    expect(asked).toHaveLength(2)
+    const stop = new AbortController()
+    model(busy())
+    const run = go({ ...await setup({ retry: [60_000], onEvent: (e) => { if (e.type === 'retry') setTimeout(() => stop.abort(), 5) } }), signal: stop.signal })
+    await expect(run).rejects.toThrow()
+  } finally { RETRY.stall = stall }
 })

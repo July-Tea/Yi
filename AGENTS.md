@@ -18,6 +18,7 @@
 - 目标和任务只在「修改」里：目标用 `/goal` 定，要不要拆成步骤由 Agent 自己判断（`routeWorkflow`、`yi_enable_tasks`），不设命令；状态和命令的规则在 `src/shared/work.ts`，状态条是 `work-bar.tsx`，菜单是 `slash-menu.tsx`。没做完就停下的（用户暂停、等补充、没进展、出错）都存成可以继续的 `.chat/workflow.json`，半成品另存 `workflow.md`；停着时随口说的话是普通消息，不能顶掉它。目标和步骤的文字同样不进日志。
 - 关窗口、退出、崩溃都不丢正在做的事：正在处理的这一轮由主进程记着（`src/shared/live.ts`，主进程和界面共用一套规则），窗口重开时 `chat:attach` 补给界面；目标和任务每一轮都落盘，重启后 `recover` 只把它停在「已暂停」，用户按继续才从断处接着做，不自动跑。给界面加新的过程事件时，两边都走 `grow`。
 - 所有 Agent（对话、目标与任务、复核、评论回复、学偏好）都经 `src/main/agent/durable.ts` 跑在 pi-durable 上，不要另起别的运行时。pi-goal、pi-tasks 仍是 Pi 扩展，由里面的 `ExtensionHost` 接上，它只提供这两个扩展用到的接口；升级扩展时先核对。随口聊的存在 `chat.sqlite`，目标和任务存在 `workflow.sqlite`，两个库分开，停着的目标才不会被一句闲话惊动。只看不改的新工具要加进 `READS`，断开后才会重跑；其余的断开后只告诉模型「中断了」，不重做。
+- 接口断线、限流、出错、五分钟没动静（`model.ts` 的 `RETRY`），都在 `runDurable` 里从断的地方接着要，最多五次，做成一步重新数；密钥、额度这类不重试（`canRetry`）。别在外层从头重跑，那样会丢掉做好的。五次都不通，复核的半成品留在 `.pi-review` 原处，同一份再来时接着做。等着的时候界面要说清楚（`retryWords`），说到一半的话用 `retract` 收回。
 - 普通的一问记在 `turn.json`：答到一半退出的，打开后由用户点「继续」（`chat:again`）；窗口关着时答完的，打开时补上。这些文件都含对话内容，不进日志。
 - 预览显示译文时问 AI：请求里带 `translated`。「研究」和评论回复的 `doc.md` 就是译文（原文另放 `original.md`），批注划在译文上；「修改」改的仍是原文，译文放 `translated.md`。引用跳转（`openSource`）先找眼前这一种文字，再找另一种。
 - 复制出去的 `assets/…` 换成完整路径，贴回本篇再换回来（`src/renderer/src/lib/copy.ts`）；新加复制按钮用里面的 `copyText`。

@@ -151,7 +151,7 @@ describe('整条流程', () => {
     const all = PAGE + '\n' + para(1) + '\n' + para(2)
     const r = await reviewWithAgents(doc, {
       conf: { model: 'm', baseUrl: 'http://x', apiKey: 'k' }, raw: doc, witness: all, signal: new AbortController().signal,
-      workdir: join(mkdtempSync(join(tmpdir(), 'yi-chief-')), '.agent'), retryDelays: [],
+      workdir: join(mkdtempSync(join(tmpdir(), 'yi-chief-')), '.agent'),
       pdf: { pages: 3, text: async () => all, image: async () => 'data:image/jpeg;base64,AAAA', photo: async () => 'data:image/jpeg;base64,AAAA' },
       render: async () => ['data:image/jpeg;base64,BBBB'],
       tables: async () => [evidence(T.replace('0.0382', '0.00382'))],
@@ -192,7 +192,7 @@ describe('整条流程', () => {
     let last!: { agents: AgentActivity[]; flow: ReviewFlow }
     await reviewWithAgents(doc, {
       conf: { model: 'm', baseUrl: 'http://x', apiKey: 'k' }, raw: doc, witness: PAGE, signal: new AbortController().signal,
-      workdir: join(mkdtempSync(join(tmpdir(), 'yi-chief-')), '.agent'), retryDelays: [],
+      workdir: join(mkdtempSync(join(tmpdir(), 'yi-chief-')), '.agent'),
       pdf: { pages: 3, text: async () => '', image: async () => 'data:image/jpeg;base64,AAAA' },
       pageTexts: ['Title\n' + para(1), PAGE, para(2), ...Array(27).fill('')],
       render: async () => ['data:image/jpeg;base64,BBBB'],

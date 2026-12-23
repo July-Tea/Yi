@@ -325,6 +325,7 @@ async function execute(id: string, req: ChatRequest, deps: ChatDeps, controller:
       }),
       signal: controller.signal,
       onText: (delta) => tell(deps, { id, mode: chatMode, type: 'text', delta }),
+      onRetract: () => tell(deps, { id, mode: chatMode, type: 'retract' }),
       onStep: (doing) => tell(deps, { id, mode: chatMode, type: 'step', doing }),
       onActivity: (activity) => tell(deps, { id, mode: chatMode, type: 'activity', activity }),
       onNoteDraft

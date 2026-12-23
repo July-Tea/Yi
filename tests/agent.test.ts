@@ -14,7 +14,7 @@ const TOPICS = ['creativity ratings', 'network centrality', 'leader support', 'r
 const para = (i: number) => `Paragraph ${i} about ${TOPICS[i]} explains how ${TOPICS[i]} shaped outcomes for ${TOPICS[i]} during the ${TOPICS[i]} session.`
 const doc = ['# Title', '> Authors', '# Introduction', ...Array.from({ length: 6 }, (_, i) => para(i)), '# Method', ...Array.from({ length: 6 }, (_, i) => para(i + 6))].join('\n\n') + '\n'
 const pdf = { pages: 2, text: async (n: number) => (n === 2 ? para(7) : 'front page'), image: async () => 'data:image/jpeg;base64,AAAA' }
-const base = () => ({ conf: { model: 'm', baseUrl: 'http://x', apiKey: 'k' }, pdf, raw: doc, workdir: join(mkdtempSync(join(tmpdir(), 'yi-agent-')), '.agent'), signal: new AbortController().signal, retryDelays: [0, 0] })
+const base = () => ({ conf: { model: 'm', baseUrl: 'http://x', apiKey: 'k' }, pdf, raw: doc, workdir: join(mkdtempSync(join(tmpdir(), 'yi-agent-')), '.agent'), signal: new AbortController().signal })
 /** 假的运行器：按给定函数直接改目标文件，相当于 Agent 调了 edit。 */
 const editing = (change: (text: string, input: RunInput) => string | Promise<string>): Runner => async (input) => {
   const file = join(input.cwd, input.editable)
@@ -150,14 +150,18 @@ describe('reviewWithAgents', () => {
   const ok = { turns: 1, toolCalls: {} }
   const down = { turns: 1, toolCalls: {}, stopped: '模型接口出错：The service is temporarily unavailable.' }
 
-  it('临时错误自动重试；证书这类错误不重试', async () => {
+  it('接口断了由运行器接着做，这里不从头重来；等着的时候界面看得到', async () => {
     let calls = 0
-    const r = await reviewWithAgents(doc, { ...base(), run: async (input) => (input.editable === 'part-01.md' && ++calls < 3 ? down : ok) })
-    expect(calls).toBe(3)
-    expect(r.pending).toBeNull()
-    calls = 0
-    await reviewWithAgents(doc, { ...base(), run: async () => (calls++, { ...down, stopped: '模型接口出错：certificate altnames' }) })
-    expect(calls).toBe(2)
+    const seen = new Set<string>()
+    const r = await reviewWithAgents(doc, { ...base(), onProgress: (_d, _t, agents) => agents.forEach((a) => a.retrying && seen.add(a.doing)), run: async (input) => {
+      if (input.editable !== 'part-01.md') return ok
+      calls++
+      input.onRetry?.('连接断了，5 秒后接着做（第 1/5 次重试）')
+      return down
+    } })
+    expect(calls).toBe(1)
+    expect([...seen]).toEqual(['连接断了，5 秒后接着做（第 1/5 次重试）'])
+    expect(r.pending?.parts.map((p) => p.n)).toEqual([1])
   })
   it('只补跑上次失败的部分，然后重新终审', async () => {
     const first = await reviewWithAgents(big, { ...base(), raw: big, run: async (input) => (input.editable === 'part-02.md' ? down : ok) })
