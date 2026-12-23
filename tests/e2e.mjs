@@ -13,10 +13,6 @@ let polls = 0, llmCalls = 0, translateCalls = 0, agentCalls = 0, agentTools = []
 // 复核 Agent 的固定剧本：看页面并校验 → 立计划 → 记证据 → 完成任务 → 完成目标
 const REVIEW = [
   [['view_page', { n: 1 }], ['check', {}]],
-  [['task_plan', { title: '复核', objective: '核对稿件', acceptance_criteria: ['校验通过'], initial_steps: ['校验候选稿'] }]],
-  [['task_evidence', { task_id: 'T1', type: 'review', level: 'static_read', summary: 'check 返回通过', passed: 'true', references: ['check'], criterion_ids: ['T1-AC1'], step_ids: ['T1-S1'], quality: { source: 'check', reproducible: true, verifier: 'tool', command: 'check', artifactRefs: ['check'], observedOutput: '通过' } }]],
-  [['task_update', { task_id: 'T1', step_id: 'T1-S1', step_status: 'done', step_evidence_ids: ['E1'] }]],
-  [['task_complete', { task_id: 'T1', summary: '复核完成', evidence_ids: ['E1'], criterion_results: [{ criterionId: 'T1-AC1', status: 'satisfied', evidenceIds: ['E1'] }] }]],
   [['update_goal', { status: 'complete' }]]
 ]
 const sure = (value) => ({ value, confidence: 1 })
@@ -41,7 +37,7 @@ const server = http.createServer((req, res) => {
         const called = msgs.flatMap((m) => m.tool_calls ?? []).map((c) => c.function.name)
         visionImages += msgs.flatMap((m) => (Array.isArray(m.content) ? m.content : [])).filter((p) => p.type === 'image_url' && /^data:image\/jpeg;base64,/.test(p.image_url.url)).length
         const call = (i, name, args) => ({ index: i, id: 'call_' + name, type: 'function', function: { name, arguments: JSON.stringify(args) } })
-        const next = judging ? [call(0, judging, JUDGMENTS[judging])] : REVIEW.find((turn) => !called.includes(turn[0][0]))?.map(([name, args], i) => call(i, name, args))
+        const next = judging ? [call(0, judging, JUDGMENTS[judging])] : REVIEW.find((turn) => !called.includes(turn[0][0]) && tools.includes(turn[0][0]))?.map(([name, args], i) => call(i, name, args))
         const delta = next ? { tool_calls: next } : { content: '复核完成' }
         res.writeHead(200, { 'content-type': 'text/event-stream' })
         const send = (choice) => res.write(`data: ${JSON.stringify({ id: 'x', object: 'chat.completion.chunk', created: 0, model: 'm', choices: [{ index: 0, ...choice }] })}\n\n`)
@@ -155,7 +151,7 @@ assert.match(cleaned, /> DOI: 10\.1\/x/) // 前置元信息引用化（finalize_
 assert(llmCalls >= 1)
 // Agent：视觉复核真的用隐藏窗口把页面渲染成图片发给了模型，命名走了模型，过程报告不含正文
 assert(agentCalls >= 4 && visionImages >= 1, `复核 Agent 应看过页面图片：calls=${agentCalls} images=${visionImages}`)
-assert.deepEqual(agentTools.filter((n) => !n.startsWith('task_')).sort(), ['read', 'edit', 'find_page', 'view_page', 'uncertain', 'check', 'arrange', 'dispatch', 'get_goal', 'hand_over', 'set_image_width', 'unarrange', 'update_goal', 'view_render', 'yi_blocked', 'zoom_page'].sort(), 'Agent 只应有这几个工具（没有 bash；uncertain 只是记下疑问，goal / task 只管进度；排版的三个只写版面标记）')
+assert.deepEqual(agentTools.filter((n) => !n.startsWith('task_')).sort(), ['read', 'edit', 'find_page', 'view_page', 'uncertain', 'check', 'arrange', 'create_goal', 'dispatch', 'yi_enable_tasks', 'get_goal', 'hand_over', 'set_image_width', 'unarrange', 'update_goal', 'view_render', 'yi_blocked', 'zoom_page'].sort(), 'Agent 只应有这几个工具（没有 bash；uncertain 只是记下疑问，goal / task 只管进度；排版的三个只写版面标记）')
 assert(titleCalls >= 1, '应调用模型命名')
 assert(files.includes('review.json'))
 const review = JSON.parse(readFileSync(join(folder, 'review.json'), 'utf8'))

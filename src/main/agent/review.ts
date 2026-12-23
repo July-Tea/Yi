@@ -1,6 +1,6 @@
 /**
  * 复核阶段：几个 Agent 并行各管一段，再由一个终审 Agent 看全篇。
- * 每个 Agent 只改自己那份文件。分段的过不过由它自己判断，程序只提醒；单表、派工和终审改完过不了护栏就退回改前版本。
+ * 每个 Agent 只改自己那份文件。过不过由它自己对照原页判断，程序只提醒，不拦也不退回；没跑成的保留改前版本。
  */
 import { MODEL_ERROR, reasonOf } from '../reason'
 import { mkdir, readFile, rm, writeFile } from 'node:fs/promises'
@@ -14,7 +14,7 @@ import { mergeQuestions } from '@shared/questions'
 import { tokens } from '../verify'
 import { compareTable, describeDiffs, findTable, tableQuestions, type TableEvidence } from '../table-diff'
 import { describeMissing, type Missing } from '../coverage'
-import { adviceReply, checkReply, formatProblems, gate, localGate, splitParts } from './check'
+import { checkReply, formatProblems, gate, localGate, splitParts } from './check'
 import { dispatchTool, tableRange, swapRange, type Fix } from './dispatch'
 import { describeEdges, handoverTool, receivePrompt, takeHandover, type Passed } from './handover'
 import { FINAL_GOAL, FINAL_SYSTEM, FIX_SYSTEM, PART_SYSTEM, TABLE_SYSTEM } from './prompt'
@@ -72,7 +72,7 @@ export interface AgentStat {
   /** 接口出错或超时：这个 Agent 没有完成复核 */
   failed?: boolean
   stopped?: string
-  /** 被退回的原因条数 */
+  /** 交回来的是空稿，没有采用 */
   rejected?: number
 }
 
@@ -222,6 +222,8 @@ export function describeStep(tool?: string, args?: unknown): string {
   if (tool === 'view_original') return '看原页上的表格'
   if (tool === 'view_render') return '看排出来的样子'
   if (tool === 'dispatch') return '派人修改'
+  if (tool === 'create_goal') return '定目标'
+  if (tool === 'yi_enable_tasks' || tool === 'task_plan') return '拆分步骤'
   if (tool === 'hand_over') return '交给下一部分'
   if (tool === 'find_figure') return '在 PDF 里找图'
   if (tool === 'capture_figure') return '从 PDF 截图'
@@ -236,17 +238,15 @@ export function describeStep(tool?: string, args?: unknown): string {
   return '思考中'
 }
 
-function checkTool(file: string, problems: (current: string) => string[], remind?: (current: string) => string[], advisory = false): AgentTool {
+function checkTool(file: string, problems: (current: string) => string[], remind?: (current: string) => string[]): AgentTool {
   return {
     name: 'check',
     label: '校验',
-    description: advisory ? '让程序帮忙找疑点：正文保全、表格版式。只供参考，不决定过不过。' : '检查当前文件还有哪些问题：正文保全、格式、表格版式，以及和原页比对出来的疑点。可作为验收证据。',
+    description: '让程序帮忙找疑点：正文保全、格式、表格版式，以及和原页比对出来的不一致。只供参考，不决定过不过。',
     parameters: { type: 'object', properties: {} },
     execute: async () => {
       const current = await readFile(file, 'utf8')
-      const list = problems(current)
-      if (advisory) return text(adviceReply(list, current))
-      return { ...text(checkReply(list, current, remind?.(current))), isError: !!list.length } as ReturnType<typeof text>
+      return text(checkReply(problems(current), current, remind?.(current)))
     }
   }
 }
@@ -295,16 +295,14 @@ export async function reviewWithAgents(markdown: string, opt: ReviewOptions): Pr
     system: string
     prompt: string
     before: string
+    /** 程序看到的疑点，只给 check 用 */
     problems: (current: string) => string[]
-    /** 过不过由 Agent 自己判断：problems 只当提醒，不拦也不退回 */
-    selfJudged?: boolean
-    /** 做完能不能收；不给就用 problems */
-    refuse?: (after: string) => string[]
     remind?: (current: string) => string[]
     readable?: string[]
     maxTurns: number
     layout?: boolean
-    light?: boolean
+    /** 强制用 Goal；别的由它自己决定要不要用 */
+    goal?: boolean
     /** 没跑成也不算整次复核没完成：后面还有总控兜着 */
     spare?: boolean
     toolsFor?: (file: string) => AgentTool[]
@@ -330,13 +328,12 @@ export async function reviewWithAgents(markdown: string, opt: ReviewOptions): Pr
           system: task.system + (opt.preferences ?? ''),
           prompt: task.prompt,
           layout: task.layout,
-          light: task.light,
-          problems: task.selfJudged ? undefined : problems,
+          goal: task.goal,
           cwd: workdir,
           readable: [name, ...(task.readable ?? [])],
           editable: name,
           tools: [...tools, uncertainTool(asked)],
-          toolsFor: (draft) => [checkTool(draft, problems, task.remind, task.selfJudged), ...(opt.render ? [renderTool(draft, opt.render)] : []), ...(task.toolsFor?.(draft) ?? [])],
+          toolsFor: (draft) => [checkTool(draft, problems, task.remind), ...(opt.render ? [renderTool(draft, opt.render)] : []), ...(task.toolsFor?.(draft) ?? [])],
           maxTurns: task.maxTurns,
           timeoutMs: 15 * 60_000,
           signal,
@@ -350,12 +347,12 @@ export async function reviewWithAgents(markdown: string, opt: ReviewOptions): Pr
         // 分段文件末尾的空行是拼接需要的。
         const tail = /\n*$/.exec(before)![0]
         after = after.replace(/\n*$/, '') + tail
-        const lost = task.selfJudged ? [] : (task.refuse ?? problems)(after)
+        // 整份稿子交回来是空的，那是跑坏了，不是它的判断
+        const lost = name === 'full.md' && before.trim() && !after.trim()
         const failed = (opt.strictCompletion && !!r.stopped) || r.stopped === '超时' || !!r.stopped?.startsWith(MODEL_ERROR)
-        const accepted = !failed && !lost.length
+        const accepted = !failed && !lost
         if (accepted) out = after
-        stat = { name, turns: r.turns, toolCalls: r.toolCalls, accepted, stopped: r.stopped, ...(failed ? { failed } : accepted ? {} : { rejected: lost.length || 1 }) }
-        if (!failed && lost.length) reply = `改动没有采用：${lost.join('；')}`
+        stat = { name, turns: r.turns, toolCalls: r.toolCalls, accepted, stopped: r.stopped, ...(failed ? { failed } : accepted ? {} : { rejected: 1 }) }
       } catch (e) {
         if (signal.aborted) throw e
         stat = { name, turns: 0, toolCalls: {}, accepted: false, failed: true, stopped: reasonOf(e) }
@@ -402,7 +399,7 @@ export async function reviewWithAgents(markdown: string, opt: ReviewOptions): Pr
     const { text: part, n } = segments[i]
     const mine = holesIn(markdown, part, holes)
     const { text: after, stat } = await work({
-      name: `part-${String(n).padStart(2, '0')}.md`, label: `第 ${n} 部分`, system: PART_SYSTEM, before: part, maxTurns: 20, light: true, selfJudged: true,
+      name: `part-${String(n).padStart(2, '0')}.md`, label: `第 ${n} 部分`, system: PART_SYSTEM, before: part, maxTurns: 20,
       prompt: `请复核 part-${String(n).padStart(2, '0')}.md。` + listed('程序把原页的文字往回找，这一段附近有这些没找到。逐条看原页：是正文就照原页补到该在的位置；是页眉页脚、图里的字这类就不管：', describeMissing(mine)) + describeEdges(segments[i - 1]?.text, segments[i + 1]?.text),
       problems: (current) => gate(part, current, raw, witness),
       toolsFor: (draft) => [handoverTool(draft, !hasNext(i))]
@@ -420,7 +417,7 @@ export async function reviewWithAgents(markdown: string, opt: ReviewOptions): Pr
     const before = passed.text + own
     const name = `relay-${String(segments[i].n).padStart(2, '0')}.md`
     const { text: after, stat } = await work({
-      name, label: `第 ${segments[i].n} 部分接上文`, system: PART_SYSTEM, before, maxTurns: 20, light: true, selfJudged: true, spare: true,
+      name, label: `第 ${segments[i].n} 部分接上文`, system: PART_SYSTEM, before, maxTurns: 20, spare: true,
       prompt: receivePrompt(name, passed, own, !hasNext(i)) + describeEdges(undefined, segments[i + 1]?.text),
       problems: (current) => gate(before, current, raw, witness),
       toolsFor: (draft) => [handoverTool(draft, !hasNext(i))]
@@ -448,12 +445,12 @@ export async function reviewWithAgents(markdown: string, opt: ReviewOptions): Pr
     const range = tableRange(blocks, at)
     const before = blocks.slice(range[0], range[1] + 1).join('\n\n') + '\n'
     const rest = [...blocks.slice(0, range[0]), ...blocks.slice(range[1] + 1)].join('\n\n')
-    const refuse = (current: string) => localGate(before, current, { raw, witness: seen, elsewhere: rest })
+    const problems = (current: string) => localGate(before, current, { raw, witness: seen, elsewhere: rest })
     const name = `table-${String(k + 1).padStart(2, '0')}.md`
     const { text: after } = await work({
-      name, label: `表格 ${k + 1}`, system: TABLE_SYSTEM, before, maxTurns: 30, light: true, spare: true,
+      name, label: `表格 ${k + 1}`, system: TABLE_SYSTEM, before, maxTurns: 30, spare: true,
       prompt: `请核对 ${name} 里的表格，它在原页第 ${e.spots.map((s) => s.page).join('、')} 页。` + (e.blind ? listed('另有人没看稿子、只看原页截图抄了一份，和稿子不一致的地方：', describeDiffs(compareTable(blocks[at], e))) || '\n\n另有人只看原页截图抄了一份，和稿子一致。' : ''),
-      problems: refuse, remind: (current) => doubts(current, [e]),
+      problems, remind: (current) => doubts(current, [e]),
       toolsFor: () => (opt.pdf.photo ? [originalTool(e.spots, opt.pdf.photo.bind(opt.pdf))] : [])
     })
     if (after !== before) joined = swapRange(joined, before, after) ?? joined
@@ -470,10 +467,8 @@ export async function reviewWithAgents(markdown: string, opt: ReviewOptions): Pr
   let jobs = 0
   const whole = (current: string) => [...gate(start, current, raw, seen), ...formatProblems(current, raw)]
   const chief = await work({
-    name: 'full.md', label: '终审', system: FINAL_SYSTEM, prompt: FINAL_GOAL + hints, before: start, readable: ['raw.md'], maxTurns: 60, layout: true,
+    name: 'full.md', label: '终审', system: FINAL_SYSTEM, prompt: FINAL_GOAL + hints, before: start, readable: ['raw.md'], maxTurns: 60, layout: true, goal: true,
     problems: whole,
-    // 格式问题比改前多了才退回：本来就有的不能怪它
-    refuse: (after) => { const lost = gate(start, after, raw, seen); return lost.length ? lost : formatProblems(after, raw).length > formatProblems(start, raw).length ? ['格式问题比改前多'] : [] },
     remind: (current) => [...doubts(current), ...describeMissing(opt.missing?.(current) ?? []).map((m) => '原页有、稿子里没找到。' + m)].slice(0, 60),
     toolsFor: (draft) => [dispatchTool({
       file: draft, history: fixed,
@@ -484,7 +479,7 @@ export async function reviewWithAgents(markdown: string, opt: ReviewOptions): Pr
         const mine = evidence.filter((e) => findTable(splitParagraphs(piece), e) >= 0)
         const others = swapRange(current, piece, '') ?? ''
         const r = await work({
-          name, label: `修改 ${n}`, system: FIX_SYSTEM, prompt: `请修改 ${name}。\n\n${order}`, before: piece, maxTurns: 30, light: true, spare: true,
+          name, label: `修改 ${n}`, system: FIX_SYSTEM, prompt: `请修改 ${name}。\n\n${order}`, before: piece, maxTurns: 30, spare: true,
           problems: (after) => localGate(piece, after, { raw, witness: seen, elsewhere: others }), remind: (after) => doubts(after, mine),
           toolsFor: () => (mine.length && opt.pdf.photo ? [originalTool(mine.flatMap((e) => e.spots), opt.pdf.photo.bind(opt.pdf))] : [])
         })

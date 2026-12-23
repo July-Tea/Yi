@@ -1,8 +1,8 @@
 /**
- * 复核 Agent 的裁判：纯函数，不调用模型。
- *  - gate：改动能不能收。Agent 可以挪位置、删重复、从原始提取稿补回内容，但不能丢正文、不能编内容；
+ * 复核时程序帮忙找的疑点：纯函数，不调用模型。
+ *  - gate：改动像不像丢了正文、编了内容。挪位置、删重复、从原始提取稿补回内容都不算；
  *  - formatProblems：离用户要的样子还差什么（单个引用块、脚注成对、没有联系方式……）。
- * 两者的结果既给 Agent 的 check 工具看，也决定最后是否退回改前版本。
+ * 两者都只通过 check 工具给 Agent 参考，过不过由它自己判断。
  */
 import { splitParagraphs } from '@shared/paragraphs'
 import { layoutBody, layoutProblems } from '@shared/table-layout'
@@ -168,7 +168,7 @@ export function formatProblems(md: string, raw: string): string[] {
 }
 
 /**
- * 表格版式写错的地方。只用来提醒，不算进 formatProblems：那里的问题会让整份复核作废，
+ * 表格版式写错的地方。只用来提醒，不算进 formatProblems：那里是全篇的格式要求，
  * 而版式写错最多是那一处合并不显示。
  */
 export function tableProblems(md: string): string[] {
@@ -181,20 +181,9 @@ export function tableProblems(md: string): string[] {
     return [`表格「${excerpt(caption ? unquote(caption) : block.split('\n')[0]).slice(0, 60)}」：${list.join('；')}`]
   })
 }
-/** check 工具的回话：先说能不能过，再提醒表格版式和程序比对出的疑点。后两样不影响通过。 */
+/** check 工具的回话：只列程序看到的疑点，过不过由 Agent 自己定。 */
 export function checkReply(problems: string[], md: string, reminders: string[] = []): string {
-  const tables = tableProblems(md)
-  const head = problems.length ? `未通过：\n- ${problems.join('\n- ')}` : '通过'
-  return [
-    head,
-    ...(tables.length ? [`另外，这些表格的版式写错了，显示时会被忽略，请对照原页改好再 check 一次：\n- ${tables.join('\n- ')}`] : []),
-    ...(reminders.length ? [`程序比对后还有这些疑点，不一定都是错的。逐条看原页定：是错就改，不是就不动：\n- ${reminders.join('\n- ')}`] : [])
-  ].join('\n\n')
-}
-
-/** 过不过由 Agent 自己定时，check 只把程序看到的疑点列给它。 */
-export function adviceReply(problems: string[], md: string): string {
-  const list = [...problems, ...tableProblems(md)]
+  const list = [...problems, ...tableProblems(md).map((t) => `${t}（版式写错，显示时会被忽略）`), ...reminders]
   return list.length ? `程序看到这些疑点，仅供参考，可能是误报。逐条看原页定：是错就改，不是就不管。过不过由你自己判断：\n- ${list.join('\n- ')}` : '程序没看到疑点。过不过由你自己判断。'
 }
 

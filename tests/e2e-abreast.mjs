@@ -9,10 +9,6 @@ import assert from 'node:assert/strict'
 // 端到端：复核把原页上并排的图排回去。PDF 当场生成（三张图并排、一张单独），模型是本机假服务。
 const REVIEW = [
   [['view_page', { n: 1 }], ['check', {}]],
-  [['task_plan', { title: '复核', objective: '核对稿件', acceptance_criteria: ['校验通过'], initial_steps: ['校验候选稿'] }]],
-  [['task_evidence', { task_id: 'T1', type: 'review', level: 'static_read', summary: 'check 返回通过', passed: 'true', references: ['check'], criterion_ids: ['T1-AC1'], step_ids: ['T1-S1'], quality: { source: 'check', reproducible: true, verifier: 'tool', command: 'check', artifactRefs: ['check'], observedOutput: '通过' } }]],
-  [['task_update', { task_id: 'T1', step_id: 'T1-S1', step_status: 'done', step_evidence_ids: ['E1'] }]],
-  [['task_complete', { task_id: 'T1', summary: '复核完成', evidence_ids: ['E1'], criterion_results: [{ criterionId: 'T1-AC1', status: 'satisfied', evidenceIds: ['E1'] }] }]],
   [['update_goal', { status: 'complete' }]]
 ]
 const sure = (value) => ({ value, confidence: 1 })
@@ -35,7 +31,7 @@ const server = createServer(async (req, res) => {
   const called = input.messages.flatMap((m) => m.tool_calls ?? []).map((c) => c.function.name)
   const able = tools.includes('arrange')
   if (able && !final) final = JSON.stringify(input.messages)
-  const turn = judging ? [[judging, JUDGMENTS[judging]]] : !tools.length ? null : able && !called.includes('arrange') ? [['arrange', { columns: ['assets/a.png', 'assets/b.png', 'assets/c.png'] }]] : REVIEW.find((t) => !called.includes(t[0][0]))
+  const turn = judging ? [[judging, JUDGMENTS[judging]]] : !tools.length ? null : able && !called.includes('arrange') ? [['arrange', { columns: ['assets/a.png', 'assets/b.png', 'assets/c.png'] }]] : REVIEW.find((t) => !called.includes(t[0][0]) && tools.includes(t[0][0]))
   const next = turn ? { tool_calls: turn.map(([name, args], index) => ({ index, id: 'call_' + name, type: 'function', function: { name, arguments: JSON.stringify(args) } })) } : { content: '好。' }
   const frame = (d, f = null) => 'data: ' + JSON.stringify({ id: 't', model: 'm', choices: [{ index: 0, delta: d, finish_reason: f }] }) + '\n\n'
   res.writeHead(200, { 'content-type': 'text/event-stream' }); res.end(frame(next) + frame({}, next.tool_calls ? 'tool_calls' : 'stop') + 'data: [DONE]\n\n')

@@ -30,15 +30,16 @@
 - 误认成表格的图：判断在 `src/shared/charts.ts`，「修改」里的「换回原图」走 `src/main/refigure.ts`，不调用模型，结果同样要用户采纳，放弃时删掉截图。
 - 找疑似断段（`src/main/breaks.ts`，工具 `find_breaks`，只给「修改」）不调用模型、不改稿子，只列线索；能确定的在转换时已由 `stitch.ts` 自动接好。宁可多列，由 Agent 对照原页判断。
 - 表格对照原页（`src/main/table-check.ts`）不调用模型。字词和数字（`checkTables`）只列疑问，不自动改稿子，宁可漏报不误报；画线、分组横线和表头粗体（`markLooks`）以原页量出来的为准，整理后、复核前后各量一遍，直接覆盖稿子里的写法，手动调过的也不例外。量不出来不等于没有：扫描件、浅色的线、对不上的行保持原样。
-- 复核分三步（`src/main/agent/review.ts`）：分段 Agent 各管一段，过不过由它自己对照原页判断（`selfJudged`），`check` 只给参考，不拦也不退回，也不要求列任务计划；每张表一个 Agent 单独核对（`TABLE_SYSTEM`）；总控（`full.md`，界面上叫「终审」）看全局，小处自己改，整块的用 `dispatch` 派人改（`src/main/agent/dispatch.ts`）。同一段永远只有一个 Agent 在改：范围重叠的由程序合成一件，改完按原文放回，对不上就不放。单表和派出去的没做成不算复核未完成，总控兜着。
+- 复核分三步（`src/main/agent/review.ts`）：分段 Agent 各管一段；每张表一个 Agent 单独核对（`TABLE_SYSTEM`）；总控（`full.md`，界面上叫「终审」）看全局，小处自己改，整块的用 `dispatch` 派人改（`src/main/agent/dispatch.ts`）。同一段永远只有一个 Agent 在改：范围重叠的由程序合成一件，改完按原文放回，对不上就不放。单表和派出去的没做成不算复核未完成，总控兜着。
+- 复核里过不过一律由大模型自己对照原页判断：`check` 只列疑点，不拦也不退回（只有终审交回空稿不收）。Goal 只在终审强制（`RunInput.goal`），其他阶段由它用 `create_goal` 按需定；任务都由它用 `yi_enable_tasks` 按需拆，没勾完不拦。别再加程序关卡。改坏了靠 `_cleaned.md.bak` 找回。
 - 分段之间的交接（`src/main/agent/handover.ts`）：结尾被切断的，由 Agent 自己判断，用 `hand_over` 交给下一段，还接不全就继续往后交，最后交给总控。程序只挪分界线、整块搬字，不让模型重抄；各段都跑完后从前往后依次接，不并行。
 - 单表核对的依据（`src/main/table-diff.ts`）：另一次模型调用只看原页截图盲抄一份（`COPY_SYSTEM`，绝不能把稿子给它），程序逐格比对，PDF 文字层当第三方；到最后文字层仍支持抄录的，留成疑问给用户。
 - 反向查漏（`src/main/coverage.ts`）：把 PDF 文字层往稿子里找，找不到的当线索。不调用模型，会列出图里的字和版权声明，由 Agent 判断；扫描件查不了。
 - 成品截图（`src/main/render.ts`、`src/renderer/review.html`）用的就是预览的 `Markdown` 组件和样式，改预览样式不用另改它。给 Agent 看图的工具在 `src/main/agent/look.ts`。
-- 护栏（`gate`、`localGate`）的 `witness` 是 PDF 文字层加盲抄：照原页改对的字词数字要在这里查得到，否则会被当成编造、整份退回。
+- `gate`、`localGate` 的 `witness` 是 PDF 文字层加盲抄：照原页改对的字词数字要在这里查得到，否则 `check` 会误报成编造。
 - 复核全部跑成后删掉 `.pi-review`，不然下次「重新复核」会直接拿旧结果。没跑成的那份挪到 `.pi-review/failed/`，查原因用，不会被接着用。抄录走 `.ai-cache`，断开后不重抄。
 - 改了复核的提示词或流程，用 `tests/live-score.test.ts` 拿人工核对过的标准答案打分，前后对比。
-- 终审附有全文的表格清单（`describeTables`），逐张对照。版式写错（合并越界、盖住内容等，`layoutProblems`）只在 `check` 里提醒，不要放进 `formatProblems` 或 `verify`：那里不通过会让整份复核作废。
+- 终审附有全文的表格清单（`describeTables`），逐张对照。版式写错（合并越界、盖住内容等，`layoutProblems`）只在 `check` 里提醒。
 - 预览里屏幕外的段落不排版（`content-visibility`），量文字位置前先滚过去。
 - 编辑页、原文页先渲染看得见的段落，其余分批补上（`use-gradual.ts`）；整篇预览在后台线程里提前解析（`markdown-worker.ts`）。`markdown-tree.ts` 两边共用，里面不能碰 `document`。
 

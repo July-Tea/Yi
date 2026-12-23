@@ -69,32 +69,56 @@ test('Pi Tasks uses the configured model to assess and persist a plan', async ()
   expect(result.stopped).toBe('需要补充资料，任务已挂起')
 }, 15000)
 
-/** 分段复核那样的一次运行 */
-async function reviewRun(fetch: ReturnType<typeof vi.fn>) {
+/** 复核里的一次运行；goal 是终审那样的强制 Goal */
+async function reviewRun(fetch: ReturnType<typeof vi.fn>, goal = false) {
   const cwd = await mkdtemp(join(tmpdir(), 'yi-pi-test-'))
   dirs.push(cwd)
   await writeFile(join(cwd, 'part-01.md'), 'Paper')
   vi.stubGlobal('fetch', fetch)
   const root = join(cwd, '.pi-review')
-  const result = await runReviewWorkflow({ conf, cwd, system: 'Review', prompt: 'Start', light: true, readable: ['part-01.md'], editable: 'part-01.md', tools: [], maxTurns: 20, timeoutMs: 60_000, signal: new AbortController().signal }, root, '')
-  return { result, root }
+  const again = () => runReviewWorkflow({ conf, cwd, system: 'Review', prompt: 'Start', goal, readable: ['part-01.md'], editable: 'part-01.md', tools: [], maxTurns: 20, timeoutMs: 60_000, signal: new AbortController().signal }, root, '')
+  return { result: await again(), root, again }
 }
+const says = (content = 'Looks right') => vi.fn(async (_url: unknown, _init?: RequestInit) => response({ content }))
+const offered = (fetch: ReturnType<typeof says>, call: number): string[] => JSON.parse(String(fetch.mock.calls[call][1]!.body)).tools.map((t: { function: { name: string } }) => t.function.name)
 
-test('分段复核：不改稿、中间只说话几轮，也能自己宣布完成；没有列计划的工具', async () => {
-  const fetch = vi.fn(async (_url: unknown, _init?: RequestInit) => response({ content: 'No change needed' }))
-  for (let i = 0; i < 4; i++) fetch.mockImplementationOnce(async () => response({ content: 'Looks right' }))
-  fetch.mockImplementationOnce(async () => toolCall('update_goal', { status: 'complete' }))
-  const { result, root } = await reviewRun(fetch)
+test('按需：不定目标也不拆任务，说做完就是做完；断开后再来直接沿用，不重跑', async () => {
+  const fetch = says('No change needed')
+  const { result, again } = await reviewRun(fetch)
+  expect(result).toMatchObject({ reply: 'No change needed', turns: 1 })
   expect(result.stopped).toBeUndefined()
-  const first = JSON.parse(String(fetch.mock.calls[0][1]!.body))
-  expect(first.tools.map((t: { function: { name: string } }) => t.function.name)).not.toContain('yi_enable_tasks')
-  expect(JSON.stringify(first.messages)).not.toContain('yi_enable_tasks')
-  expect(await readdir(root)).not.toContain('failed')
+  expect(offered(fetch, 0)).toEqual(expect.arrayContaining(['create_goal', 'yi_enable_tasks']))
+  expect(offered(fetch, 0)).not.toContain('update_goal')
+  expect(await again()).toMatchObject({ turns: 0, reply: 'No change needed' })
+  expect(fetch).toHaveBeenCalledTimes(1)
 }, 15000)
 
-test('一直只说话才算卡住；没跑成的记录挪到 failed，不会被接着用', async () => {
-  const fetch = vi.fn(async (_url: unknown, _init?: RequestInit) => response({ content: 'Hmm' }))
-  const { result, root } = await reviewRun(fetch)
+test('按需：自己定了目标，就要做到宣布完成才收工', async () => {
+  const fetch = says('Done')
+  fetch.mockImplementationOnce(async () => toolCall('create_goal', { objective: 'Match the page' }))
+  for (let i = 0; i < 4; i++) fetch.mockImplementationOnce(async () => response({ content: 'Still looking' }))
+  fetch.mockImplementationOnce(async () => toolCall('update_goal', { status: 'complete' }))
+  const { result } = await reviewRun(fetch)
+  expect(result.stopped).toBeUndefined()
+  expect(result.reply).toBe('Done')
+  expect(offered(fetch, 1)).toContain('update_goal')
+  expect(result.toolCalls).toEqual({ create_goal: 1, update_goal: 1 })
+}, 15000)
+
+test('终审：一开始就有目标；启用了任务却没列计划，也能自己宣布完成', async () => {
+  const fetch = says('Done')
+  fetch.mockImplementationOnce(async () => toolCall('yi_enable_tasks', {}))
+  fetch.mockImplementationOnce(async () => toolCall('update_goal', { status: 'complete' }))
+  const { result } = await reviewRun(fetch, true)
+  expect(offered(fetch, 0)).toEqual(expect.arrayContaining(['update_goal', 'yi_enable_tasks']))
+  expect(offered(fetch, 0)).not.toContain('create_goal')
+  expect(offered(fetch, 1)).toContain('task_plan')
+  expect(result.stopped).toBeUndefined()
+}, 15000)
+
+test('有目标却一直只说话才算卡住；没跑成的记录挪到 failed，不会被接着用', async () => {
+  const fetch = says('Hmm')
+  const { result, root } = await reviewRun(fetch, true)
   expect(result.stopped).toBe(STOP.stuck)
   expect(fetch).toHaveBeenCalledTimes(5)
   expect(await readdir(root)).toEqual(['failed'])

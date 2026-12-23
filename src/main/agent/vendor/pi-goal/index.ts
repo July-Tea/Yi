@@ -128,7 +128,8 @@ Do not call update_goal unless the goal is actually complete.`;
 }
 
 export default function piGoal(pi: ExtensionAPI, host: {
-	initialObjective: string;
+	/** null：不自动开始，由模型用 create_goal 按需定 */
+	initialObjective: string | null;
 	canComplete(): Promise<string | undefined>;
 	canContinue(outcome: string): boolean;
 }) {
@@ -216,11 +217,30 @@ export default function piGoal(pi: ExtensionAPI, host: {
 		},
 	});
 
+	if (host.initialObjective === null) pi.registerTool({
+		name: "create_goal",
+		label: "Create Goal",
+		description: "Start a goal for the current request when it needs sustained iteration against evidence. Optional: skip it for simple work. Once started, keep working until update_goal marks it complete.",
+		parameters: {
+			type: "object",
+			properties: { objective: { type: "string", description: "The verifiable outcome, within what the user already asked for." } },
+			required: ["objective"],
+			additionalProperties: false,
+		} as any,
+		async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
+			const objective = String((params as { objective?: unknown }).objective ?? "").trim();
+			if (!objective) return { content: [{ type: "text", text: "objective is required." }], isError: true, details: {} };
+			if (goal?.status === "active") return { content: [{ type: "text", text: "A goal is already active." }], isError: true, details: {} };
+			persist(pi, ctx, createGoalState(objective, null));
+			return { content: [{ type: "text", text: "Goal started. Call update_goal when it is achieved." }], details: {} };
+		},
+	});
+
 	pi.on("session_start", (_event, ctx) => {
 		const restored = latestStateFromSession(ctx);
 		goal = restored.goal;
 		statusBarEnabled = restored.statusBarEnabled;
-		if (!goal) persist(pi, ctx, createGoalState(host.initialObjective, null));
+		if (!goal && host.initialObjective !== null) persist(pi, ctx, createGoalState(host.initialObjective, null));
 		else syncGoalTools(pi);
 	});
 

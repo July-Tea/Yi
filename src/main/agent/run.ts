@@ -22,10 +22,8 @@ export interface RunInput {
   layout?: boolean
   /** 要知道工作副本在哪才能做的工具（渲染、派工、校验）：实际改的是哪一份，由运行器告诉它 */
   toolsFor?: (file: string) => AgentTool[]
-  /** 过不了就不算完成 */
-  problems?: (current: string) => string[]
-  /** 只定目标，不列任务计划，也不给启用计划的工具 */
-  light?: boolean
+  /** 一开始就定下 Goal，宣布完成才收工；不给就由模型自己决定要不要用 */
+  goal?: boolean
   maxTurns: number
   timeoutMs: number
   signal: AbortSignal

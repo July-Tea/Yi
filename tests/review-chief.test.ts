@@ -137,7 +137,7 @@ describe('总控派工', () => {
 describe('整条流程', () => {
   const para = (k: number) => (k === 1 ? 'Paragraph 1 describes the setting of the regional survey in enough words to count as a real one.' : 'Paragraph 2 explains why younger households responded differently once housing subsidies had expired.')
   const doc = ['# Title', '> Authors', para(1), '> Table 1. Outcomes', T, para(2)].join('\n\n') + '\n'
-  it('分段 → 单表 → 总控；总控派出去的改动合进终稿，改坏的退回', async () => {
+  it('分段 → 单表 → 总控；总控派出去的改动合进终稿，没跑成的保持原样', async () => {
     const names: string[] = []
     const prompts: Record<string, string> = {}
     const all = PAGE + '\n' + para(1) + '\n' + para(2)
@@ -158,14 +158,14 @@ describe('整条流程', () => {
           expect(await call('view_original')).toContain('image/jpeg|原页第 3 页')
           expect(await call('check')).toContain('抄录「0.00382***」')
           swap('0.0382', '0.00382')
-          expect(await call('check')).toBe('通过')
+          expect(await call('check')).toContain('没看到疑点')
         }
         if (input.editable === 'full.md') {
           expect(await call('view_render')).toContain('已经到末尾')
-          expect(await call('dispatch', { tasks: [{ start: 'Paragraph 1', problem: '标题' }, { start: 'Paragraph 2', problem: '删光' }] })).toMatch(/改了[\s\S]*没有改动。改动没有采用/)
+          expect(await call('dispatch', { tasks: [{ start: 'Paragraph 1', problem: '标题' }, { start: 'Paragraph 2', problem: '断句' }] })).toMatch(/改了[\s\S]*没有改动。没做完：超时/)
         }
         if (input.editable === 'fix-01.md') swap('Paragraph 1', '**Paragraph 1**')
-        if (input.editable === 'fix-02.md') writeFileSync(file, '')
+        if (input.editable === 'fix-02.md') return { turns: 1, toolCalls: { edit: 0 }, stopped: '超时', reply: '' }
         return { turns: 1, toolCalls: { edit: 1 }, reply: '好了' }
       }
     })

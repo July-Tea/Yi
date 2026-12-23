@@ -100,18 +100,19 @@ describe('reviewWithAgents', () => {
     expect(r.agents.every((a) => a.accepted)).toBe(true)
     expect(existsSync(opt.workdir)).toBe(false)
   })
-  it('改坏了就退回改前版本；运行出错也不影响文档', async () => {
-    const wreck = await reviewWithAgents(doc, { ...base(), run: editing((t, input) => (input.editable === 'full.md' ? '# Title\n' : t)) })
+  it('终审交回空稿不收；运行出错也不影响文档', async () => {
+    const wreck = await reviewWithAgents(doc, { ...base(), run: editing((t, input) => (input.editable === 'full.md' ? '\n' : t)) })
     expect(wreck.markdown).toBe(doc)
     expect(wreck.agents.map((a) => a.accepted)).toEqual([true, false])
     const boom = await reviewWithAgents(doc, { ...base(), run: async () => { throw new Error('502') } })
     expect(boom.markdown).toBe(doc)
   })
-  it('分段过不过由 Agent 自己定：check 有疑点也只提醒，改动照收', async () => {
+  it('过不过由 Agent 自己定：check 有疑点也只提醒，分段和终审的改动都照收；只有终审强制 Goal', async () => {
     let said = ''
+    const goals: boolean[] = []
     const r = await reviewWithAgents(doc, { ...base(), run: editing(async (t, input) => {
-      if (input.editable === 'full.md') return t
-      expect([input.problems, input.light]).toEqual([undefined, true])
+      goals.push(!!input.goal)
+      if (input.editable === 'full.md') return t.replace('Paragraph 5 about', 'Paragraph 654 about')
       const file = join(input.cwd, input.editable)
       const next = t.replace('Paragraph 3 about', 'Paragraph 987 about')
       writeFileSync(file, next)
@@ -122,7 +123,9 @@ describe('reviewWithAgents', () => {
     }) })
     expect(said).toMatch(/仅供参考[\s\S]*987/)
     expect(r.markdown).toContain('Paragraph 987 about')
-    expect(r.agents[0].accepted).toBe(true)
+    expect(r.markdown).toContain('Paragraph 654 about')
+    expect(goals).toEqual([false, true])
+    expect(r.agents.every((a) => a.accepted)).toBe(true)
   })
   it('工具：查页码、看页面、校验', async () => {
     const seen: string[] = []
@@ -141,7 +144,7 @@ describe('reviewWithAgents', () => {
         return { turns: 3, toolCalls: {} }
       }
     })
-    expect(seen).toEqual(['第 2 页', 'image/jpeg', '通过'])
+    expect(seen).toEqual(['第 2 页', 'image/jpeg', '程序没看到疑点。过不过由你自己判断。'])
   })
   const big = doc.replace(/(Paragraph \d+)/g, '$1 ' + 'and more detail about the measures '.repeat(70))
   const ok = { turns: 1, toolCalls: {} }
@@ -218,9 +221,9 @@ it('proseInMath：underbrace 下的短标签不算说明文字', async () => {
 
 describe('表格版式只提醒', () => {
   const bad = '> Table 1. X\n\n| A | B |\n|---|---|\n| a | 1 |\n<!-- table: merge=A2:B2 -->'
-  it('check 里说清楚是哪张表、错在哪，但不算未通过，也不进 formatProblems', () => {
-    expect(checkReply([], bad)).toMatch(/^通过[\s\S]*Table 1\. X[\s\S]*A2:B2 无效/)
-    expect(checkReply([], bad.replace(' merge=A2:B2', ' head=bold'))).toBe('通过')
+  it('check 里说清楚是哪张表、错在哪，只供参考，也不进 formatProblems', () => {
+    expect(checkReply([], bad)).toMatch(/仅供参考[\s\S]*Table 1\. X[\s\S]*A2:B2 无效/)
+    expect(checkReply([], bad.replace(' merge=A2:B2', ' head=bold'))).toContain('没看到疑点')
     expect(checkReply([], bad.replace('\n<!--', '\n\n<!--'))).toContain('没有紧跟在表格后面')
     expect(formatProblems(bad, bad).join()).not.toContain('合并')
   })
