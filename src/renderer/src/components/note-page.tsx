@@ -1,6 +1,6 @@
 /** 笔记页：和论文并排的一篇文档。你直接写，AI 也直接写在同一页上；底下一行说要它做什么。 */
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { ArrowUp, Check, Copy, Download, History, List, Loader2, Maximize2, Minimize2, Square, X } from 'lucide-react'
+import { ArrowUp, Check, Copy, Download, History, Loader2, Maximize2, Minimize2, Square, X } from 'lucide-react'
 import { toast } from 'sonner'
 import { EditorView } from '@codemirror/view'
 import { Markdown, readingLang } from '@/components/markdown'
@@ -11,8 +11,7 @@ import { askFrom, useChatState } from '@/components/chat-panel'
 import { cleanNotes, flushNotes, hasCursor, keepAi, undoAi, useNote } from '@/lib/notes'
 import { useMarks } from '@/lib/marks'
 import { copyText } from '@/lib/copy'
-import { sourceHeadings } from '@/components/outline'
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
+import { Outline, OutlineButton, sourceHeadings, usePinned } from '@/components/outline'
 import { cn } from '@/lib/utils'
 
 const COLLECT = '看我的高亮和评论，把它们按主题整理进笔记，写成一篇连贯的初稿，每个论点附上原文出处；我评论里的疑问，能从论文里找到答案的一并写上。'
@@ -58,6 +57,9 @@ export function NotePage({ docId, title, file, text, translated, full, auto, onF
   const input = useRef<HTMLTextAreaElement>(null)
   const latest = useRef({ ai: 0, reply: '' })
   latest.current = { ai: note?.ai ?? 0, reply: [...chat.msgs].reverse().find((m) => m.role === 'agent')?.text ?? '' }
+  const body = useRef<HTMLDivElement>(null)
+  const toc = usePinned('note-toc', 'yi.noteOutline', body)
+  const titled = useMemo(() => sourceHeadings(note?.text ?? '').length > 0, [note?.text])
   if (note === null) return null
 
   const write = async (message: string, picked?: { text: string; from: number }) => {
@@ -102,17 +104,19 @@ export function NotePage({ docId, title, file, text, translated, full, auto, onF
       <div className="flex h-10 shrink-0 items-center gap-0.5 border-b pr-2 pl-4 select-none">
         <h2 className="text-sm font-medium">笔记</h2>
         <span className="flex-1" />
-        <NoteOutline text={note.text} view={view} scroller={scroller} />
         {!empty && <>
           <Button size="icon" variant="ghost" className="size-7" aria-label="历史版本" onClick={() => { flushNotes(docId); setPicked(null); setPast(true) }}><History className="size-3.5" /></Button>
           <CopyNote docId={docId} text={() => cleanNotes(note.text)} />
           <Button size="icon" variant="ghost" className="size-7" aria-label="导出笔记" onClick={save}><Download className="size-3.5" /></Button>
         </>}
         {!auto && <Button size="icon" variant="ghost" className="size-7" aria-label={full ? '和论文并排' : '铺满'} aria-pressed={full} onClick={() => onFull(!full)}>{full ? <Minimize2 className="size-3.5" /> : <Maximize2 className="size-3.5" />}</Button>}
+        {titled && <OutlineButton label="笔记目录" toc={toc} />}
       </div>
 
       {past && <NoteHistory docId={docId} now={note.text} onClose={() => setPast(false)} />}
-      <div className="relative min-h-0 flex-1">
+      <div ref={body} className="relative flex min-h-0 flex-1 overflow-clip">
+      {titled && !past && <Outline key={docId} label="笔记目录" root={scroller} pinned={toc.mounted} source={note.text} />}
+      <div className="relative min-w-0 flex-1">
         <div ref={scroller} className="h-full overflow-auto overscroll-contain" onMouseDown={(e) => {
           // 点在文字下面的空白处：光标放到末尾
           if (e.target !== e.currentTarget && !(e.target as Element).hasAttribute('data-note-sheet')) return
@@ -134,6 +138,7 @@ export function NotePage({ docId, title, file, text, translated, full, auto, onF
         {picked && !busy && (
           <Rework view={view} range={picked} scroller={scroller} disabled={chat.busy} onPick={(message) => void write(message, pickedText())} onAsk={() => { setQuote(pickedText()); setPicked(null); requestAnimationFrame(() => input.current?.focus()) }} />
         )}
+      </div>
       </div>
 
       <div className="shrink-0 px-4 pb-4">
@@ -180,47 +185,6 @@ export function NotePage({ docId, title, file, text, translated, full, auto, onF
         </div>
       </div>
     </aside>
-  )
-}
-
-/** 笔记的大纲：写了标题才有。点开列出各节，当前读到的一节标出来。 */
-function NoteOutline({ text, view, scroller }: { text: string; view: React.RefObject<EditorView | null>; scroller: React.RefObject<HTMLElement | null> }) {
-  const items = useMemo(() => sourceHeadings(text), [text])
-  const [active, setActive] = useState(0)
-  const target = useRef<number | null>(null)
-  if (!items.length) return null
-  const top = Math.min(...items.map((h) => h.level))
-  const locate = () => {
-    const v = view.current
-    if (!v || !scroller.current) return
-    const line = scroller.current.getBoundingClientRect().top + 48
-    setActive(Math.max(0, items.filter((h) => v.documentTop + v.lineBlockAt(Math.min(h.offset, v.state.doc.length)).top < line).length - 1))
-  }
-  return (
-    <DropdownMenu onOpenChange={(open) => { if (open) locate() }}>
-      <DropdownMenuTrigger asChild><Button size="icon" variant="ghost" className="data-[state=open]:bg-accent size-7" aria-label="大纲"><List className="size-3.5" /></Button></DropdownMenuTrigger>
-      <DropdownMenuContent
-        align="end" aria-label="大纲" className="max-h-[60vh] w-64"
-        // 关掉以后再跳，光标落在那一节，接着就能写
-        onCloseAutoFocus={(e) => {
-          const at = target.current
-          target.current = null
-          const v = view.current
-          if (at === null || !v) return
-          e.preventDefault()
-          const pos = v.state.doc.lineAt(Math.min(at, v.state.doc.length)).to
-          v.dispatch({ selection: { anchor: pos }, effects: EditorView.scrollIntoView(pos, { y: 'start', yMargin: 24 }) })
-          v.focus()
-        }}
-      >
-        {items.map((h, i) => (
-          <DropdownMenuItem key={i} aria-current={i === active ? 'location' : undefined} onSelect={() => { target.current = h.offset }}
-            style={{ paddingLeft: `${0.5 + (h.level - top) * 0.75}rem` }} className={cn('text-[13px] leading-snug', i === active ? 'text-signal font-medium' : 'text-muted-foreground')}>
-            <span className="line-clamp-2">{h.text}</span>
-          </DropdownMenuItem>
-        ))}
-      </DropdownMenuContent>
-    </DropdownMenu>
   )
 }
 

@@ -22,7 +22,7 @@
 - 预览里表格不超出正文宽：先缩小，缩到 `use-wide-tables.ts` 的下限还放不下就在框里横滚。
 - 笔记是和论文并排的一页（`note-page.tsx`，传送到 App 的 `[data-note-box]`），不在右侧面板里；它用「研究」那个 Agent，写笔记不经采纳，靠撤销和历史版本兜底。AI 正在写的只作草稿显示（`note-draft`），写完才落盘。里面的按键、选区不归论文（`documentOwnsKeys`）。在笔记页说话时把眼前的笔记连同光标、选区一起给它（`describeNote`）；改哪一处由 `placeEdit` 算，草稿显示和落盘共用。
 - 会整段换掉文字的操作（重新翻译、采纳改动、复核），动手前先用 `src/shared/covered.ts` 算出划在上面的批注和手动改过的译文，经 `confirmCover` 问一声；新加这类操作时也要接上。
-- 目录在正文左侧（短横线、浮层、固定栏都是），评论卡片在右侧。
+- 目录在正文左侧（短横线、浮层、固定栏都是），评论卡片在右侧。笔记页用同一个 `Outline`，有标题才出现，固定与否单独记。
 - 合并单元格写在 Markdown 表格下一行的注释里（`<!-- table: header=2 merge=A1:A2 lines=grid -->`，`lines` 还可以是 `cols`，表头粗体写 `head=bold`，格式见 `src/shared/table-layout.ts`），表格本身保持原生管道表。改动表格的代码要让注释跟着走。
 - 并排与图片大小（`src/shared/columns.ts`）：`<!-- columns: 1 1 -->`、`<!-- column -->`、`<!-- /columns -->` 各自成一段，图片下一行写 `<!-- image: width=60% -->`。没配成套的标记当它不存在。改段落先后、增删段落的代码要用这里的函数，删完用 `tidyColumns` 收拾；编辑页、翻译页不显示标记（`group-mark.tsx`），段号跳过它们，但 `blocks` 的下标仍包含标记。
 - 预览里排版面在 `arrange-layer.tsx`：拖动途中只改样式，松手才改稿子，和编辑页共用一份撤销历史（带 `layout` 的步骤在预览里也能撤）。预览的正文不再都是 `.reading` 的直接子元素，按段取用 `place.ts` 的 `PIECE`。

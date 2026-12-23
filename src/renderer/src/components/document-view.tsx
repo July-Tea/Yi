@@ -3,7 +3,6 @@ import { usePdfLocation } from '@/hooks/use-pdf-location'
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { EditorView } from '@codemirror/view'
 import { createPortal, flushSync } from 'react-dom'
-import { useSlide } from '@/lib/slide'
 import { Check, FileCode2, List, Loader2, MessageSquareText, PencilLine } from 'lucide-react'
 import { toast } from 'sonner'
 import { documentOwnsKeys, isSelectAll, pickedText } from '@/lib/keys'
@@ -22,7 +21,7 @@ import { useWideTables } from '@/hooks/use-wide-tables'
 import { useZoom, Zoomable, ZoomBadge } from '@/components/zoomable'
 import { HoverPreview } from '@/components/hover-preview'
 import { Lightbox } from '@/components/lightbox'
-import { Outline } from '@/components/outline'
+import { Outline, OutlineButton, usePinned } from '@/components/outline'
 import { usePairs } from '@/hooks/use-pairs'
 import type { DocRecord, ReviewQuestion } from '@shared/types'
 import { cn } from '@/lib/utils'
@@ -122,16 +121,8 @@ export function DocumentView({ doc, notes, chat, chatSlot, onOpenChat, onQuestio
   const [openBlock, setOpenBlock] = useState<string | null>(null) // 翻译页「去编辑页改原文」的那一段
   const zoom = useZoom() // 预览页与翻译页共用
   // 目录是否固定在左侧（不固定时悬停左缘展开）
-  const [outline, setOutline] = useState(() => localStorage.getItem('yi.outline') === 'true')
-  useEffect(() => localStorage.setItem('yi.outline', String(outline)), [outline])
-  const [outlineMounted, setOutlineMounted] = useState(outline) // 收起时滑出去以后才换回短横线
   const body = useRef<HTMLDivElement>(null)
-  const outlineBox = () => body.current?.querySelector<HTMLElement>('[data-toc]')
-  const showOutline = useSlide('toc', outline, {
-    begin: (open) => flushSync(() => { setOutline(open); if (open) setOutlineMounted(true) }),
-    frame: (p) => { const el = outlineBox(); if (el) el.style.marginLeft = `${(p - 1) * el.offsetWidth}px` },
-    end: (open) => { const el = outlineBox(); if (el) el.style.marginLeft = ''; if (!open) flushSync(() => setOutlineMounted(false)) }
-  })
+  const toc = usePinned('toc', 'yi.outline', body)
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       // 按住 ⌥ 时 e.key 是别的字符，看物理键位
@@ -705,11 +696,11 @@ export function DocumentView({ doc, notes, chat, chatSlot, onOpenChat, onQuestio
           <PairControls marks={marks} pairs={pairsView} mode={mode} linked={linked} onLinkedChange={(v) => { stay(); setLinked(v) }} onStarted={() => changeMode('pair')} translated={showTranslated} onToggleTranslated={hasTranslation ? toggleTranslated : undefined} />
           )}
           <ExportMenu doc={doc} translated={hasTranslation} before={flush} />
-          <Button size="icon" variant="ghost" className={cn('size-7 [&_svg:not([class*=size-])]:size-3.5', outline && 'bg-accent')} aria-label="目录" aria-pressed={outline} onClick={() => showOutline(!outline)}><List /></Button>
+          <OutlineButton label="目录" toc={toc} />
         </div>
       </div>
       <div ref={body} className="relative flex min-h-0 flex-1 overflow-clip">
-      {text !== null && <Outline key={rawSource ? 'raw-source' : mode} root={content} pinned={outlineMounted} source={rawSource ? text : undefined} />}
+      {text !== null && <Outline key={rawSource ? 'raw-source' : mode} root={content} pinned={toc.mounted} source={rawSource ? text : undefined} />}
       <div data-doc-body="" className="relative min-h-0 min-w-0 flex-1">
         {find && (
           <FindBar

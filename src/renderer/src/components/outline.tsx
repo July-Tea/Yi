@@ -1,14 +1,17 @@
 /**
  * 目录在左侧：平时只是正文左缘的一排短横线（长短表示层级，深色的是当前章节），指上去展开成浮层，不占版面；
  * 点顶栏最右的按钮则固定在左边成一栏，正文让位。
- * 从页面上渲染出来的标题生成；翻译页优先用译文栏的标题。
+ * 从页面上渲染出来的标题生成；翻译页优先用译文栏的标题。论文和笔记页共用。
  */
 import { useEffect, useMemo, useRef, useState, type RefObject } from 'react'
+import { flushSync } from 'react-dom'
+import { List } from 'lucide-react'
 import { markdownLanguage } from '@codemirror/lang-markdown'
 import { EditorView } from '@codemirror/view'
 import { AnimatePresence, motion } from 'motion/react'
 import { jumpTo } from '@/lib/flash'
-import { POPOVER } from '@/lib/slide'
+import { Button } from '@/components/ui/button'
+import { POPOVER, useSlide } from '@/lib/slide'
 import { cn } from '@/lib/utils'
 
 type Item = { level: number; text: string; top(): number; jump(): void }
@@ -39,11 +42,29 @@ export function sourceHeadings(text: string) {
   return headings
 }
 
+/** 目录是否固定在左侧（不固定时悬停左缘展开）；开合时滑动，box 是目录和正文所在的那一行。 */
+export function usePinned(name: string, key: string, box: RefObject<HTMLElement | null>) {
+  const [pinned, setPinned] = useState(() => localStorage.getItem(key) === 'true')
+  useEffect(() => localStorage.setItem(key, String(pinned)), [key, pinned])
+  const [mounted, setMounted] = useState(pinned) // 收起时滑出去以后才换回短横线
+  const nav = () => box.current?.querySelector<HTMLElement>('[data-toc]')
+  const slide = useSlide(name, pinned, {
+    begin: (open) => flushSync(() => { setPinned(open); if (open) setMounted(true) }),
+    frame: (p) => { const el = nav(); if (el) el.style.marginLeft = `${(p - 1) * el.offsetWidth}px` },
+    end: (open) => { const el = nav(); if (el) el.style.marginLeft = ''; if (!open) flushSync(() => setMounted(false)) }
+  })
+  return { pinned, mounted, toggle: () => slide(!pinned) }
+}
+
+export function OutlineButton({ label, toc }: { label: string; toc: ReturnType<typeof usePinned> }) {
+  return <Button size="icon" variant="ghost" className={cn('size-7 [&_svg:not([class*=size-])]:size-3.5', toc.pinned && 'bg-accent')} aria-label={label} aria-pressed={toc.pinned} onClick={toc.toggle}><List /></Button>
+}
+
 const CLOSE_MS = 400
 const SAFE = 48
 const TICK = ['w-3', 'w-[9px]', 'w-1.5']
 
-export function Outline({ root, pinned, source }: { root: RefObject<HTMLDivElement | null>; pinned: boolean; source?: string }) {
+export function Outline({ root, pinned, source, label = '目录' }: { label?: string; root: RefObject<HTMLDivElement | null>; pinned: boolean; source?: string }) {
   const parsed = useMemo(() => source === undefined ? undefined : sourceHeadings(source), [source])
   const [items, setItems] = useState<Item[]>([])
   const [active, setActive] = useState(0)
@@ -137,7 +158,7 @@ export function Outline({ root, pinned, source }: { root: RefObject<HTMLDivEleme
   ))
   if (pinned)
     return (
-      <nav data-toc="" aria-label="目录" className="bg-background w-60 max-w-[40%] shrink-0 border-r select-none">
+      <nav data-toc="" aria-label={label} className="bg-background w-60 max-w-[40%] shrink-0 border-r select-none">
         <div ref={list} className="relative h-full overflow-auto p-2">
           {items.length ? entries : <p className="text-muted-foreground px-2.5 py-1.5 text-xs leading-relaxed">这篇没有标题，列不出目录。</p>}
         </div>
@@ -146,7 +167,7 @@ export function Outline({ root, pinned, source }: { root: RefObject<HTMLDivEleme
   if (items.length < 2) return null
   return (
     <nav
-      aria-label="目录" onFocus={show}
+      aria-label={label} onFocus={show}
       // 只有焦点明确移到别处（键盘 Tab 走开）才收；点到浮层空白处焦点会落空，不算
       onBlur={(e) => { if (e.relatedTarget && !e.currentTarget.contains(e.relatedTarget)) setOpen(false) }}
       onKeyDown={(e) => { if (e.key === 'Escape') setOpen(false) }}
