@@ -92,7 +92,18 @@ assert.equal(await panel().getByText(/手改了/).count(), 0, '没手改过，�
 
 // ── 新对话：清掉记录文件 ──
 assert.equal(existsSync(join(folder, 'chat.json')), true)
-await panel().getByRole('button', { name: '新对话' }).click(); await wait(500)
+const bubble = page.getByRole('dialog', { name: '开始新对话？' })
+const fresh = panel().getByRole('button', { name: '新对话' })
+await fresh.click(); await bubble.waitFor(); await wait(300)
+if (process.env.SHOT) await page.screenshot({ path: process.env.SHOT })
+const [ask, from] = [await bubble.boundingBox(), await fresh.boundingBox()]
+assert.ok(ask.y >= from.y + from.height && ask.x + ask.width <= await page.evaluate(() => innerWidth), '气泡从按钮下面冒出来，不出窗口')
+assert.ok(await bubble.locator('svg').evaluate((el) => { const r = el.getBoundingClientRect(); return r.width > 10 && getComputedStyle(el).visibility === 'visible' }), '尾巴看得见')
+await page.keyboard.press('Enter'); await bubble.waitFor({ state: 'detached' })
+assert.equal(existsSync(join(folder, 'chat.json')), true, '默认停在「留着」，按回车不删')
+await fresh.click(); await bubble.waitFor(); await page.keyboard.press('Escape'); await bubble.waitFor({ state: 'detached' })
+assert.equal(existsSync(join(folder, 'chat.json')), true, '按 Esc 不删')
+await fresh.click(); await bubble.getByRole('button', { name: '删掉并新开' }).click(); await wait(500)
 assert.equal(existsSync(join(folder, 'chat.json')), false, '新对话清掉落盘的记录')
 await panel().getByText('上次：把作者行补全').waitFor({ state: 'detached' })
 // ── 布局：按钮在右上角的顶部栏；面板是顶部栏下面独立的一整列，和阅读区（含大纲）并排、不重叠；空状态只有一句话 ──

@@ -2,6 +2,7 @@
 import { useState, type ComponentProps } from 'react'
 import { Check, Copy, RotateCcw } from 'lucide-react'
 import { toast } from 'sonner'
+import { AskBubble } from '@/components/ask-bubble'
 import { ChatPanel, resetChat, useChatState } from '@/components/chat-panel'
 import { MarksPanel, marksMarkdown } from '@/components/marks-panel'
 import { Button } from '@/components/ui/button'
@@ -30,7 +31,7 @@ export function SidePanel({ onMark, onNote, onSource, draftOf, ...chat }: Props)
             ))}
           </TabsList>
         </Tabs>
-        {tab === 'marks' ? <MarkActions docId={docId} /> : <NewChat docId={docId} mode={tab} />}
+        {tab === 'marks' ? <MarkActions docId={docId} /> : <NewChat key={tab + docId} docId={docId} mode={tab} />}
       </div>
       {tab === 'marks' ? <MarksPanel key={docId} docId={docId} draftOf={draftOf} onOpen={onMark} onNote={onNote} onQuote={onSource} />
         : <ChatPanel key={tab + docId} mode={tab} {...chat} inputPlaceholder={tab === 'edit' ? chat.inputPlaceholder : undefined} />}
@@ -38,9 +39,20 @@ export function SidePanel({ onMark, onNote, onSource, draftOf, ...chat }: Props)
   )
 }
 
+/** 新对话：现在这段会删掉、找不回来，先问一句。 */
 function NewChat({ docId, mode }: { docId: string; mode: ChatMode }) {
   const state = useChatState(docId, mode)
-  return <Button variant="ghost" size="icon" className="size-7" aria-label="新对话" disabled={state.busy || !state.msgs.length} onClick={() => resetChat(docId, mode)}><RotateCcw className="size-3.5" /></Button>
+  const [asking, setAsking] = useState(false)
+  const off = state.busy || !state.msgs.length
+  const pending = state.msgs.some((m) => m.proposal?.state === 'pending')
+  return (
+    <AskBubble
+      open={asking && !off} onOpenChange={setAsking} title="开始新对话？" action="删掉并新开" onConfirm={() => resetChat(docId, mode)}
+      trigger={<Button variant="ghost" size="icon" className="data-[state=open]:bg-accent size-7" aria-label="新对话" disabled={off}><RotateCcw className="size-3.5" /></Button>}
+    >
+      现在这段对话会删掉，找不回来。{pending && '还没采纳的改动也会丢掉。'}{state.work && `没做完的${state.work.goal ? '目标' : '任务'}也会清掉。`}{mode === 'ask' ? '笔记和批注不受影响。' : '稿子不受影响。'}
+    </AskBubble>
+  )
 }
 
 function CopyButton({ docId, label, text }: { docId: string; label: string; text(): string }) {
