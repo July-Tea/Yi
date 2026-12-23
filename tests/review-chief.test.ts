@@ -169,7 +169,8 @@ describe('整条流程', () => {
         return { turns: 1, toolCalls: { edit: 1 }, reply: '好了' }
       }
     })
-    expect(names).toEqual(['part-01.md', 'table-01.md', 'full.md', 'fix-01.md', 'fix-02.md'])
+    // 派出去的两份同时开工，谁先谁后不一定
+    expect([...names.slice(0, 3), ...names.slice(3).sort()]).toEqual(['part-01.md', 'table-01.md', 'full.md', 'fix-01.md', 'fix-02.md'])
     expect(prompts['table-01.md']).toContain('PDF 文字层支持抄录')
     expect(r.markdown).toBe(doc.replace('0.0382', '0.00382').replace('Paragraph 1', '**Paragraph 1**'))
     expect(r.questions).toEqual([])

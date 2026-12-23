@@ -1,6 +1,6 @@
 /**
  * 复核阶段：几个 Agent 并行各管一段，再由一个终审 Agent 看全篇。
- * 每个 Agent 只改自己那份文件；改完过不了护栏就退回改前版本，所以复核最坏的结果是“没改”。
+ * 每个 Agent 只改自己那份文件。分段的过不过由它自己判断，程序只提醒；单表、派工和终审改完过不了护栏就退回改前版本。
  */
 import { MODEL_ERROR, reasonOf } from '../reason'
 import { mkdir, readFile, rm, writeFile } from 'node:fs/promises'
@@ -14,8 +14,9 @@ import { mergeQuestions } from '@shared/questions'
 import { tokens } from '../verify'
 import { compareTable, describeDiffs, findTable, tableQuestions, type TableEvidence } from '../table-diff'
 import { describeMissing, type Missing } from '../coverage'
-import { checkReply, formatProblems, gate, localGate, splitParts } from './check'
+import { adviceReply, checkReply, formatProblems, gate, localGate, splitParts } from './check'
 import { dispatchTool, tableRange, swapRange, type Fix } from './dispatch'
+import { describeEdges, handoverTool, receivePrompt, takeHandover, type Passed } from './handover'
 import { FINAL_GOAL, FINAL_SYSTEM, FIX_SYSTEM, PART_SYSTEM, TABLE_SYSTEM } from './prompt'
 import { imagesReply, originalTool, renderTool, type Render } from './look'
 import type { AgentTool, Runner } from './run'
@@ -221,6 +222,7 @@ export function describeStep(tool?: string, args?: unknown): string {
   if (tool === 'view_original') return '看原页上的表格'
   if (tool === 'view_render') return '看排出来的样子'
   if (tool === 'dispatch') return '派人修改'
+  if (tool === 'hand_over') return '交给下一部分'
   if (tool === 'find_figure') return '在 PDF 里找图'
   if (tool === 'capture_figure') return '从 PDF 截图'
   if (tool === 'find_breaks') return '找疑似断段'
@@ -234,15 +236,16 @@ export function describeStep(tool?: string, args?: unknown): string {
   return '思考中'
 }
 
-function checkTool(file: string, problems: (current: string) => string[], remind?: (current: string) => string[]): AgentTool {
+function checkTool(file: string, problems: (current: string) => string[], remind?: (current: string) => string[], advisory = false): AgentTool {
   return {
     name: 'check',
     label: '校验',
-    description: '检查当前文件还有哪些问题：正文保全、格式、表格版式，以及和原页比对出来的疑点。可作为验收证据。',
+    description: advisory ? '让程序帮忙找疑点：正文保全、表格版式。只供参考，不决定过不过。' : '检查当前文件还有哪些问题：正文保全、格式、表格版式，以及和原页比对出来的疑点。可作为验收证据。',
     parameters: { type: 'object', properties: {} },
     execute: async () => {
       const current = await readFile(file, 'utf8')
       const list = problems(current)
+      if (advisory) return text(adviceReply(list, current))
       return { ...text(checkReply(list, current, remind?.(current))), isError: !!list.length } as ReturnType<typeof text>
     }
   }
@@ -293,6 +296,8 @@ export async function reviewWithAgents(markdown: string, opt: ReviewOptions): Pr
     prompt: string
     before: string
     problems: (current: string) => string[]
+    /** 过不过由 Agent 自己判断：problems 只当提醒，不拦也不退回 */
+    selfJudged?: boolean
     /** 做完能不能收；不给就用 problems */
     refuse?: (after: string) => string[]
     remind?: (current: string) => string[]
@@ -326,12 +331,12 @@ export async function reviewWithAgents(markdown: string, opt: ReviewOptions): Pr
           prompt: task.prompt,
           layout: task.layout,
           light: task.light,
-          problems,
+          problems: task.selfJudged ? undefined : problems,
           cwd: workdir,
           readable: [name, ...(task.readable ?? [])],
           editable: name,
           tools: [...tools, uncertainTool(asked)],
-          toolsFor: (draft) => [checkTool(draft, problems, task.remind), ...(opt.render ? [renderTool(draft, opt.render)] : []), ...(task.toolsFor?.(draft) ?? [])],
+          toolsFor: (draft) => [checkTool(draft, problems, task.remind, task.selfJudged), ...(opt.render ? [renderTool(draft, opt.render)] : []), ...(task.toolsFor?.(draft) ?? [])],
           maxTurns: task.maxTurns,
           timeoutMs: 15 * 60_000,
           signal,
@@ -345,7 +350,7 @@ export async function reviewWithAgents(markdown: string, opt: ReviewOptions): Pr
         // 分段文件末尾的空行是拼接需要的。
         const tail = /\n*$/.exec(before)![0]
         after = after.replace(/\n*$/, '') + tail
-        const lost = (task.refuse ?? problems)(after)
+        const lost = task.selfJudged ? [] : (task.refuse ?? problems)(after)
         const failed = (opt.strictCompletion && !!r.stopped) || r.stopped === '超时' || !!r.stopped?.startsWith(MODEL_ERROR)
         const accepted = !failed && !lost.length
         if (accepted) out = after
@@ -380,17 +385,49 @@ export async function reviewWithAgents(markdown: string, opt: ReviewOptions): Pr
   // 一、分段：各管一段，逐页对照
   const results = segments.map((s) => s.text)
   const holes = opt.missing?.(markdown) ?? []
+  /** 交给第 i 段的内容，放在它前面 */
+  const incoming = new Map<number, Passed>()
+  /** 后面没人可接的，留给总控 */
+  const leftovers: string[] = []
+  const hasNext = (i: number) => segments[i + 1]?.n !== undefined
+  const settle = (i: number, after: string) => {
+    const { own, passed } = takeHandover(after)
+    if (passed && hasNext(i)) { results[i] = own; incoming.set(i + 1, passed) }
+    else {
+      results[i] = own + (passed?.text ?? '')
+      if (passed) leftovers.push(`${passed.note}（从「${passed.text.replace(/\s+/g, ' ').trim().slice(0, 60)}」起）`)
+    }
+  }
   await each(targets, async (i) => {
     const { text: part, n } = segments[i]
     const mine = holesIn(markdown, part, holes)
     const { text: after, stat } = await work({
-      name: `part-${String(n).padStart(2, '0')}.md`, label: `第 ${n} 部分`, system: PART_SYSTEM, before: part, maxTurns: 20,
-      prompt: `请复核 part-${String(n).padStart(2, '0')}.md。` + listed('程序把原页的文字往回找，这一段附近有这些没找到。逐条看原页：是正文就照原页补到该在的位置；是页眉页脚、图里的字这类就不管：', describeMissing(mine)),
-      problems: (current) => gate(part, current, raw, witness)
+      name: `part-${String(n).padStart(2, '0')}.md`, label: `第 ${n} 部分`, system: PART_SYSTEM, before: part, maxTurns: 20, light: true, selfJudged: true,
+      prompt: `请复核 part-${String(n).padStart(2, '0')}.md。` + listed('程序把原页的文字往回找，这一段附近有这些没找到。逐条看原页：是正文就照原页补到该在的位置；是页眉页脚、图里的字这类就不管：', describeMissing(mine)) + describeEdges(segments[i - 1]?.text, segments[i + 1]?.text),
+      problems: (current) => gate(part, current, raw, witness),
+      toolsFor: (draft) => [handoverTool(draft, !hasNext(i))]
     })
-    results[i] = after
+    settle(i, after)
     if (stat.failed) unfinished.push({ n: n!, text: part })
   })
+  // 接口处断开的，从前往后一段段接；接不全的继续往后交。一段等前一段接完才动，不会两个人同时改
+  for (let i = 1; i < segments.length; i++) {
+    const passed = incoming.get(i)
+    if (!passed) continue
+    signal.throwIfAborted()
+    total++
+    const own = results[i]
+    const before = passed.text + own
+    const name = `relay-${String(segments[i].n).padStart(2, '0')}.md`
+    const { text: after, stat } = await work({
+      name, label: `第 ${segments[i].n} 部分接上文`, system: PART_SYSTEM, before, maxTurns: 20, light: true, selfJudged: true, spare: true,
+      prompt: receivePrompt(name, passed, own, !hasNext(i)) + describeEdges(undefined, segments[i + 1]?.text),
+      problems: (current) => gate(before, current, raw, witness),
+      toolsFor: (draft) => [handoverTool(draft, !hasNext(i))]
+    })
+    settle(i, after)
+    if (stat.stopped) leftovers.push(`${passed.note}（第 ${segments[i].n} 部分没接成）`)
+  }
   let joined = results.join('')
   signal.throwIfAborted()
 
@@ -425,6 +462,7 @@ export async function reviewWithAgents(markdown: string, opt: ReviewOptions): Pr
 
   // 三、总控：看全局，小处自己改，整块的派人改
   const hints = ((await opt.layoutHints?.(joined).catch(() => '')) ?? '') +
+    listed('分段之间断开、还没接好的，对照原页接好：', leftovers) +
     listed('单表核对之后，这些格子仍和独立抄录的不一致，定夺一下：', doubts(joined)) +
     listed('程序把原页的文字往回找，稿子里没找到这些。逐条看原页，是正文就补上，是版面噪声或图里的字就不管：', describeMissing(opt.missing?.(joined) ?? []))
   const start = joined

@@ -192,6 +192,12 @@ export function checkReply(problems: string[], md: string, reminders: string[] =
   ].join('\n\n')
 }
 
+/** 过不过由 Agent 自己定时，check 只把程序看到的疑点列给它。 */
+export function adviceReply(problems: string[], md: string): string {
+  const list = [...problems, ...tableProblems(md)]
+  return list.length ? `程序看到这些疑点，仅供参考，可能是误报。逐条看原页定：是错就改，不是就不管。过不过由你自己判断：\n- ${list.join('\n- ')}` : '程序没看到疑点。过不过由你自己判断。'
+}
+
 /** 按标题把全文切成几份交给并行的 Agent；各份拼起来与原文逐字相同。 */
 export function splitParts(md: string, target = 14000): string[] {
   const units = md.split(/(?<=\n\n)(?=#{1,3}[ \t])/)

@@ -1,9 +1,9 @@
-import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, readdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, expect, test, vi } from 'vitest'
 import { runDurable } from '../src/main/agent/durable'
-import { runWorkflow, routeWorkflow } from '../src/main/agent/workflow'
+import { runReviewWorkflow, runWorkflow, routeWorkflow, STOP } from '../src/main/agent/workflow'
 
 const dirs: string[] = []
 afterEach(async () => {
@@ -67,4 +67,36 @@ test('Pi Tasks uses the configured model to assess and persist a plan', async ()
   await runDurable({ conf, store, system: 'Review', prompt: '', tools: [], signal: new AbortController().signal, keep: true, ready: async (branch) => { saved = branch.map((entry) => entry.data?.type); return false } })
   expect(saved).toContain('task.created')
   expect(result.stopped).toBe('需要补充资料，任务已挂起')
+}, 15000)
+
+/** 分段复核那样的一次运行 */
+async function reviewRun(fetch: ReturnType<typeof vi.fn>) {
+  const cwd = await mkdtemp(join(tmpdir(), 'yi-pi-test-'))
+  dirs.push(cwd)
+  await writeFile(join(cwd, 'part-01.md'), 'Paper')
+  vi.stubGlobal('fetch', fetch)
+  const root = join(cwd, '.pi-review')
+  const result = await runReviewWorkflow({ conf, cwd, system: 'Review', prompt: 'Start', light: true, readable: ['part-01.md'], editable: 'part-01.md', tools: [], maxTurns: 20, timeoutMs: 60_000, signal: new AbortController().signal }, root, '')
+  return { result, root }
+}
+
+test('分段复核：不改稿、中间只说话几轮，也能自己宣布完成；没有列计划的工具', async () => {
+  const fetch = vi.fn(async (_url: unknown, _init?: RequestInit) => response({ content: 'No change needed' }))
+  for (let i = 0; i < 4; i++) fetch.mockImplementationOnce(async () => response({ content: 'Looks right' }))
+  fetch.mockImplementationOnce(async () => toolCall('update_goal', { status: 'complete' }))
+  const { result, root } = await reviewRun(fetch)
+  expect(result.stopped).toBeUndefined()
+  const first = JSON.parse(String(fetch.mock.calls[0][1]!.body))
+  expect(first.tools.map((t: { function: { name: string } }) => t.function.name)).not.toContain('yi_enable_tasks')
+  expect(JSON.stringify(first.messages)).not.toContain('yi_enable_tasks')
+  expect(await readdir(root)).not.toContain('failed')
+}, 15000)
+
+test('一直只说话才算卡住；没跑成的记录挪到 failed，不会被接着用', async () => {
+  const fetch = vi.fn(async (_url: unknown, _init?: RequestInit) => response({ content: 'Hmm' }))
+  const { result, root } = await reviewRun(fetch)
+  expect(result.stopped).toBe(STOP.stuck)
+  expect(fetch).toHaveBeenCalledTimes(5)
+  expect(await readdir(root)).toEqual(['failed'])
+  expect(await readdir(join(root, 'failed', 'part-01.md'))).toContain('session.sqlite')
 }, 15000)

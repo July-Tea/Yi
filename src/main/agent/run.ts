@@ -24,7 +24,7 @@ export interface RunInput {
   toolsFor?: (file: string) => AgentTool[]
   /** 过不了就不算完成 */
   problems?: (current: string) => string[]
-  /** 小活：只定目标，不要求列任务计划 */
+  /** 只定目标，不列任务计划，也不给启用计划的工具 */
   light?: boolean
   maxTurns: number
   timeoutMs: number

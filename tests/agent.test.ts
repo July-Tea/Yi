@@ -101,11 +101,28 @@ describe('reviewWithAgents', () => {
     expect(existsSync(opt.workdir)).toBe(false)
   })
   it('改坏了就退回改前版本；运行出错也不影响文档', async () => {
-    const wreck = await reviewWithAgents(doc, { ...base(), run: editing(() => '# Title\n') })
+    const wreck = await reviewWithAgents(doc, { ...base(), run: editing((t, input) => (input.editable === 'full.md' ? '# Title\n' : t)) })
     expect(wreck.markdown).toBe(doc)
-    expect(wreck.agents.every((a) => !a.accepted)).toBe(true)
+    expect(wreck.agents.map((a) => a.accepted)).toEqual([true, false])
     const boom = await reviewWithAgents(doc, { ...base(), run: async () => { throw new Error('502') } })
     expect(boom.markdown).toBe(doc)
+  })
+  it('分段过不过由 Agent 自己定：check 有疑点也只提醒，改动照收', async () => {
+    let said = ''
+    const r = await reviewWithAgents(doc, { ...base(), run: editing(async (t, input) => {
+      if (input.editable === 'full.md') return t
+      expect([input.problems, input.light]).toEqual([undefined, true])
+      const file = join(input.cwd, input.editable)
+      const next = t.replace('Paragraph 3 about', 'Paragraph 987 about')
+      writeFileSync(file, next)
+      const out = await input.toolsFor!(file).find((x) => x.name === 'check')!.execute('1', {} as never)
+      said = out.content.map((c) => (c.type === 'text' ? c.text : '')).join('')
+      expect((out as { isError?: boolean }).isError).toBeFalsy()
+      return next
+    }) })
+    expect(said).toMatch(/仅供参考[\s\S]*987/)
+    expect(r.markdown).toContain('Paragraph 987 about')
+    expect(r.agents[0].accepted).toBe(true)
   })
   it('工具：查页码、看页面、校验', async () => {
     const seen: string[] = []
@@ -209,5 +226,55 @@ describe('表格版式只提醒', () => {
   })
   it('版式注释里的行号不算编出来的数字', () => {
     expect(gate(bad, bad.replace('merge=A2:B2', 'rules=12,37'), bad)).toEqual([])
+  })
+})
+
+describe('分段之间交接', () => {
+  const long = doc.replace(/(Paragraph \d+)/g, '$1 ' + 'and more detail about the measures '.repeat(140))
+  const count = splitParts(long).length
+  const handing = (input: RunInput, file: string, start: string, note: string) => input.toolsFor!(file).find((t) => t.name === 'hand_over')!.execute('1', { start, note } as never)
+  /** 交出最后一段 */
+  const lastPara = (t: string) => t.trimEnd().split('\n\n').at(-1)!
+
+  it('接不全就一路往后交，最后交给终审；一个字不丢不重，标记不留在稿子里', async () => {
+    expect(count).toBeGreaterThan(2)
+    const names: string[] = []
+    const prompts: Record<string, string> = {}
+    const r = await reviewWithAgents(long, { ...base(), raw: long, run: async (input) => {
+      names.push(input.editable)
+      prompts[input.editable] = input.prompt
+      const file = join(input.cwd, input.editable)
+      const t = readFileSync(file, 'utf8')
+      if (input.editable === 'part-01.md') await handing(input, file, lastPara(t).slice(0, 14), '句子断了 -->')
+      if (input.editable.startsWith('relay-')) await handing(input, file, lastPara(t).slice(0, 14), '还缺后半截')
+      return { turns: 1, toolCalls: {} }
+    } })
+    const relays = Array.from({ length: count - 1 }, (_, k) => `relay-0${k + 2}.md`)
+    expect(names.slice(count)).toEqual([...relays, 'full.md'])
+    expect(prompts['relay-02.md']).toContain('句子断了')
+    expect(prompts['relay-03.md']).toContain('还缺后半截')
+    expect(prompts['full.md']).toContain('还没接好')
+    expect(r.markdown).toBe(long)
+    expect(r.pending).toBeNull()
+  })
+  it('接的人能把两边合成一段；没接成时原样保留，并告诉终审', async () => {
+    const run = (broken: boolean): Runner => async (input) => {
+      const file = join(input.cwd, input.editable)
+      const t = readFileSync(file, 'utf8')
+      if (input.editable === 'part-01.md') await handing(input, file, lastPara(t).slice(0, 14), '断了')
+      if (input.editable === 'relay-02.md') {
+        if (broken) return { turns: 1, toolCalls: {}, stopped: '没有取得新进展，任务已挂起' }
+        writeFileSync(file, t.replace('\n\n', ' '))
+      }
+      if (input.editable === 'full.md') said = input.prompt
+      return { turns: 1, toolCalls: {} }
+    }
+    let said = ''
+    const good = await reviewWithAgents(long, { ...base(), raw: long, strictCompletion: true, run: run(false) })
+    expect(good.markdown.split('\n\n').length).toBe(long.split('\n\n').length - 1)
+    expect(good.markdown.replace(/\s+/g, ' ')).toBe(long.replace(/\s+/g, ' '))
+    const bad = await reviewWithAgents(long, { ...base(), raw: long, strictCompletion: true, run: run(true) })
+    expect(bad.markdown).toBe(long)
+    expect(said).toContain('没接成')
   })
 })
