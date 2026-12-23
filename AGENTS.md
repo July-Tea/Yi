@@ -8,6 +8,8 @@
 - 隐私约定（改日志代码时必须遵守）：密钥在落盘前统一脱敏；不记录文档正文和译文，只记录长度、数量、耗时与状态。对话 Agent 的消息、用户的偏好原文、整理与复核留下的疑问、全局查找的查找词同样不进日志、用户的高亮、评论与笔记（`chat:*`、`memory:*`、`locationOcr:*`、`search:*`、`marks:*`、`notes:*`、`figures:*` 在 IPC 日志里只记通道名、耗时与成败，不记参数和错误内容）。对话记录 `chat.json`（修改）与 `chat-ask.json`（研究）、Agent 自己的库（`.chat*/` 里的 `*.sqlite`、`turn.json`）、批注 `annotations.json`、笔记 `yi-notes.md` 与历史版本 `yi-notes.history.json`、整理与复核留下的疑问 `review-questions.json`、复核快照 `review-baseline.txt` 只存在文档文件夹里，不进日志。
 - 图片工具（对话 Agent 的 `crop_image` 等）只能改当前文档 `assets/` 下的图片，改前自动备份到 `.image-history/`；`capture_figure` 只从当前文档的 PDF 截图，写成 `assets/pdf-p<页>-<序号>.png` 新文件，不覆盖已有文件，没用上的自动删掉；不要给 Agent 接 `bash`、`write` 之类通用的执行或写入工具——论文正文是不可信输入。
 
+- 设置里的「测试」（`src/main/model-test.ts`、`model-test.tsx`）用还没保存的值，按真正用模型时的走法试：`Llm` 整段回复，`streamFor` 流式加工具。`settings:test` 的参数含密钥，日志里只记通道名；模型的回答不进日志。Agent 要用到新的模型能力时，这里也加一项。
+
 ## 批注、笔记与表格版式
 
 - 高亮和评论不写进稿子：存原话和前后文（`src/shared/marks.ts`），显示时重新定位，稿子改动后跟着走，找不到的留在列表里。正文上的标色用 CSS Highlight，不往正文插元素。

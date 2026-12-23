@@ -76,7 +76,9 @@ const api: YiApi = {
   settings: {
     get: () => invoke('settings:get'),
     set: (v) => invoke('settings:set', v),
-    pickLibraryDir: () => invoke('settings:pickLibraryDir')
+    pickLibraryDir: () => invoke('settings:pickLibraryDir'),
+    test: (run, v, check) => invoke('settings:test', run, v, check),
+    stopTest: (run) => invoke('settings:stopTest', run)
   },
   export: {
     text: (id, file, kind) => invoke('export:text', id, file, kind),

@@ -62,6 +62,17 @@ export interface Settings {
   concurrency: number
 }
 
+/** 设置里测试模型的各项：前四项是 Agent 模型要会的，最后一项给清洗与翻译模型 */
+export type ModelCheck = 'reply' | 'image' | 'tool' | 'toolImage' | 'translate'
+export interface ModelCheckResult {
+  ok: boolean
+  ms: number
+  /** 没通过的原因 */
+  reason?: string
+  /** 试译的一句 */
+  sample?: { from: string; to: string }
+}
+
 export interface FolderRecord {
   id: string
   name: string
@@ -402,7 +413,7 @@ export interface YiApi {
     update(id: string, patch: Partial<Pick<Preference, 'text' | 'enabled'>>): Promise<Preference[]>
     remove(id: string): Promise<Preference[]>
   }
-  settings: { get(): Promise<Settings>; set(value: Settings): Promise<Settings>; pickLibraryDir(): Promise<string | null> }
+  settings: { get(): Promise<Settings>; set(value: Settings): Promise<Settings>; pickLibraryDir(): Promise<string | null>; /** 用还没保存的值测模型 */ test(run: string, value: Settings, check: ModelCheck): Promise<ModelCheckResult>; stopTest(run: string): Promise<void> }
   figures: {
     /** 把误认成表格的图换回原页截图；只返回改好的全文，不写稿子 */
     restore(id: string, text: string): Promise<Refigured>

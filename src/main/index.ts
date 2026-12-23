@@ -3,7 +3,7 @@ import { app, BrowserWindow, dialog, ipcMain, nativeTheme, net, protocol, shell 
 import { readFile, readdir } from 'node:fs/promises'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
-import type { ChatEvent, ChatMode, ChatRequest, ConvertEvent, ExportKind, LibraryState, MarkEvent, MarkerEvent, Settings, StoredChatMessage, TranslateEvent } from '@shared/types'
+import type { ModelCheck, ChatEvent, ChatMode, ChatRequest, ConvertEvent, ExportKind, LibraryState, MarkEvent, MarkerEvent, Settings, StoredChatMessage, TranslateEvent } from '@shared/types'
 import * as convert from './convert'
 import * as translator from './translator'
 import { changeMarks, listMarks, noteVersions, readNotes, writeNotes } from './marks'
@@ -131,7 +131,7 @@ function handle(channel: string, fn: (event: Electron.IpcMainInvokeEvent, ...arg
     const t = performance.now()
     // 设置、对话、偏好、批注、笔记与查找词不进日志
     const privateChannel = /^(?:chat|memory|locationOcr|search|marks|notes|figures):/.test(channel)
-    const shown = channel === 'settings:set' || privateChannel ? `<${channel}>` : summarize(args)
+    const shown = channel === 'settings:set' || channel === 'settings:test' || privateChannel ? `<${channel}>` : summarize(args)
     try {
       const result = await fn(event, ...args)
       ipcLog.debug(`${channel} ${JSON.stringify(shown)} → ok ${ms(t)}ms`)
@@ -209,6 +209,9 @@ function registerIpc() {
   handle('memory:remove', (_e, id: string) => deletePreference(id))
   handle('settings:get', () => getSettings())
   handle('settings:set', (_e, value: Settings) => setSettings(value))
+  // 要用到 Agent 那一套，点了测试才载入
+  handle('settings:test', async (_e, run: string, value: Settings, check: ModelCheck) => (await import('./model-test')).testModel(run, value, check))
+  handle('settings:stopTest', async (_e, run: string) => (await import('./model-test')).stopModelTest(run))
   handle('settings:pickLibraryDir', async () => {
     const r = await dialog.showOpenDialog({ properties: ['openDirectory', 'createDirectory'], title: '选择文档库位置' })
     return r.canceled ? null : r.filePaths[0]
