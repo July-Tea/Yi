@@ -219,6 +219,12 @@ function Composer({ id, live }: { id: string; live: boolean }) {
 const PDF_KEY = 'yi.scribe.pdf'
 type Side = 'log' | 'pdf' | 'draft'
 
+/** 一个字都还没抄时，在正文开头的位置留一行灰字，说清楚为什么空着 */
+const blank = (view: ScribeView) => view.state === 'queued' ? '轮到这篇后，抄好的稿子会显示在这里。'
+  : view.ask ? '答复联网请求后，它会接着做。'
+  : view.state === 'running' ? '抄好的稿子会显示在这里。'
+  : '还没有稿子，继续后会显示在这里。'
+
 function Run({ doc, view, onKept, ocrReady, onLocationSettings }: { doc: DocRecord; view: ScribeSnapshot; onKept(): void } & Ocr) {
   const [side, setSide] = useState<Side>('log')
   const [pdf, setPdf] = useState(() => localStorage.getItem(PDF_KEY) === '1')
@@ -227,10 +233,10 @@ function Run({ doc, view, onKept, ocrReady, onLocationSettings }: { doc: DocReco
   const { status } = useClaude(!!view.using?.startsWith('Claude Code'))
   const load = useCallback(async () => draftImages(await window.yi.scribe.draft(doc.id)), [doc.id])
   // PDF 和稿子互相点着跳：两栏都看得见时才有意义
-  const [text, setText] = useState('')
+  const [text, setText] = useState<string | null>(null) // null：还没取回来
   const { clickLocation } = useReading()
   const linked = clickLocation && (pdf || side === 'pdf')
-  const location = usePdfLocation(doc.id, text, linked, view.state === 'done' ? undefined : '稿子里没找到这一处，可能还没抄到')
+  const location = usePdfLocation(doc.id, text ?? '', linked, view.state === 'done' ? undefined : '稿子里没找到这一处，可能还没抄到')
   useLocationNotice(doc.id, location, linked, ocrReady, onLocationSettings)
   const pdfColumn = useRef<HTMLDivElement>(null), draftColumn = useRef<HTMLDivElement>(null)
   const both = () => !!pdfColumn.current?.clientWidth && !!draftColumn.current?.clientWidth
@@ -245,7 +251,6 @@ function Run({ doc, view, onKept, ocrReady, onLocationSettings }: { doc: DocReco
         <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-2">
           <h2 role="status" className="font-serif text-2xl leading-tight font-semibold">{headline}</h2>
           <div className="text-muted-foreground flex flex-wrap items-center gap-x-4 text-xs leading-5 tabular-nums">
-            {!!view.pages && <span>看过 {view.seen}/{view.pages} 页</span>}
             {view.using && <span className="max-w-56 truncate">{view.using}</span>}
             <Left limits={status?.limits} />
             <Clock view={view} />
@@ -275,8 +280,9 @@ function Run({ doc, view, onKept, ocrReady, onLocationSettings }: { doc: DocReco
         <div ref={pdfColumn} className={column('pdf')} aria-label="PDF 原件" data-scribe-pdf="">
           {(pdf || side === 'pdf') && <Suspense fallback={null}><PdfViewer docId={doc.id} onPdf={location.onPdf} destination={location.toPdf} onLocation={linked ? (...at) => { if (both()) location.fromPdf(...at) } : undefined} /></Suspense>}
         </div>
-        <div ref={draftColumn} className={column('draft')} aria-label="正在写的稿子">
+        <div ref={draftColumn} className={cn('relative', column('draft'))} aria-label="正在写的稿子">
           <LivePage docId={doc.id} load={load} live={live} onText={setText} destination={location.toText} onLocation={linked ? (...at) => { if (both()) location.fromText(...at) } : undefined} />
+          {text !== null && !text.trim() && view.state !== 'done' && <div data-blank="" className="pointer-events-none absolute inset-x-0 top-0 px-8 py-10"><p className="reading-column text-muted-foreground font-serif leading-relaxed">{blank(view)}</p></div>}
         </div>
       </div>
       <AlertDialog open={asking} onOpenChange={setAsking}>

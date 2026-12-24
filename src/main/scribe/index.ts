@@ -59,7 +59,7 @@ const fileOf = async (id: string) => join(await dirOf(id), 'run.json')
 /** 每一篇都从自带的开始；改过的只跟着那一篇 */
 export const defaults = () => ({ goal: DEFAULT_GOAL, rules: DEFAULT_RULES })
 
-const fresh = async (id: string): Promise<Doc> => ({ view: { id, state: 'setup', ...defaults(), doing: '', spent: 0, seen: 0 }, parts: [], hosts: [] })
+const fresh = async (id: string): Promise<Doc> => ({ view: { id, state: 'setup', ...defaults(), doing: '', spent: 0 }, parts: [], hosts: [] })
 const load = (id: string) => {
   let doc = docs.get(id)
   if (!doc) docs.set(id, doc = (async () => {
@@ -345,9 +345,8 @@ async function work(id: string, doc: Doc, conf: ReturnType<typeof agentOf>, sign
   })
   try {
     if (!(await box.exists('paper.pdf'))) await copyFile(await docPath(id, '00_original.pdf'), join(box.root, 'paper.pdf'))
-    push({ pages: pdf.pages, doing: '思考中' })
+    push({ doing: '思考中' })
     const finder = new PageFinder({ pages: pdf.pages, layout: (n) => pdf.layout(n).catch(() => ({ width: 0, height: 0, runs: [] })) })
-    const seen = new Set<number>(doc.parts.flatMap((p) => (p.type === 'activity' ? p.steps.flatMap((s) => (s.tool === 'view_page' ? [Number(/\d+/.exec(s.label)?.[0])] : [])) : [])))
     const texts = new Map<number, Promise<string>>()
     const pageText = (n: number) => texts.get(n) ?? texts.set(n, pdf.text(n)).get(n)!
     const pages = pageTools({ pages: pdf.pages, text: (n) => pageText(n), image: (n) => pdf.image(n, 1400), photo: (n, rect) => pdf.photo(n, rect) }, new Map()).map((tool): AgentTool => tool.name !== 'view_page' ? tool : {
@@ -356,8 +355,6 @@ async function work(id: string, doc: Doc, conf: ReturnType<typeof agentOf>, sign
         const n = Number((args as { n: number }).n)
         const shown = await tool.execute(key, args, abort, update)
         const layer = (await pageText(n).catch(() => '')).trim()
-        seen.add(n)
-        push({ seen: seen.size })
         return { ...shown, content: [{ type: 'text', text: `第 ${n} 页，共 ${pdf.pages} 页。\n\n${layer ? '自带的文字（顺序和断行可能不对，以图片为准）：' : '这一页没有自带的文字。'}\n\n${layer}` }, ...shown.content] }
       }
     })

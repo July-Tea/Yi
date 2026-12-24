@@ -24,9 +24,6 @@ export interface ScribeView {
   startedAt?: number
   /** 以前几次一共做了多久（毫秒） */
   spent: number
-  pages?: number
-  /** 打开看过的页数 */
-  seen: number
   /** 用的模型。开始时定下，做到底都是它 */
   using?: string
 }

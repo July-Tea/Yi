@@ -70,6 +70,7 @@ try {
   await row(waiting).locator('button').first().click()
   await page.getByRole('status').filter({ hasText: '排队中' }).waitFor()
   await page.getByText('前面有一篇做完就自动开始').waitFor()
+  await page.locator('[data-blank]').getByText('轮到这篇后，抄好的稿子会显示在这里').waitFor() // 稿子还空着时说清楚
 
   // ── 联网各问各的：放行一篇，另一篇仍在等 ──
   const askOf = (id) => page.evaluate((i) => window.yi.scribe.get(i).then((s) => s.ask?.host), id)

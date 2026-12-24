@@ -110,6 +110,7 @@ try {
   await card.getByRole('button', { name: '不允许' }).click()
   await card.waitFor({ state: 'detached' })
   await page.locator('[data-place]').getByText('The sample covers every branch.').waitFor()
+  assert.equal(await page.locator('[data-blank]').count(), 0, '有稿子了，占位的话就收起')
   await page.locator('[data-place] img').evaluate((img) => img.decode())
 
   // ── 暂停：停在原处；关掉应用再开，过程和稿子都在，继续就接着做 ──
