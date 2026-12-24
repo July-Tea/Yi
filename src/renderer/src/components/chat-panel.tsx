@@ -408,6 +408,15 @@ export function ChatPanel({ mode, docId, file, text, translated, hasPdf, onLink,
     const t = window.setTimeout(() => void window.yi.chat.changes(docId, text).then((n) => live && setEdits(n)).catch(() => {}), 1200)
     return () => { live = false; window.clearTimeout(t) }
   }, [docId, text, editing])
+  const ignoreEdits = async () => {
+    if (text === null) return
+    try {
+      await window.yi.chat.ignoreChanges(docId, text)
+      setEdits(0)
+    } catch (e) {
+      toast.error(errorText(e))
+    }
+  }
   const learn = async () => {
     if (text === null) return
     setLearning(true)
@@ -507,9 +516,12 @@ export function ChatPanel({ mode, docId, file, text, translated, hasPdf, onLink,
         {edits > 0 && (
           <div className="bg-muted/40 mb-3 flex items-center justify-between gap-2 rounded-lg border p-2.5 text-xs">
             <span>你手改了 {edits} 处，要让 Agent 从中学习偏好吗？</span>
-            <Button size="sm" variant="outline" className="h-6 shrink-0 px-2 text-xs" disabled={learning || state.busy} onClick={() => void learn()}>
-              {learning ? <><Loader2 className="size-3 animate-spin" />学习中</> : '学习'}
-            </Button>
+            <div className="flex shrink-0 items-center gap-1">
+              {!learning && <Button size="sm" variant="ghost" className="text-muted-foreground h-6 px-2 text-xs" onClick={() => void ignoreEdits()}>忽略</Button>}
+              <Button size="sm" variant="outline" className="h-6 px-2 text-xs" disabled={learning || state.busy} onClick={() => void learn()}>
+                {learning ? <><Loader2 className="size-3 animate-spin" />学习中</> : '学习'}
+              </Button>
+            </div>
           </div>
         )}
         {!state.msgs.length && !edits && !fakes && (

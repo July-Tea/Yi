@@ -218,6 +218,18 @@ if (!live) {
   await learnBtn.click()
   await panel().getByText('请先在设置中配置 Agent 模型').waitFor()
   assert.equal(readFileSync(join(lib, 'doc2', 'review-baseline.txt'), 'utf8').includes('Fig. 1.'), true, '学习失败时基线不动，下次还能学')
+  if (process.env.SHOT) await page.screenshot({ path: process.env.SHOT })
+  // 不想学就忽略：提示收起，切走再回来也不再提；之后又改了才重新算
+  await panel().getByRole('button', { name: '忽略', exact: true }).click()
+  await panel().getByText(/你手改了/).waitFor({ state: 'detached' })
+  assert.equal(readFileSync(join(lib, 'doc2', 'review-baseline.txt'), 'utf8').trim(), caps('Figure').trim(), '忽略后以现在的稿子为准')
+  assert.equal(readFileSync(join(lib, 'doc2', 'in.md'), 'utf8'), caps('Figure'), '忽略不动稿子')
+  await openDoc('Probe')
+  await openDoc('Learn')
+  await ensurePanel()
+  await wait(2000)
+  assert.equal(await panel().getByText(/你手改了/).count(), 0, '忽略过的不再提示')
+  assert.equal(await page.evaluate((t) => window.yi.chat.changes('doc2', t), caps('Figure').replace('Figure', 'Fig.')), 1, '之后再改的照样算')
 }
 
 // ── 图片工具：不用模型，直接调用，验证真实画布引擎 ──

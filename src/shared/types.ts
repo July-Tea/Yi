@@ -423,6 +423,8 @@ export interface YiApi {
     adopt(id: string, before: string, after: string): Promise<void>
     /** 相对复核结果，用户手改了几处 */
     changes(id: string, text: string): Promise<number>
+    /** 这几处手改不用学，以后也不再提 */
+    ignoreChanges(id: string, text: string): Promise<void>
     /** 从用户的手改里学偏好（自动记住，可在设置里删） */
     learn(id: string, text: string): Promise<LearnResult>
     onEvent(listener: (event: ChatEvent) => void): () => void

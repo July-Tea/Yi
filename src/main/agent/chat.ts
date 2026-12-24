@@ -563,6 +563,13 @@ export async function changes(id: string, text: string): Promise<number> {
 
 const learners = new Map<string, AbortController>()
 
+/** 这几处手改不用学：把当前稿子当作新的基线，以后只算之后再改的。 */
+export async function ignoreChanges(id: string, text: string): Promise<void> {
+  if (learners.has(id)) throw new Error('正在学习，请稍等')
+  const folder = await docPath(id)
+  if (await readBaseline(folder) !== null) await writeBaseline(folder, text)
+}
+
 /** 从用户的手改里学偏好：学到的自动记住（可在设置里删）；看过之后把当前稿子当作新的基线，同样的修改不会再学一遍。 */
 export async function learn(id: string, text: string, deps: Pick<ChatDeps, 'busy'>): Promise<LearnResult> {
   if (deps.busy(id)) throw new Error('这篇文档正在转换、复核或翻译，稍后再试')

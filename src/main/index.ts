@@ -202,6 +202,7 @@ function registerIpc() {
   handle('chat:save', async (_e, id: string, messages: StoredChatMessage[], mode?: ChatMode) => (await loadChat()).saveHistory(id, messages, mode))
   handle('chat:adopt', async (_e, id: string, before: string, after: string) => (await loadChat()).adopt(id, before, after))
   handle('chat:changes', async (_e, id: string, text: string) => (await loadChat()).changes(id, text))
+  handle('chat:ignoreChanges', async (_e, id: string, text: string) => (await loadChat()).ignoreChanges(id, text))
   handle('chat:learn', async (_e, id: string, text: string) => (await loadChat()).learn(id, text, { busy: (d) => convert.isActive(d) || translator.isTranslating(d) }))
   handle('marks:list', (_e, id: string) => listMarks(id))
   handle('marks:change', async (_e, id: string, op: MarkOp) => { await changeMarks(id, op) })

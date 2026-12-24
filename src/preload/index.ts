@@ -37,6 +37,7 @@ const api: YiApi = {
     dropCaptures: (id, files) => invoke('chat:dropCaptures', id, files),
     adopt: (id, before, after) => invoke('chat:adopt', id, before, after),
     changes: (id, text) => invoke('chat:changes', id, text),
+    ignoreChanges: (id, text) => invoke('chat:ignoreChanges', id, text),
     learn: (id, text) => invoke('chat:learn', id, text),
     onEvent: (listener) => {
       const handler = (_: unknown, event: ChatEvent) => listener(event)
