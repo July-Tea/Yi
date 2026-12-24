@@ -174,7 +174,7 @@ describe('reviewWithAgents', () => {
   })
   it('只有终审失败时只跑终审', async () => {
     const first = await reviewWithAgents(doc, { ...base(), run: async (input) => (input.editable === 'full.md' ? down : ok) })
-    expect(first.pending).toEqual({ total: 2, parts: [], final: true, start: doc, again: [] })
+    expect(first.pending).toEqual({ total: 2, round: 1, parts: [], final: true, start: doc, again: [], seen: [] })
     // 存下来的稿子排版可能补过，终审仍从原来那份接着做
     const from: string[] = []
     await reviewWithAgents('# 补过标记\n\n' + doc, { ...base(), resume: first.pending!, run: async (input) => (from.push(input.editable, readFileSync(join(input.cwd, input.editable), 'utf8')), ok) })
@@ -267,6 +267,21 @@ describe('分段之间交接', () => {
     expect(prompts['full.md']).toContain('还没接好')
     expect(r.markdown).toBe(long)
     expect(r.pending).toBeNull()
+  })
+  it('接缝的人看到的下一部分开头，算上刚交过去的那一块；结尾交过的说明不用再管', async () => {
+    const prompts: Record<string, string> = {}
+    let gone = ''
+    await reviewWithAgents(long, { ...base(), raw: long, run: async (input) => {
+      prompts[input.editable] = input.prompt
+      const file = join(input.cwd, input.editable)
+      const t = readFileSync(file, 'utf8')
+      if (input.editable === 'part-02.md') gone = lastPara(t)
+      if (/part-0[12]\.md/.test(input.editable)) await handing(input, file, lastPara(t).slice(0, 14), '断了')
+      return { turns: 1, toolCalls: {} }
+    } })
+    expect(prompts['relay-02.md']).toContain('下一部分的开头是：\n' + gone.slice(0, 40))
+    expect(prompts['relay-02.md']).toContain('结尾处不用再管')
+    expect(prompts['relay-03.md']).not.toContain('结尾处不用再管')
   })
   it('接的人能把两边合成一段；没接成时原样保留，并告诉终审', async () => {
     const run = (broken: boolean): Runner => async (input) => {

@@ -34,9 +34,9 @@ const say = async (text) => { await panel.locator('textarea').fill(text); await 
 const last = async (n) => { await page.waitForFunction((n) => { const all = document.querySelectorAll('aside [role="alert"]'); return all.length === n && !!all[n - 1].innerText }, n); return panel.getByRole('alert').last().innerText() }
 
 try {
-  // ── 左侧：转换失败、复核没跑完，直接写原因 ──
+  // ── 左侧：转换失败直接写原因；以前复核没跑完的不再提 ──
   await page.locator('[data-doc="d2"]').getByText('401 Authentication Fails').waitFor()
-  await page.locator('[data-doc="d3"]').getByText('429 Rate limit reached').waitFor()
+  assert(!/复核|429/.test(await page.locator('[data-doc="d3"]').innerText()))
 
   // ── 右侧 Agent：普通对话 ──
   await page.locator('[data-doc="d1"] button').click()

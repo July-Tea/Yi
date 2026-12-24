@@ -5,10 +5,12 @@ import { useDropzone } from 'react-dropzone'
 import { FileDown, FileUp, KeyRound, NotebookPen, PanelRight } from 'lucide-react'
 import { usePanelRef } from 'react-resizable-panels'
 import { toast } from 'sonner'
+import { agentReady, leftOf, whenOf } from '@/lib/claude'
 import type { DocRecord, FolderRecord } from '@shared/types'
 import type { LibraryQuery } from '@shared/library-search'
 import { AppSidebar, SidebarToggle } from '@/components/app-sidebar'
 import { ConvertStatus } from '@/components/convert-status'
+import { ScribePage } from '@/components/scribe-page'
 import { DeleteDialog, DeleteFolderDialog, NameDialog, type NameRequest } from '@/components/doc-dialogs'
 import type { SearchTarget } from '@/components/document-view'
 import { useReadingKeys } from '@/hooks/use-reading-keys'
@@ -175,7 +177,6 @@ export default function App() {
     }
   })
   // 复核时拿不准的处数；在对话里处理掉后先用本地的数，库列表刷新后再以它为准
-  const [asked, setAsked] = useState<number | undefined>()
   const DocumentView = ready ?? LazyView
   useEffect(() => { requestAnimationFrame(() => setTimeout(() => void loadView().catch(() => {}))) }, [])
   useReadingKeys(useCallback(() => setSettingsOpen(true), []))
@@ -190,17 +191,20 @@ export default function App() {
     else if (e.failed) toast.warning(`翻译完成，${e.failed} 段失败`, { description: `${title}：${e.reason ?? '打开「翻译」页可重试失败的段落'}` })
     else toast.success('翻译完成', { description: title })
   }), [])
+  // 翻译在用 Claude Code，额度剩不到 10%：每少 1% 说一次，同一项只留最新的一条
+  useEffect(() => window.yi.settings.onClaudeUsage(({ low }) => {
+    for (const l of low) toast.warning(`Claude Code 的${/^\d/.test(l.name) ? ' ' : ''}${l.name}额度${leftOf(l) ? `只剩 ${leftOf(l)}%` : '用完了'}`, { id: `claude-${l.name}`, description: `翻译正在用它${l.resets ? `，${whenOf(l.resets)} 恢复` : ''}。可以在设置里换成自定义。` })
+  }), [])
   const lastStage = useRef<Record<string, string>>({})
   useEffect(() => {
-    void window.yi.settings.get().then(async (s) => {
-      const extractor = s.extractEngine === 'marker' ? (await window.yi.marker.status({ version: false })).installed : !!(s.datalabKey && s.pipelineId)
-      setConfigured(extractor && !!s.agentKey)
+    void window.yi.settings.get().then((s) => {
+      setConfigured(agentReady(s))
     })
   }, [settingsOpen])
   // 转换完成时若用户正停留在该文档，则刷新为可阅读状态；不抢走用户当前所在文档。
   useEffect(() => {
     for (const d of docs) {
-      if ((lastStage.current[d.id] === 'converting' || lastStage.current[d.id] === 'queued') && d.stage === 'ready' && d.id === activeId) setActiveId(null), setTimeout(() => setActiveId(d.id), 0)
+      if ((lastStage.current[d.id] === 'scribe' || lastStage.current[d.id] === 'converting' || lastStage.current[d.id] === 'queued') && d.stage === 'ready' && d.id === activeId) setActiveId(null), setTimeout(() => setActiveId(d.id), 0)
       lastStage.current[d.id] = d.stage
     }
   }, [docs, activeId])
@@ -208,24 +212,18 @@ export default function App() {
 
   const startConversion = useCallback(async (paths: string[]) => {
     if (!paths.length) return
+    // 导入的 PDF 交给转录 Agent
     const s = await window.yi.settings.get()
-    if (s.extractEngine === 'marker' ? !(await window.yi.marker.status({ version: false })).installed : !s.datalabKey || !s.pipelineId) {
-      toast.error(s.extractEngine === 'marker' ? '请先在设置里安装 Marker' : '请先在设置中填写 Datalab 密钥')
+    if (!agentReady(s)) {
+      toast.error('请先在设置中填写 Agent 模型')
       setSettingsOpen(true)
       return
     }
-    if (!s.agentKey) {
-      toast.error('请先在设置中填写 Agent 模型的密钥')
-      setSettingsOpen(true)
-      return
-    }
-    const { ids, reused } = await window.yi.convert.startMany(paths)
+    const ids = await window.yi.scribe.create(paths)
+    await refresh()
     setActiveId(ids[0])
-    if (reused.length) toast.info(reused.length === ids.length ? '这份 PDF 已经在文档库里了' : `${reused.length} 篇已在文档库里，已跳过`)
-    else if (ids.length > 1) toast.success(`已加入 ${ids.length} 篇，按顺序处理`)
-    void refresh()
+    if (ids.length > 1) toast.success(`已加入 ${ids.length} 篇，逐篇开始`)
   }, [refresh])
-
   const fail = (e: unknown) => toast.error('操作失败', { description: String(e instanceof Error ? e.message : e).replace(/^Error invoking remote method '[^']+': Error: /, '') })
   const moveDocs = (list: DocRecord[], folder: string | null, level?: string[]) => {
     const ids = list.map((d) => d.id)
@@ -239,20 +237,21 @@ export default function App() {
       (s) => ({ ...s, folders: s.folders.map((x) => (x.id === f.id ? { ...x, parent: parent ?? undefined } : x)), order: reorder(s.order, [f.id], level) }),
       () => window.yi.library.moveFolder(f.id, parent, level)
     ).catch(fail)
-  const reviewDocs = async (list: DocRecord[]) => {
+  /** 重新识别：回到定目标那一步。现在的稿子等新的做完才换 */
+  const againDocs = async (list: DocRecord[]) => {
     const marks = (await Promise.all(list.map((d) => window.yi.marks.list(d.id).catch(() => [])))).flat().filter((m) => m.side === 'source')
-    if (!(await confirmCover({ title: '开始复核？', what: '复核会直接改稿子，改到的段落，批注可能对不上原来的位置。', action: '开始复核', covered: { marks, manual: 0 } }))) return
-    // 正开着这篇时先收起编辑器，让没落盘的修改写完再开始复核。
-    const open = list.some((d) => d.id === activeId) ? activeId : null
-    if (open) { setActiveId(null); await new Promise((r) => setTimeout(r, 400)) }
-    try { for (const d of list) await window.yi.convert.review(d.id) } catch (e) { fail(e) }
-    void refresh()
-    if (open) setActiveId(open)
+    if (!(await confirmCover({ title: '重新识别？', what: '做完后会换掉整篇稿子，批注可能对不上原来的位置。', action: '重新识别', covered: { marks, manual: 0 } }))) return
+    // 正开着的先收起编辑器，让没落盘的修改写完
+    if (list.some((d) => d.id === activeId)) { setActiveId(null); await new Promise((r) => setTimeout(r, 400)) }
+    try { for (const d of list) await window.yi.scribe.again(d.id) } catch (e) { fail(e) }
+    await refresh()
+    setActiveId(list[0].id)
+    if (list.length > 1) toast.success(`已加入 ${list.length} 篇，逐篇开始`)
   }
   const translateDocs = async (list: DocRecord[]) => {
     const s = await window.yi.settings.get()
-    if (!s.agentKey) {
-      toast.error('请先在设置中填写 Agent 模型的密钥')
+    if (!agentReady(s)) {
+      toast.error('请先在设置中填写 Agent 模型')
       setSettingsOpen(true)
       return
     }
@@ -271,7 +270,6 @@ export default function App() {
     try { await window.yi.translate.cancelMany(list.filter((d) => d.primary).map((d) => ({ id: d.id, file: d.primary! }))) } catch (e) { fail(e) }
     void refresh()
   }
-  const dismissReview = async (list: DocRecord[]) => { try { for (const d of list) await window.yi.convert.dismissReview(d.id) } catch (e) { fail(e) } void refresh() }
   const createFolder = (parent?: string, forDocs?: DocRecord[]) =>
     setNameRequest({
       title: forDocs ? '新建文件夹并移入' : parent ? '新建子文件夹' : '新建文件夹', initial: '', submit: '创建',
@@ -294,7 +292,7 @@ export default function App() {
     if (id) { await refresh(); setActiveId(id) }
   }
 
-  const viewing = !!active && active.stage !== 'converting' && active.stage !== 'queued' && active.stage !== 'failed' && active.files.length > 0
+  const viewing = !!active && active.stage !== 'scribe' && active.stage !== 'converting' && active.stage !== 'queued' && active.stage !== 'failed' && active.files.length > 0
   // 铺满 ⇄ 并排：盖着的时候才动下面的论文，看不到它重排
   useLayoutEffect(() => {
     if (!noteSlot || !viewing || !note) return
@@ -317,8 +315,6 @@ export default function App() {
     window.addEventListener('keydown', key, true)
     return () => window.removeEventListener('keydown', key, true)
   }, [viewing, note])
-  useEffect(() => setAsked(undefined), [active?.id, active?.reviewQuestions])
-  const questions = asked ?? active?.reviewQuestions ?? 0
 
   const { getRootProps, isDragActive, rootRef: mainBox } = useDropzone({
     accept: { 'application/pdf': ['.pdf'] }, noClick: true, noKeyboard: true, multiple: true,
@@ -337,7 +333,7 @@ export default function App() {
       <div ref={sidebarBox} data-sidebar-box="" inert={!sidebarOpen} className={cn('h-full', !sidebarOpen && 'invisible')} style={{ minWidth: SIDEBAR_MIN, width: sidebarOpen ? undefined : savedWidth() }}>
       <AppSidebar
         docs={docs} folders={folders} order={order} activeId={activeId} onSelect={setActiveId} onSearch={setSearch} onOpenFound={openFound} onImportPdf={importPdf} onImportMarkdown={importMarkdown}
-        onOpenSettings={() => setSettingsOpen(true)} onRename={renameDoc} onDelete={setDeleting} onReview={reviewDocs} onTranslate={translateDocs} onStopTranslate={stopTranslate} onDismissReview={dismissReview}
+        onOpenSettings={() => setSettingsOpen(true)} onRename={renameDoc} onDelete={setDeleting} onAgain={againDocs} onTranslate={translateDocs} onStopTranslate={stopTranslate}
         onMoveDocs={moveDocs} onMoveFolder={moveFolder} onCreateFolder={createFolder} onRenameFolder={renameFolder} onDeleteFolder={setDeletingFolder}
       />
       </div>
@@ -352,9 +348,8 @@ export default function App() {
             <Button size="icon" variant="ghost" className={cn('ml-auto size-8 [-webkit-app-region:no-drag]', note && 'bg-accent')} aria-label="笔记" aria-pressed={note} onClick={() => showNote(!note)}><NotebookPen /></Button>
           )}
           {viewing && (
-            <Button size="icon" variant="ghost" className={cn('relative -ml-1 size-8 [-webkit-app-region:no-drag]', chat && 'bg-accent')} aria-label="右侧面板" aria-pressed={chat} onClick={() => showChat(!chat)}>
+            <Button size="icon" variant="ghost" className={cn('-ml-1 size-8 [-webkit-app-region:no-drag]', chat && 'bg-accent')} aria-label="右侧面板" aria-pressed={chat} onClick={() => showChat(!chat)}>
               <PanelRight />
-              {questions > 0 && !chat && <span className="bg-primary absolute top-1 right-1 size-2 rounded-full" />}
             </Button>
           )}
         </header>
@@ -386,7 +381,7 @@ export default function App() {
                   </div>
                   {!configured && (
                     <button onClick={() => setSettingsOpen(true)} className="text-muted-foreground hover:text-foreground flex items-center gap-1.5 text-sm underline-offset-4 hover:underline">
-                      <KeyRound className="size-4" /> 先在设置里完成 PDF 提取与模型的配置，才能转换和翻译
+                      <KeyRound className="size-4" /> 先在设置里填好 Agent 模型，才能转录和翻译
                     </button>
                   )}
                   <div className="flex gap-2">
@@ -394,10 +389,12 @@ export default function App() {
                     <Button variant="outline" onClick={importMarkdown}><FileDown /> 导入 Markdown</Button>
                   </div>
                 </div>
+              ) : active.stage === 'scribe' ? (
+                <ScribePage key={active.id} doc={active} onKept={() => void refresh()} onLocationSettings={openLocationSettings} ocrReady={ocrReady} />
               ) : active.stage === 'converting' || active.stage === 'queued' || active.stage === 'failed' ? (
-                <ConvertStatus doc={active} event={progress[active.id]} />
+                <ConvertStatus doc={active} onAgain={() => void againDocs([active])} event={progress[active.id]} />
               ) : active.files.length ? (
-                <Suspense fallback={null}><DocumentView key={active.id} doc={active} notes={noteMounted && noteSlot ? { slot: noteSlot, full: noteFull, auto: tight, onFull: setWideNote, onReveal: () => { if (!noteFull) return; if (!tight) setWideNote(false); else if (chat && fits(0)) { setWideNote(false); showChat(false) } else showNote(false) } } : null} chat={chatMounted} onOpenChat={() => showChat(true)} chatSlot={chatSlot} onQuestions={setAsked} onLocationSettings={openLocationSettings} ocrReady={ocrReady} search={search} target={target} onArrived={() => setTarget(null)} /></Suspense>
+                <Suspense fallback={null}><DocumentView key={active.id} doc={active} notes={noteMounted && noteSlot ? { slot: noteSlot, full: noteFull, auto: tight, onFull: setWideNote, onReveal: () => { if (!noteFull) return; if (!tight) setWideNote(false); else if (chat && fits(0)) { setWideNote(false); showChat(false) } else showNote(false) } } : null} chat={chatMounted} onOpenChat={() => showChat(true)} chatSlot={chatSlot} onLocationSettings={openLocationSettings} ocrReady={ocrReady} search={search} target={target} onArrived={() => setTarget(null)} /></Suspense>
               ) : (
                 <p className="text-muted-foreground p-8 text-sm">该文档没有 Markdown 文件。</p>
               )}

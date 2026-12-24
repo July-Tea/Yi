@@ -3,7 +3,7 @@ import { createPortal } from 'react-dom'
 import { AnimatePresence, motion } from 'motion/react'
 import { DndContext, DragOverlay, PointerSensor, useDraggable, useSensor, useSensors, type Modifier } from '@dnd-kit/core'
 import {
-  AlertCircle, ArrowDownUp, CaseSensitive, ChevronRight, Clock, Copy, Download, FileDown, FileText, Folder, FolderInput, FolderOpen, EyeOff, FolderPlus, Languages, Loader2, PanelLeft, Pencil, Plus, RotateCcw, Search, Settings, ShieldCheck, Trash2, WholeWord, X
+  AlertCircle, ArrowDownUp, CaseSensitive, ChevronRight, Clock, Copy, Download, FileDown, FileText, Folder, FolderInput, FolderOpen, FolderPlus, Languages, Loader2, PanelLeft, Pencil, Plus, ScanText, Search, Settings, Trash2, WholeWord, X
 } from 'lucide-react'
 import type { DocRecord, ExportKind, FolderRecord } from '@shared/types'
 import { copyMarkdown, exportFiles, KIND_NAME } from '@/lib/export'
@@ -43,8 +43,7 @@ interface Props {
   onOpenSettings(): void
   onRename(doc: DocRecord): void
   onDelete(docs: DocRecord[]): void
-  onReview(docs: DocRecord[]): void
-  onDismissReview(docs: DocRecord[]): void
+  onAgain(docs: DocRecord[]): void
   onTranslate(docs: DocRecord[]): void
   onStopTranslate(docs: DocRecord[]): void
   onMoveDocs(docs: DocRecord[], folder: string | null, level?: string[]): void
@@ -110,7 +109,6 @@ function MoveMenu({ current, excluded, onPick, onCreate }: { current?: string; e
 /** 还没有译文、也没在翻译的可读文档才能发起翻译 */
 const canTranslate = (d: DocRecord) => (d.stage === 'ready' || d.stage === 'imported') && !!d.primary && !d.translated && !d.translating
 
-const canReview = (d: DocRecord) => d.stage === 'ready' && d.hasPdf && d.files.some((f) => f.endsWith('_cleaned.md'))
 
 const canExport = (d: DocRecord) => (d.stage === 'ready' || d.stage === 'imported') && !!d.primary
 
@@ -136,6 +134,8 @@ function ExportMenu({ docs, onDone }: { docs: DocRecord[]; onDone?(): void }) {
   )
 }
 
+const canAgain = (d: DocRecord) => d.hasPdf && (d.stage === 'ready' || d.stage === 'failed')
+
 function DocMenuItems({ doc }: { doc: DocRecord }) {
   const c = useContext(SidebarCtx)
   return (
@@ -145,8 +145,7 @@ function DocMenuItems({ doc }: { doc: DocRecord }) {
       <MoveMenu current={doc.folder} onPick={(f) => c.onMoveDocs([doc], f)} onCreate={() => c.onCreateFolder(undefined, [doc])} />
       {canTranslate(doc) && <Item onClick={() => c.onTranslate([doc])}><Languages /> 翻译</Item>}
       {doc.translating && <Item onClick={() => c.onStopTranslate([doc])}><X /> 停止翻译</Item>}
-      {canReview(doc) && <Item onClick={() => c.onReview([doc])}><ShieldCheck /> 重新复核</Item>}
-      {doc.reviewIncomplete && doc.stage === 'ready' && <Item onClick={() => c.onDismissReview([doc])}><EyeOff /> 忽略复核提示</Item>}
+      {canAgain(doc) && <Item onClick={() => c.onAgain([doc])}><ScanText /> 重新识别</Item>}
       <ExportMenu docs={[doc]} />
       <Item onClick={() => void window.yi.library.reveal(doc.id)}><FolderOpen /> 在访达中显示</Item>
       <Separator />
@@ -158,24 +157,20 @@ function DocMenuItems({ doc }: { doc: DocRecord }) {
 /** 多选后的右键菜单：只放对一批文档有意义的操作。 */
 function BatchMenuItems({ docs }: { docs: DocRecord[] }) {
   const c = useContext(SidebarCtx)
-  const reviewable = docs.filter(canReview)
   const translatable = docs.filter(canTranslate)
   const translating = docs.filter((d) => d.translating)
-  const flagged = docs.filter((d) => d.reviewIncomplete && d.stage === 'ready')
-  const retryable = docs.filter((d) => d.stage === 'failed' && d.hasPdf)
+  const again = docs.filter(canAgain)
   const cancellable = docs.filter((d) => d.stage === 'converting' || d.stage === 'queued')
   // 所在位置不一致时，任何目标（含根目录）都可选
   const current = docs.every((d) => d.folder === docs[0].folder) ? docs[0].folder : '*'
   return (
     <>
       <MoveMenu current={current} onPick={(f) => { c.onMoveDocs(docs.filter((d) => (d.folder ?? null) !== f), f); c.clearSelection() }} onCreate={() => { c.onCreateFolder(undefined, docs); c.clearSelection() }} />
-      {retryable.length > 0 && <Item onClick={() => { retryable.forEach((d) => void window.yi.convert.retry(d.id)); c.clearSelection() }}><RotateCcw /> 重试 {retryable.length} 篇</Item>}
       {cancellable.length > 0 && <Item onClick={() => { cancellable.forEach((d) => void window.yi.convert.cancel(d.id)); c.clearSelection() }}><X /> 取消 {cancellable.length} 篇</Item>}
       {translatable.length > 0 && <Item onClick={() => { c.onTranslate(translatable); c.clearSelection() }}><Languages /> 翻译 {translatable.length} 篇</Item>}
       {translating.length > 0 && <Item onClick={() => { c.onStopTranslate(translating); c.clearSelection() }}><X /> 停止翻译 {translating.length} 篇</Item>}
-      {reviewable.length > 0 && <Item onClick={() => { c.onReview(reviewable); c.clearSelection() }}><ShieldCheck /> 重新复核 {reviewable.length} 篇</Item>}
+      {again.length > 0 && <Item onClick={() => { c.onAgain(again); c.clearSelection() }}><ScanText /> 重新识别 {again.length} 篇</Item>}
       <ExportMenu docs={docs} onDone={c.clearSelection} />
-      {flagged.length > 0 && <Item onClick={() => { c.onDismissReview(flagged); c.clearSelection() }}><EyeOff /> 忽略 {flagged.length} 篇的复核提示</Item>}
       <Separator />
       <Item variant="destructive" onClick={() => c.onDelete(docs)}><Trash2 /> 将 {docs.length} 篇移到废纸篓</Item>
     </>
@@ -255,13 +250,12 @@ function DocNode({ doc }: { doc: DocRecord }) {
       <ContextMenuTrigger asChild onContextMenu={(e) => { stop(e); if (!picked) c.clearSelection() }}>
       <SidebarMenuItem>
         <SidebarMenuButton isActive={c.selected.length ? picked : doc.id === c.activeId} aria-selected={picked} onClick={(e) => c.clickDoc(doc, e)} data-result={c.search && !found ? row : undefined} className={cn('h-auto py-2', c.current === row && 'bg-sidebar-accent')}>
-          {doc.stage === 'converting' || (doc.translating && doc.stage !== 'queued') ? <Loader2 className="animate-spin" /> : doc.stage === 'queued' ? <Clock className="text-muted-foreground" /> : doc.stage === 'failed' ? <AlertCircle className="text-destructive" /> : <FileText />}
+          {doc.stage === 'converting' || (doc.scribing && doc.scribing !== 'queued') || (doc.translating && doc.stage !== 'queued') ? <Loader2 className="animate-spin" /> : doc.stage === 'queued' || doc.scribing === 'queued' ? <Clock className="text-muted-foreground" /> : doc.stage === 'failed' ? <AlertCircle className="text-destructive" /> : <FileText />}
           <div className="min-w-0 flex-1">
             <div className="truncate"><Title text={doc.title} /></div>
             <div className="text-muted-foreground text-xs">
-              {doc.stage === 'converting' ? (doc.reviewing ? '复核中…' : '转换中…') : doc.translating ? '翻译中…' : doc.stage === 'queued' ? '排队中' : doc.stage === 'failed' ? <span className="text-destructive line-clamp-2 break-words">{doc.error ?? '转换失败'}</span> : cardLine(doc) ?? new Date(doc.updated).toLocaleDateString('zh-CN')}{doc.duplicateOf && doc.stage === 'ready' && <span className="text-signal ml-1.5">疑似重复</span>}{doc.reviewIncomplete && doc.stage === 'ready' && <span className="text-destructive ml-1.5">{doc.reviewCount ? `复核 ${doc.reviewCount}` : '复核未完成'}</span>}
+              {doc.stage === 'scribe' ? (doc.scribing === 'queued' ? '排队中' : doc.scribing ? '转录中…' : '还没转录完') : doc.stage === 'converting' ? '转换中…' : doc.translating ? '翻译中…' : doc.stage === 'queued' ? '排队中' : doc.stage === 'failed' ? <span className="text-destructive line-clamp-2 break-words">{doc.error ?? '转换失败'}</span> : cardLine(doc) ?? new Date(doc.updated).toLocaleDateString('zh-CN')}{doc.duplicateOf && doc.stage === 'ready' && <span className="text-signal ml-1.5">疑似重复</span>}
             </div>
-            {doc.reviewIncomplete && doc.stage === 'ready' && doc.reviewError && <div className="text-muted-foreground line-clamp-2 text-xs break-words">{doc.reviewError}</div>}
           </div>
           {found && <span className="text-muted-foreground self-start text-xs leading-5 tabular-nums" aria-label={`${found.count} 处`}>{found.count}</span>}
         </SidebarMenuButton>

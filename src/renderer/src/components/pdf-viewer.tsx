@@ -329,7 +329,7 @@ export function PdfViewer({ docId, onPdf, onLocation, destination }: {
 
       {pages > 0 && (
         <div className="bg-background/90 absolute bottom-4 left-1/2 flex -translate-x-1/2 items-center gap-0.5 rounded-full border p-1 shadow-sm backdrop-blur">
-          <span className="text-muted-foreground px-3 text-xs tabular-nums">{current} / {pages}</span>
+          <span className="shrink-0 whitespace-nowrap text-muted-foreground px-3 text-xs tabular-nums">{current} / {pages}</span>
           <span className="bg-border mx-1 h-4 w-px" />
           <Tooltip><TooltipTrigger asChild><Button size="icon" variant="ghost" className="size-7 rounded-full" aria-label="缩小" disabled={zoom <= MIN} onClick={() => step(-0.1)}><Minus /></Button></TooltipTrigger><TooltipContent>缩小</TooltipContent></Tooltip>
           <button ref={label} type="button" className="text-muted-foreground hover:text-foreground w-11 text-center text-xs tabular-nums" onClick={() => setZoom(1)} aria-label="适合宽度">100%</button>

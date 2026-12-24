@@ -162,7 +162,6 @@ describe('对照原页重做', () => {
     expect(call).toMatchObject({ who: 'agent', images: ['data:page7'] })
     expect(call.user).toContain('Activation times tell us')
     expect(c.stats).toMatchObject({ rescued: 1, fallback: 0 })
-    expect(c.unresolved).toEqual([])
     expect(seen[0]).toEqual([7, 0])
     expect(seen.at(-1)).toEqual([undefined, 1])
   })
@@ -174,16 +173,13 @@ describe('对照原页重做', () => {
     expect(script.calls.map((x) => x.who)).toEqual(['worker'])
   })
 
-  it('仍修不好：保留原文，并记下是哪里', async () => {
+  it('仍修不好：保留原文', async () => {
     script.worker = [lossy, lossy]
     script.agent = [lossy]
     const { c } = setup()
     const out = await c.organize(raw)
     expect(out).toContain('Activation times')
     expect(c.stats).toMatchObject({ rescued: 0, fallback: 1 })
-    expect(c.unresolved).toHaveLength(1)
-    expect(c.unresolved[0].from).toBe('clean')
-    expect(P[1]).toContain(c.unresolved[0].where)
   })
 
   it('模型不接受图片：改用原页文字，之后不再发图片', async () => {

@@ -14,7 +14,6 @@ const h = vi.hoisted(() => {
     settings: { extractEngine: 'datalab', markerMode: 'auto', markerPath: '', extractConcurrency: 1, concurrency: 1, agentReview: true, autoFile: false, autoTranslate: false } as Record<string, unknown>,
     counter: 0,
     failExtract: new Set<string>(),
-    unresolved: [] as { where: string; question: string; from: 'clean' }[],
     llama: true,
     pages: 12,
     pagesFail: false,
@@ -103,7 +102,6 @@ vi.mock('../src/main/marker', () => ({
 vi.mock('../src/main/cleaner', () => ({
   MarkdownCleaner: class {
     stats = { chunks: 1, rescued: 0 }
-    unresolved = h.state.unresolved
     constructor(private o: { cacheDir: string; signal: AbortSignal }) {}
     async organize(raw: string, onPartial: (t: string) => Promise<void>) {
       const id = basename(dirname(this.o.cacheDir))
@@ -130,7 +128,7 @@ vi.mock('../src/main/pdfpages', () => ({
   }
 }))
 vi.mock('../src/main/render', () => ({ RenderPage: class { async close() {} } }))
-vi.mock('../src/main/llm', () => ({ Llm: class {}, configured: () => true }))
+vi.mock('../src/main/llm', async (original) => ({ ...(await original<object>()), Llm: class {}, configured: () => true }))
 vi.mock('../src/main/title', () => ({ extractCard: async (_m: string, _l: unknown, stem: string) => ({ title: 'T ' + stem, paper: { authors: [] } }) }))
 vi.mock('../src/main/filing', () => ({ chooseFolder: async () => null }))
 
@@ -179,7 +177,6 @@ beforeEach(() => {
   h.state.failExtract.clear()
   h.state.markerCalls.length = 0
   h.state.llama = true
-  h.state.unresolved = []
   h.state.pages = 12
   h.state.pagesFail = false
   h.state.cleared.length = 0
@@ -252,32 +249,6 @@ describe('convert：三段流水线', () => {
     await aCleaningBWaiting(a, b)
     expect(convert.isActive(b)).toBe(true) // B 在等整理名额
     expect(stageOf(b)).toBe('converting')
-  })
-})
-
-describe('convert：整理留下的待确认', () => {
-  const file = (id: string) => join(h.state.root, id, 'review-questions.json')
-  const saved = (id: string) => JSON.parse(readFileSync(file(id), 'utf8')) as { where: string }[]
-  it('关闭复核也会留下；稿子里已经没有的不留；完成时带上数量', async () => {
-    h.state.manual = false
-    h.state.settings.agentReview = false
-    h.state.unresolved = [{ where: 'body of', question: '?', from: 'clean' }, { where: '早就没有的', question: '?', from: 'clean' }]
-    const [a] = await importDocs('a')
-    await until(() => eventsOf(a).at(-1)?.stage === 'complete')
-    expect(saved(a).map((q) => q.where)).toEqual(['body of'])
-    expect(h.state.metas.get(a)?.reviewQuestions).toBe(1)
-    expect(eventsOf(a).at(-1)?.summary).toEqual({ figures: 0, rescued: 0, questions: 1 })
-  })
-  it('复核、重新复核之后仍在的继续保留', async () => {
-    h.state.manual = false
-    h.state.unresolved = [{ where: 'body of', question: '?', from: 'clean' }]
-    const [a] = await importDocs('a')
-    await until(() => stageOf(a) === 'ready' && !convert.isActive(a))
-    expect(saved(a)).toHaveLength(1)
-    await convert.review(a, emit)
-    await until(() => eventsOf(a).some((e) => e.stage === 'complete' && e.reviewOnly) && !convert.isActive(a))
-    expect(saved(a)).toHaveLength(1)
-    expect(h.state.metas.get(a)?.reviewQuestions).toBe(1)
   })
 })
 
@@ -394,6 +365,23 @@ describe('convert：只重新复核', () => {
     release('review:old')
     await until(() => stageOf('old') === 'ready' && !h.state.metas.get('old')?.reviewing)
     expect(eventsOf('old').at(-1)).toMatchObject({ stage: 'complete', reviewOnly: true })
+  })
+
+  it.each([[undefined, true], [true, false]])('重新复核 fresh=%s：上次的进度还在=%s', async (fresh, stays) => {
+    await readyDoc('old')
+    const folder = join(h.state.root, 'old')
+    const leave = () => { mkdirSync(join(folder, '.pi-review', 'part-01.md-x'), { recursive: true }); writeFileSync(join(folder, 'review-pending.json'), JSON.stringify({ total: 3, parts: [], final: true })) }
+    const go = async () => {
+      await convert.review('old', emit, fresh)
+      await until(() => reached('review:old'))
+      const kept = [existsSync(join(folder, '.pi-review')), existsSync(join(folder, 'review-pending.json'))]
+      await convert.cancel('old')
+      await until(() => !convert.isActive('old'))
+      return kept
+    }
+    leave()
+    await convert.dismissReview('old') // 只是不再提示，进度还在
+    expect(await go()).toEqual([stays, stays])
   })
 
   it('排队时被取消：文档回到「已完成」，不算失败', async () => {

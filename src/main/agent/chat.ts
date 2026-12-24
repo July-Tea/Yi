@@ -77,9 +77,14 @@ const exists = (file: string) => stat(file).then(() => true, () => false)
 const chatDir = async (id: string, mode: ChatMode = 'edit') => join(await docPath(id), mode === 'edit' ? '.chat' : '.chat-ask')
 
 async function open(id: string, deps: ChatDeps, mode: ChatMode): Promise<Session> {
+  const settings = await getSettings()
+  const conf = agentOf(settings)
   const existing = sessions.get(keyOf(id, mode))
-  if (existing) return existing
-  const conf = agentOf(await getSettings())
+  if (existing) {
+    // 设置里换了模型：正在答的说完，从下一句起用新的
+    if (!existing.busy && configured(conf)) { existing.chat.conf = conf; existing.conf = conf }
+    return existing
+  }
   if (!configured(conf)) throw new Error('请先在设置中配置 Agent 模型')
   const dir = await chatDir(id, mode)
   const prefs = mode === 'edit' ? preferenceSection(await listPreferences()) : '' // 偏好管的是怎么整理稿子，研究用不上

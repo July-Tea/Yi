@@ -41,8 +41,12 @@ export function reasonOf(e: unknown): string {
 }
 
 /** 再试也没用的：地址、密钥、证书、额度、请求本身不对 */
-const PERMANENT = /certificate|altnames|self.signed|\b(400|401|402|403|404|405|413|422)\b|unauthori|forbidden|api.?key|quota|insufficient/i
+const PERMANENT = /certificate|altnames|self.signed|\b(400|401|402|403|404|405|413|422)\b|unauthori|forbidden|api.?key|quota|insufficient|Claude Code 的.*额度|Claude Code 没有登录|没有找到 Claude Code/i
 export const canRetry = (reason: string) => !PERMANENT.test(reason)
+
+/** 要用户去处理的：密钥、额度、地址。换谁来做都一样，等处理好了从原处接着做 */
+const ACCOUNT = /certificate|altnames|self.signed|\b(401|402|403|404)\b|unauthori|forbidden|api.?key|quota|insufficient|Claude Code 的.*额度|Claude Code 没有登录|没有找到 Claude Code/i
+export const needsUser = (reason: string) => ACCOUNT.test(reason)
 
 /** 重试时给人看的一句，不带原始报错 */
 export function retryWords(reason: string, wait: number, attempt: number, max: number): string {

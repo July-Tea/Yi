@@ -25,6 +25,10 @@ export interface RunInput {
   toolsFor?: (file: string) => AgentTool[]
   /** 一开始就定下 Goal，宣布完成才收工；不给就由模型自己决定要不要用 */
   goal?: boolean
+  /** 同一份稿子上还可能有别的活（派工的要求不同）：放进来，免得当成同一件 */
+  identity?: string
+  /** 以前已经对照过的页：换人、补跑时不用再看 */
+  seen?: number[]
   /** 它记下的疑问（工具往里加）；能接着做的运行器要一起存，接上时补回来 */
   asked?: { where: string; question: string }[]
   maxTurns: number

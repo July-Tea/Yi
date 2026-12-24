@@ -1,5 +1,5 @@
 /** 看图的工具：原页上的表格、稿子排出来的样子。都只看不改。 */
-import { readFileSync } from 'node:fs'
+import { readFileSync, writeFileSync } from 'node:fs'
 import { readFile, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { groupsOf, isImage } from '@shared/columns'
@@ -79,6 +79,10 @@ export interface ComparePages {
   pages?: number[]
   /** 要看完的是哪几页，用来报还剩多少；不给就是 pages */
   focus?: number[]
+  /** 这一步还能不能再看一页：一口气打开十几页会看漏 */
+  room?(): boolean
+  /** 打开之前先改稿子；给了就能把「改」和「看」合成一步 */
+  edit?(edits: unknown): Promise<unknown>
   /** 看到第几页了，给界面 */
   onLook?(n: number, seen: number, total: number): void
   image(n: number): Promise<string>
@@ -90,19 +94,29 @@ export const pagesSeen = (file: string): number[] => {
   try { return Object.keys(JSON.parse(readFileSync(join(dirname(file), 'pages.json'), 'utf8'))).map(Number) } catch { return [] }
 }
 
+/** 停下时正在看的那一页：可能看到了问题还没来得及改，退回没看过，接手的人重看。是哪一页落盘记着，退出重开后也认得 */
+export function unsee(file: string) {
+  const log = join(dirname(file), 'pages.json')
+  try { const n = readFileSync(join(dirname(file), 'page.txt'), 'utf8'); const { [n]: _, ...rest } = JSON.parse(readFileSync(log, 'utf8')) as Record<string, number>; writeFileSync(log, JSON.stringify(rest)) } catch { /* 还没记过 */ }
+}
+
 /** 终审逐页用的：原页、这一页的内容排出来的样子、源码，一次都给它。 */
-export function comparePageTool(file: string, { texts, image, render, pages = texts.map((_, i) => i + 1), focus = pages, onLook }: ComparePages): AgentTool {
+export function comparePageTool(file: string, { texts, image, render, pages = texts.map((_, i) => i + 1), focus = pages, onLook, edit, room }: ComparePages): AgentTool {
   const span = ranges(pages.map((n) => n - 1))
   // 看过哪些页记在工作副本旁边：断开后接着做、对话压缩之后都还知道看到哪了
   const log = join(dirname(file), 'pages.json')
   return {
     name: 'compare_page',
     label: '逐页对照',
-    description: `对照 PDF 的某一页（${pages.length === texts.length ? `1–${texts.length}` : `你这份在第 ${span} 页`}）：先给原页截图，再给稿子里对应的内容排出来的样子和源码。改过之后再调用一次同一页，看到的就是改后的样子。看不清用 zoom_page 放大。`,
-    parameters: { type: 'object', properties: { n: { type: 'integer' } }, required: ['n'] },
+    description: `对照 PDF 的某一页（${pages.length === texts.length ? `1–${texts.length}` : `你这份在第 ${span} 页`}）：先给原页截图，再给稿子里对应的内容排出来的样子和源码。改过之后再调用一次同一页，看到的就是改后的样子。看不清用 zoom_page 放大。${edit ? '要改的写进 edits（和 edit 工具一样，每处给 oldText、newText），会先改好再打开第 n 页，不用另外调用 edit。' : ''}`,
+    parameters: { type: 'object', properties: { n: { type: 'integer' }, ...(edit ? { edits: { type: 'array', items: { type: 'object', properties: { oldText: { type: 'string' }, newText: { type: 'string' } }, required: ['oldText', 'newText'] } } } : {}) }, required: ['n'] },
     execute: async (_id, params) => {
       const n = Number((params as { n?: unknown }).n)
       if (!pages.includes(n)) throw new Error(pages.length === texts.length ? `页码应在 1–${texts.length}` : `你这份稿子在第 ${span} 页；别的页用 view_page 看`)
+      if (room && !room()) throw new Error('一步最多看 2 页，这一页没有打开。先看完手上的，下一步再开它。')
+      let edits = (params as { edits?: unknown }).edits
+      if (typeof edits === 'string') try { edits = JSON.parse(edits) } catch { /* 下面会报 */ }
+      const changed = !edit || !edits || (Array.isArray(edits) && !edits.length) ? '' : await edit(edits).then(() => '改动已写进稿子，下面是改后的样子。', (e) => `改动没写进去，稿子没变：${e instanceof Error ? e.message : e}`)
       const markdown = await readFile(file, 'utf8')
       const blocks = splitParagraphs(markdown)
       const { rows, guessed } = matchPages(markdown, pages.map((p) => texts[p - 1]))[pages.indexOf(n)]
@@ -116,10 +130,12 @@ export function comparePageTool(file: string, { texts, image, render, pages = te
       }
       const before: Record<string, number> = await readFile(log, 'utf8').then(JSON.parse).catch(() => ({}))
       const times: Record<string, number> = { ...before, [n]: (before[n] ?? 0) + 1 }
+      await writeFile(join(dirname(file), 'page.txt'), String(n))
       await writeFile(log, JSON.stringify(times))
       const left = focus.filter((p) => !times[p]).map((p) => p - 1)
       onLook?.(n, focus.length - left.length, focus.length)
       return imagesReply([await image(n), ...shots], [
+        changed,
         `第 1 张图是原页第 ${n} 页，${shots.length ? `后面 ${shots.length} 张是稿子里对应的内容排出来的样子` : '稿子里没有找到对应的内容：可能是封面、目录这类不留的，也可能整页漏了，看原页定'}。`,
         guessed ? '这一页没法按文字精确对上，段落是按前后位置估的，前后各多带了一些：有别的页的内容是正常的，不是错；一段都对不上，可能是封面、目录这类不留的，也可能整页漏了，看原页定。还缺的用 view_render 往前后找。' : '跨页的段落、图表会带上另一页的部分；段落归页是程序对出来的，个别可能归错，原页上有、这里没有的，先用 read 在文件里找，确实没有才是漏了。' + (pages.length < texts.length ? '这一页开头或结尾的内容也可能归前后那一部分管，不算漏。' : '') + '',
         shown < mine.length ? `内容太多没排完，用 view_render 从「${headOf(mine[shown])}」接着看。` : '',

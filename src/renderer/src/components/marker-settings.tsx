@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
+import { Segmented } from '@/components/settings-row'
 import { toast } from 'sonner'
 import { Check, Copy, Loader2, TriangleAlert } from 'lucide-react'
 import type { ExtractEngine, MarkerMode, MarkerStatus } from '@shared/types'
@@ -120,32 +121,6 @@ const engines: { id: ExtractEngine; title: string; body: string }[] = [
   { id: 'marker', title: 'Marker 本机', body: '免费，PDF 不出本机。用到时才启动，转完就退出。' }
 ]
 
-/** 分段开关：两个选项并排，选中的一个浮起来。 */
-function EngineSwitch({ value, onChange }: { value: ExtractEngine; onChange(v: ExtractEngine): void }) {
-  return (
-    <div role="radiogroup" aria-label="PDF 提取方式" className="bg-muted inline-flex rounded-lg p-0.5">
-      {engines.map(({ id, title }) => {
-        const on = value === id
-        return (
-          <button
-            key={id}
-            type="button"
-            role="radio"
-            aria-checked={on}
-            onClick={() => onChange(id)}
-            className={cn(
-              'focus-visible:ring-ring h-8 rounded-md px-3.5 text-sm transition-[background-color,color,box-shadow] outline-none focus-visible:ring-2',
-              on ? 'bg-background text-foreground font-medium shadow-sm' : 'text-muted-foreground hover:text-foreground'
-            )}
-          >
-            {title}
-          </button>
-        )
-      })}
-    </div>
-  )
-}
-
 function Badge({ badge }: { badge: { text: string; ok: boolean } | null }) {
   if (!badge) return null
   return (
@@ -193,7 +168,7 @@ export function ExtractSettings({ engine, onEngine, datalabReady, datalabRows, m
     <Group title="PDF 提取" note="把 PDF 转成 Markdown 与图片的方式。">
       <div className="grid gap-2.5 px-4 py-3.5">
         <div className="flex items-center justify-between gap-4">
-          <EngineSwitch value={engine} onChange={onEngine} />
+          <Segmented label="PDF 提取方式" value={engine} options={engines.map(({ id, title }) => [id, title] as const)} onChange={onEngine} />
           <Badge badge={engine === 'datalab' ? datalabBadge : markerBadge} />
         </div>
         <p className="text-muted-foreground text-xs leading-relaxed">{current.body}</p>

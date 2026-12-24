@@ -105,8 +105,27 @@ const rich = parser().use(rehypeRaw).use(rehypeSvgImages).use(rehypeSanitize, sc
 /** 并排与图片大小的注释由 remarkColumns 收走，不必为它们绕经 HTML 解析器 */
 const OWN = /<!--[ \t]*(?:columns:[\d. \t]*|column|\/columns|image:[ \t]*width[ \t]*=[ \t]*\d+%)[ \t]*-->/gi
 
+/**
+ * 单独成段的 $$…$$ 是独立公式。remark-math 只认 $$ 各占一行的写法，写在一行里的当成行内公式：不居中，带 \tag 编号的还会报错露出源码。
+ * 换成和三行写法一样的节点，后面就走同一条路。
+ */
+function displayMath(node: MarkdownRoot | MarkdownRoot['children'][number], text: string) {
+  if (!('children' in node)) return
+  node.children = node.children.map((child) => {
+    const only = child.type === 'paragraph' && child.children.length === 1 ? child.children[0] : undefined
+    if (only?.type !== 'inlineMath' || !text.startsWith('$$', only.position?.start.offset)) { displayMath(child as MarkdownRoot['children'][number], text); return child }
+    return {
+      type: 'math', value: only.value, position: child.position,
+      data: { hName: 'pre', hChildren: [{ type: 'element', tagName: 'code', properties: { className: ['language-math', 'math-display'] }, children: [{ type: 'text', value: only.value }] }] }
+    }
+  }) as typeof node.children
+}
+
 export function parseTree(text: string): Root {
   const hasHtml = stripLayout(text).replace(OWN, '').includes('<') || /^[ \t]*(?:`{3,}|~{3,})[ \t]*html?\b/im.test(text)
   const processor = hasHtml ? rich : plain
-  return processor.runSync(processor.parse(hasHtml ? protectSvgBlankLines(text) : text))
+  const source = hasHtml ? protectSvgBlankLines(text) : text
+  const tree = processor.parse(source)
+  if (source.includes('$$')) displayMath(tree, source)
+  return processor.runSync(tree)
 }

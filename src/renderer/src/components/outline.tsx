@@ -185,7 +185,7 @@ export function Outline({ root, pinned, source, label = '目录' }: { label?: st
           <motion.div
             initial={{ opacity: 0, transform: 'translateX(-2rem)' }} animate={{ opacity: 1, transform: 'translateX(0rem)' }} exit={{ opacity: 0, transform: 'translateX(-2rem)' }} transition={POPOVER}
             // 滚动放在里层：滚动条上下让开圆角
-            className="bg-popover pointer-events-auto absolute left-1 flex max-h-[70%] w-72 flex-col rounded-xl border py-1.5 shadow-lg"
+            className="bg-popover pointer-events-auto absolute left-1 flex max-h-[70%] w-72 max-w-[calc(100cqw-1rem)] flex-col rounded-xl border py-1.5 shadow-lg"
           >
             <div ref={list} data-no-scrollbar="" className="relative flex min-h-0 flex-col overflow-auto overscroll-contain px-1.5">{entries}</div>
           </motion.div>

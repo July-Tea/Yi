@@ -10,7 +10,7 @@ type Request = ({ side: 'pdf'; page: number; x: number; y: number } | { side: 't
 type Notice = { kind: 'working' | 'ocr' | 'settings' | 'result' | 'retry'; message: string }
 const pause = () => new Promise<void>((done) => setTimeout(done, 0))
 
-export function usePdfLocation(id: string, text: string, enabled: boolean) {
+export function usePdfLocation(id: string, text: string, enabled: boolean, /** 从 PDF 点过来、稿子里没有时怎么说 */ missing = '暂未找到可靠的对应位置') {
   const { ocr } = useReading()
   const pdf = useRef<PDFDocumentProxy | null>(null)
   const original = useRef(new Map<number, Promise<PdfTextPage>>())
@@ -97,8 +97,9 @@ export function usePdfLocation(id: string, text: string, enabled: boolean) {
         if (i + 6 < pages.length) await pause()
       }
       const jump = () => {
-        if (currentText.current !== source) return false
         if (target.side === 'pdf') {
+          // 找的时候稿子又改了（转录中常有）：段号对不上，照新的再找一遍
+          if (currentText.current !== source) { void latest.current(target, allowOcr); return true }
           const row = index.fromPdf(target.page, target.x, target.y)
           if (row === undefined) return false
           setToText({ row, screenY: target.screenY })
@@ -113,7 +114,7 @@ export function usePdfLocation(id: string, text: string, enabled: boolean) {
       if (jump()) return
       window.clearTimeout(showTimer)
       if (follow) return
-      if (!scan.length) { setNotice({ kind: 'result', message: '暂未找到可靠的对应位置' }); return }
+      if (!scan.length) { setNotice({ kind: 'result', message: target.side === 'pdf' ? missing : '暂未找到可靠的对应位置' }); return }
       if (!allowOcr) {
         if (notice?.kind === 'ocr' || notice?.kind === 'settings') return
         if (currentReading().hideOcrHint) { setNotice(null); return }

@@ -107,6 +107,8 @@ const STAGES: { id: ReviewStage; name: string; todo: string }[] = [
 /** 为什么要复查这一页，换成给人看的说法（原话是写给 Agent 的） */
 const WHY: Record<string, string> = {
   前面没看成: '前面没检查成',
+  没人看成: '前面没检查成',
+  上次还没重看: '上次没看完',
   前面改动过: '刚才改过',
   两段相接: '两个部分的接缝',
   留有疑点: '有拿不准的地方',
@@ -130,6 +132,11 @@ function whereabouts(event?: ConvertEvent): [string, string] {
   const of = (id: ReviewStage) => agents.filter((a) => a.stage === id)
   const chief = of('final').find((a) => a.name === '终审')
   if (chief) {
+    if (chief.waiting) {
+      const looking = running(of('final')).length
+      const seen = flow.again.filter((x) => flow.rechecked.includes(x.page)).length
+      return ['正在复查改过的页', `${looking > 1 ? `${looking} 个 Agent 同时在看，` : ''}共 ${flow.again.length} 页，看了 ${seen} 页`]
+    }
     const fixing = running(of('final')).filter((a) => a !== chief)
     if (fixing.length) return ['终审发现问题，正在修改', `${fixing.length} 个 Agent 在改，改完由终审检查`]
     if (!chief.page) return chief.doing.startsWith('准备中') ? ['正在准备终审', '挑出需要复查的页'] : ['终审正在通读全文', flow.again.length ? `检查前后是否连贯，再复查 ${flow.again.length} 页` : '检查标题、注释和前后是否连贯']
@@ -212,7 +219,11 @@ export function ReviewSteps({ flow, agents }: { flow?: ReviewFlow; agents: Agent
               more={i !== 1 && list.length > live.length || (i === 3 && again.length) ? (
                 <>
                   {list.map((a) => <AgentLine key={a.name} agent={a} />)}
-                  {i === 3 && flow!.again.map(({ page, why }) => <AgentLine key={page} now={chief?.page === page && !chief.done && 'page'} agent={{ name: `第 ${page} 页`, doing: `${whyOf(why)}，${chief?.page === page && !chief.done ? '正在复查' : flow!.rechecked.includes(page) ? '复查过了' : '等待复查'}`, waiting: !flow!.rechecked.includes(page) }} />)}
+                  {i === 3 && flow!.again.map(({ page, why }) => {
+                    const now = pagesIn(final).includes(page)
+                    const seen = flow!.rechecked.includes(page)
+                    return <AgentLine key={page} now={now && 'page'} agent={{ name: `第 ${page} 页`, doing: `${now ? '正在复查' : seen ? '已复查' : '等待复查'}（起因：${whyOf(why)}）`, waiting: !seen }} />
+                  })}
                 </>
               ) : undefined}>
               {rows && !skipped && (i <= reached || i === 0) && <Leaves leaves={rows[i]} at={at} label={`${name}，${counts[i] || '进行中'}`} />}

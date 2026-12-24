@@ -24,7 +24,7 @@ interface Meta {
   reviewIncomplete?: boolean
   reviewError?: string
   reviewCount?: string
-  reviewQuestions?: number
+  reviewLeft?: string
   reviewing?: boolean
   /** 原始 PDF 的 sha256，导入时用来识别重复 */
   pdfHash?: string
@@ -99,7 +99,7 @@ export async function listDocs(isActive: (id: string) => boolean, isTranslating:
     }
     if ((stage === 'converting' || stage === 'queued') && !isActive(id)) {
       stage = 'failed'
-      error = error ?? '转换被中断，可重试。'
+      error = error ?? '转换被中断，可以重新识别。'
     }
     const updated = meta?.updated ?? (await stat(folder)).mtime.toISOString()
     out.push({
@@ -117,7 +117,8 @@ export async function listDocs(isActive: (id: string) => boolean, isTranslating:
       reviewIncomplete,
       reviewError: reviewIncomplete ? meta?.reviewError : undefined,
       reviewCount: meta?.reviewCount,
-      reviewQuestions: meta?.reviewQuestions,
+      reviewLeft: meta?.reviewLeft,
+      reviewResumable: names.includes('review-pending.json') || names.includes('.pi-review'),
       reviewing,
       translated: !!files[0] && names.includes(pairFiles(files[0]).translated),
       translating: isTranslating(id)

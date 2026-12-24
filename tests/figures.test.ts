@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { hasImageNear, looksLikeChart } from '../src/shared/charts'
 import { PageFinder, figureAbove, needsRestore, regionOf, residueLines, restoreFigures, type FigureShot } from '../src/main/figures'
-import { describe as explain, locate, stillThere } from '../src/main/unresolved'
 import { verify } from '../src/main/verify'
 import type { PdfTextPage } from '../src/shared/pdf-location'
 
@@ -114,28 +113,6 @@ describe('校验：图表残留与原页', () => {
     const kinds = (known?: string) => verify(prose, `${prose} ${extra}`, { known }).issues.map((i) => i.kind)
     expect(kinds()).toContain('added')
     expect(kinds(extra)).not.toContain('added')
-  })
-})
-
-describe('待确认的地方', () => {
-  const [a, b] = ['The first paragraph stays complete in the output with all of its words intact.', 'The second paragraph reports 4512 workers in 318 firms across 27 states in 2024.']
-  it('指到缺数字的那一段，摘抄能在稿子里原样找到', () => {
-    const final = [a, b.replace('4512', '').replace('318', '').replace('27', '')].join('\n\n')
-    const q = explain([a, b].join('\n\n'), final, verify([a, b].join('\n\n'), final))!
-    expect(q).toMatchObject({ from: 'clean', question: '有几个数字和提取稿对不上' })
-    expect(final).toContain(q.where)
-    expect(q.where).toContain('second paragraph')
-  })
-  it('只是缺几个词的不打扰用户', () => {
-    expect(explain(a, a, { ok: false, issues: [{ kind: 'coverage', detail: '' }], lost: [] })).toBeNull()
-  })
-  it('找到原 PDF 的页码与位置；稿子里没有了的剔除', async () => {
-    const md = [cap('3'), BODY[1]].join('\n\n')
-    const q = { where: 'second page turns to robustness', question: '?', from: 'clean' as const }
-    const [hit] = await locate(md, [q], finderOf(...PAGES))
-    expect(hit.page).toBe(2)
-    expect(hit.rect!.y).toBeCloseTo(0.1)
-    expect(stillThere('别的内容', [q])).toEqual([])
   })
 })
 

@@ -4,9 +4,8 @@
  */
 import type { PdfRect } from '@shared/pdf-location'
 import { splitParagraphs } from '@shared/paragraphs'
-import { normCell, sameReading, sayCell, sayEmpty } from '@shared/questions'
+import { normCell } from '@shared/questions'
 import { columnName, pipeGrid, shownLayout, type TableLayout } from '@shared/table-layout'
-import type { ReviewQuestion } from '@shared/types'
 import type { PageFinder } from './figures'
 import { cellsOf, pageOf, placeRows } from './table-check'
 
@@ -167,16 +166,3 @@ export function findTable(blocks: string[], evidence: TableEvidence): number {
   return best.i
 }
 
-/** 到最后仍和文字层对不上的格子，留给用户定。 */
-export function tableQuestions(markdown: string, list: TableEvidence[]): ReviewQuestion[] {
-  const blocks = splitParagraphs(markdown)
-  return list.flatMap((e) => {
-    const i = findTable(blocks, e)
-    if (i < 0) return []
-    return compareTable(blocks[i], e).cells.filter((d) => d.sure && !sameReading(d.draft, d.seen)).map((d) => {
-      const row = pipeGrid(blocks[i])![d.r]
-      const where = d.draft.trim() || row.find((c) => c.trim())?.trim() || ''
-      return { where, question: d.draft.trim() ? sayCell(d.draft, d.seen) : sayEmpty(columnName(d.c), d.seen), page: e.spots[0]?.page }
-    }).filter((q) => q.where)
-  })
-}

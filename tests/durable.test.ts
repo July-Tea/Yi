@@ -168,3 +168,21 @@ test('太久没有一点动静，当成断线重来；等着重试时可以取�
     await expect(run).rejects.toThrow()
   } finally { RETRY.stall = stall }
 })
+
+test('做着的时候插话：做完手头这一步就看到，只送一次；没在跑时抛错，留给下次', async () => {
+  let steer: ((text: string) => Promise<void>) | undefined
+  const tool: AgentTool = { name: 'read', label: 'read', description: 'read', parameters: { type: 'object', properties: {} }, execute: async () => {
+    await steer!('用户说：甲')
+    await steer!('用户说：乙')
+    return { content: [{ type: 'text', text: '看到了' }], details: {} }
+  } }
+  const asked = model(call('read'), say({ content: '改好了' }))
+  const input = await setup({ tools: [tool] })
+  const r = await runDurable({ ...input, signal: new AbortController().signal, onLive: (fn) => { steer = fn } })
+  expect(r.reply).toBe('改好了')
+  expect(asked).toHaveLength(2)
+  expect(words(asked[0])).not.toContain('甲')
+  expect(words(asked[1]).split('甲')).toHaveLength(2)
+  expect(words(asked[1]).split('乙')).toHaveLength(2)
+  await expect(steer!('丙')).rejects.toThrow()
+})

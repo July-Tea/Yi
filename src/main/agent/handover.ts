@@ -57,10 +57,10 @@ export function describeEdges(before?: string, after?: string): string {
     (before?.trim() || after?.trim() ? '\n\n以上只用来判断接口处有没有断开，不要抄进你的文件。' : '')
 }
 
-export function receivePrompt(name: string, passed: Passed, own: string, last: boolean): string {
+export function receivePrompt(name: string, passed: Passed, own: string, last: boolean, handed = false): string {
   return `请接好 ${name}。上一部分的 Agent 发现它的结尾断开了，把那一块交给了你，已经放在这个文件的最前面，后面接着你这一部分原来的内容${own.trim() ? `，从「${shown(own).slice(0, 80)}」开始` : ''}。
 它的说明：${passed.note}
 
 对照原页把两边接好：断开的句子接成一段，跨页的表格合成一张、去掉重复的表头，脚注和正文配对。说明也可能不对，以原页为准。其余内容已经核对过，除非看到明显的错，不用重查。
-${last ? '后面没有部分了。还接不好，就用 hand_over 交给终审。' : '后半截还在更后面、这里也接不全，就用 hand_over 继续交给下一部分。'}`
+${handed ? '这一部分原来的结尾已经交给下一部分去接了，结尾处不用再管。' : ''}${last ? '后面没有部分了。还接不好，就用 hand_over 交给终审。' : '只有交给你的这一块在这里也接不全、后半截还在更后面，才用 hand_over 继续交给下一部分。'}`
 }

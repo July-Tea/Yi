@@ -65,11 +65,11 @@ const data = mkdtempSync(join(tmpdir(), 'yi-clean-'))
 const lib = join(data, 'lib')
 writeFileSync(join(data, '.env'), Object.entries({
   DATALAB_API_KEY: 'd', DATALAB_PIPELINE_ID: 'p', LLM_BASE_URL: base + '/v1', LLM_MODEL: 'worker', LLM_API_KEY: 'k',
-  AGENT_BASE_URL: base + '/v1', AGENT_MODEL: 'agent', AGENT_API_KEY: 'k', AGENT_REVIEW: 'false', LIBRARY_DIR: lib
+  AGENT_BASE_URL: base + '/v1', AGENT_MODEL: 'agent', AGENT_API_KEY: 'k', LIBRARY_DIR: lib
 }).map(([k, v]) => `${k}="${v}"`).join('\n'))
 writeFileSync(join(data, 'in.pdf'), makePdf(pages), 'latin1')
 
-const app = await launchApp(data, { DATALAB_HOST: base })
+const app = await launchApp(data, { DATALAB_HOST: base, YI_REVIEW: '' })
 const page = await app.firstWindow()
 const errors = []
 page.on('pageerror', (e) => errors.push(e.message))
@@ -96,43 +96,29 @@ for (const f of ['chart-p1-1.png', 'chart-p2-1.png']) {
   assert(w > 1100 && w < 1400 && h > 480 && h < 600, `${f} 截图范围不对：${w}×${h}`)
 }
 
-// ── 看着原页重做：发了图片；修好一处，剩一处留给用户 ──
+// ── 看着原页重做：发了图片；修好一处，剩一处保留原文 ──
 assert(vision.length >= 1 && vision.every((v) => v.length && v.every((u) => u.startsWith('data:image/jpeg'))), '应带上原页图片')
 assert(out.includes(LOST) && out.includes(STUCK), '一段都不能丢')
 const done = seen.find((e) => e.stage === 'complete')
 assert.equal(done?.summary?.figures, 2)
-assert.deepEqual([done.summary.questions, done.summary.rescued], [1, 1])
+assert.equal(done.summary.rescued, 1)
 const rows = seen.flatMap((e) => (e.stage === 'cleaning' ? e.agents ?? [] : []))
 assert(rows.some((r) => r.name === '还原图表' && r.doing === '从原页截回 2 张图'), '进度里说明截回几张')
 assert(rows.some((r) => r.name === '对照原页' && /正在看第 \d 页/.test(r.doing)))
-const [q] = JSON.parse(readFileSync(join(folder, 'review-questions.json'), 'utf8'))
-assert.equal(q.page, 2)
-assert(STUCK.includes(q.where))
+assert(!existsSync(join(folder, 'review-questions.json')))
 const log = readFileSync(join(folder, 'debug.log'), 'utf8') + (existsSync(join(data, 'logs', 'main.log')) ? readFileSync(join(data, 'logs', 'main.log'), 'utf8') : '')
 assert(!log.includes('Sociologists') && !log.includes('Activation times'), '日志里不能有正文')
 
 // ── 界面 ──
-await page.getByText('截回 2 张图，对照原页修好 1 处，还有 1 处需要你确认').waitFor()
+await page.getByText('截回 2 张图，对照原页修好 1 处').waitFor()
 await page.click('[data-sidebar="menu-button"]:has-text("Restored Paper")')
 await page.waitForSelector('role=tab[name="预览"]')
 await page.click('role=tab[name="预览"]')
 await page.locator('button[aria-label="右侧面板"]').click()
 const panel = page.locator('aside[aria-label="右侧面板"]')
 await panel.getByRole('tab', { name: '修改' }).click()
-await panel.getByText('有 1 处需要你确认').waitFor()
-await panel.getByRole('button', { name: '让 Agent 改' }).click()
-await page.waitForSelector('role=tab[name="编辑"][selected]')
-await page.waitForFunction(() => [...document.querySelectorAll('[data-flash]')].some((e) => e.textContent.includes('Sociologists')))
-assert.match(await panel.locator('textarea').inputValue(), /^关于「/)
-const list = panel.getByLabel('需要确认的地方')
-assert(await list.evaluate((e) => e.scrollWidth <= e.clientWidth), '长句子不能把列表撑宽')
-await page.waitForTimeout(400)
-await page.screenshot({ path: join(data, 'edit.png') })
-await panel.getByRole('button', { name: '第 2 页' }).click()
-await page.waitForSelector('role=tab[name="原文"][selected]')
-await page.waitForFunction(() => { const p = document.querySelector('[data-page="2"]'); const r = p?.getBoundingClientRect(); return r && r.top < innerHeight * 0.6 && p.querySelector('canvas') }, null, { timeout: 15000 })
-await page.waitForTimeout(700)
-await page.screenshot({ path: join(data, 'page.png') })
+await panel.locator('textarea').waitFor()
+assert.equal(await page.getByText('需要你确认').count(), 0)
 assert.deepEqual(errors, [])
 await app.close()
 server.close()

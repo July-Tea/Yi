@@ -10,7 +10,6 @@ const jobs = [
   ['e2e-2', 'tests/e2e.mjs', { PART: '2' }],
   ...['1', '2', '3'].map((n) => [`reading-${n}`, 'tests/e2e-reading.mjs', { PART: n }]),
   ['chat', 'tests/e2e-chat.mjs'],
-  ['questions', 'tests/e2e-questions.mjs'],
   ['study', 'tests/e2e-study.mjs'],
   ['view', 'tests/e2e-view.mjs'],
   ...['1', '2'].map((n) => [`arrange-${n}`, 'tests/e2e-arrange.mjs', { PART: n }]),
@@ -24,13 +23,20 @@ const jobs = [
   ['errors', 'tests/e2e-errors.mjs'],
   ['review-steps', 'tests/e2e-review-steps.mjs'],
   ['model-test', 'tests/e2e-model-test.mjs'],
+  ['claude', 'tests/e2e-claude.mjs'],
+  ['review-figures', 'tests/e2e-review-figures.mjs'],
   ['pdf-resize', 'tests/e2e-pdf-resize.mjs'],
+  ['review-resume', 'tests/e2e-review-resume.mjs'],
+  ['live-draft', 'tests/e2e-live-draft.mjs'],
   ['smart-zoom', 'tests/e2e-smart-zoom.mjs'],
   ['export', 'tests/e2e-export.mjs'],
   ['pdf-location', 'tests/e2e-pdf-location.mjs'],
   ['pi-workflow', 'tests/e2e-pi-workflow.mjs'],
   ['resume', 'tests/e2e-resume.mjs'],
-  ['work', 'tests/e2e-work.mjs']
+  ['work', 'tests/e2e-work.mjs'],
+  ['scribe', 'tests/e2e-scribe.mjs'],
+  ['scribe-claude', 'tests/e2e-scribe.mjs', { ENGINE: 'claude' }],
+  ['scribe-many', 'tests/e2e-scribe-many.mjs']
 ]
 const wanted = process.argv.slice(2)
 const queue = jobs.filter(([name]) => !wanted.length || wanted.some((w) => name.includes(w)))
@@ -40,7 +46,7 @@ const parallel = Number(process.env.E2E_JOBS) || Math.max(2, Math.min(8, availab
 const run = ([name, file, env]) => new Promise((done) => {
   const t = performance.now()
   let out = ''
-  const child = spawn(process.execPath, [file], { env: { ...process.env, ...env } })
+  const child = spawn(process.execPath, [file], { env: { YI_CLAUDE_BIN: '/nonexistent/claude', ...process.env, ...env } })
   child.stdout.on('data', (d) => (out += d))
   child.stderr.on('data', (d) => (out += d))
   child.on('close', (code) => {

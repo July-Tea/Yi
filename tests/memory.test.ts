@@ -123,13 +123,13 @@ describe('复核疑问', () => {
     expect(r.questions.length).toBe(41)
     expect(new Set(r.questions.map((q) => q.where)).size).toBe(r.questions.length)
   })
-  it('跑失败的 Agent 不留疑问，做完的照留', async () => {
+  it('没做完的 Agent 记下的疑问也留着', async () => {
     const r = await reviewWithAgents(doc, opt(async (input) => {
       const part = input.editable.startsWith('part')
       await ask(input, part ? 'failed part' : 'final', '?')
       return { turns: 1, toolCalls: {}, ...(part ? { stopped: '模型接口出错：502' } : {}) }
     }))
-    expect(r.questions.map((q) => q.where)).toEqual(['final'])
+    expect(r.questions.map((q) => q.where)).toEqual(['failed part', 'final'])
   })
   it('合并：同一处去重，总数不封顶', () => {
     const q = (where: string) => ({ where, question: '?' })

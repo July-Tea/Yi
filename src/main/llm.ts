@@ -4,6 +4,7 @@ import { createHash } from 'node:crypto'
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { logger, ms } from './log'
+import { canRetry } from './reason'
 
 const log = logger('llm')
 
@@ -11,7 +12,13 @@ export interface ModelConf {
   baseUrl: string
   model: string
   apiKey: string
+  /** 清洗、翻译：Claude Code 的额度剩得不多时提醒用户 */
+  remind?: boolean
 }
+
+/** 接口地址写成这个，就是用本机的 Claude Code */
+export const CLAUDE = 'claude-code'
+export const isClaude = (c: ModelConf) => c.baseUrl === CLAUDE
 
 export type LlmErrorKind = 'length' | 'empty' | 'timeout' | 'http'
 
@@ -41,6 +48,8 @@ export interface LlmOptions {
   timeoutMs?: number
   /** 瞬时错误的重试间隔（测试里调小） */
   backoffMs?: number[]
+  /** 这些模型以前答过同样的问题，也直接用（中途换了模型，不用重来） */
+  also?: ModelConf[]
 }
 
 const sleep = (t: number, signal?: AbortSignal) =>
@@ -58,8 +67,23 @@ const transient = (e: unknown) => {
 
 export const configured = (c: Partial<ModelConf> | undefined): c is ModelConf => !!(c && c.apiKey && c.baseUrl && c.model)
 
+/** 用 Claude Code 答一次，包成和接口一样的回复 */
+async function viaClaude(conf: ModelConf, input: ChatInput, signal?: AbortSignal, timeoutMs = 300_000): Promise<OpenAI.ChatCompletion> {
+  const { askClaude } = await import('./claude/stream')
+  const timeout = AbortSignal.timeout(timeoutMs)
+  try {
+    const r = await askClaude(conf, input, signal ? AbortSignal.any([signal, timeout]) : timeout)
+    return { choices: [{ index: 0, finish_reason: r.stop, message: { role: 'assistant', content: r.text } }], usage: { prompt_tokens: r.input, completion_tokens: r.output, total_tokens: r.input + r.output } } as unknown as OpenAI.ChatCompletion
+  } catch (e) {
+    signal?.throwIfAborted()
+    // 没登录、额度用完，再试也没用
+    const reason = timeout.aborted ? '模型太久没有回应' : e instanceof Error ? e.message : String(e)
+    throw Object.assign(new Error(reason), { status: canRetry(reason) ? 503 : 401 })
+  }
+}
+
 export class Llm {
-  private client: OpenAI
+  private clients = new Map<string, OpenAI>()
   /** 接口拒绝过的可选参数，之后的请求不再带 */
   private dropped = new Set<string>()
   /** 最近一次成功回复实际用掉的输出 token（含思考）；接口没给就是 undefined */
@@ -68,13 +92,17 @@ export class Llm {
   constructor(
     readonly conf: ModelConf,
     private opt: LlmOptions = {}
-  ) {
-    this.client = new OpenAI({ apiKey: conf.apiKey, baseURL: conf.baseUrl, maxRetries: 0, timeout: opt.timeoutMs ?? 180_000 })
+  ) {}
+  private client({ apiKey, baseUrl }: ModelConf): OpenAI {
+    const key = baseUrl + '\0' + apiKey
+    let client = this.clients.get(key)
+    if (!client) this.clients.set(key, client = new OpenAI({ apiKey, baseURL: baseUrl, maxRetries: 0, timeout: this.opt.timeoutMs ?? 180_000 }))
+    return client
   }
 
-  private extra(): Record<string, unknown> {
+  private extra(conf: ModelConf): Record<string, unknown> {
     try {
-      if (new URL(this.conf.baseUrl).hostname === 'api.deepseek.com') return { thinking: { type: 'disabled' } }
+      if (new URL(conf.baseUrl).hostname === 'api.deepseek.com') return { thinking: { type: 'disabled' } }
     } catch {
       /* 非法地址交给请求报错 */
     }
@@ -82,21 +110,24 @@ export class Llm {
   }
 
   async chat(input: ChatInput): Promise<string> {
-    const { model, baseUrl } = this.conf
+    const conf = this.conf
+    const { model, baseUrl } = conf
     const { cacheDir, signal } = this.opt
     const maxTokens = input.maxTokens ?? 8000
-    const extra = this.extra()
+    const extra = this.extra(conf)
     const imageHashes = (input.images ?? []).map((i) => createHash('sha256').update(i).digest('hex').slice(0, 16))
-    const key = createHash('sha256').update(JSON.stringify([baseUrl, model, maxTokens, 0, extra, input.system, input.user, imageHashes])).digest('hex')
+    const keyOf = (c: ModelConf) => createHash('sha256').update(JSON.stringify([c.baseUrl, c.model, maxTokens, 0, this.extra(c), input.system, input.user, imageHashes])).digest('hex')
+    const key = keyOf(conf)
     let cachePath: string | undefined
     if (cacheDir) {
       cachePath = join(cacheDir, key + '.md')
       await mkdir(cacheDir, { recursive: true })
-      try {
-        const hit = await readFile(cachePath, 'utf8') // 复用已完成请求
+      for (const k of [key, ...(this.opt.also ?? []).map(keyOf)]) try {
+        const file = join(cacheDir, k + '.md')
+        const hit = await readFile(file, 'utf8') // 复用已完成请求
         // 用量也要还原：分块大小依赖它，断点续跑时才能切出同样的块、继续命中缓存
-        this.outputTokens = await readFile(cachePath.replace(/\.md$/, '.response.json'), 'utf8').then((t) => JSON.parse(t).usage?.completion_tokens, () => undefined)
-        log.debug(`缓存命中 ${key.slice(0, 8)}${input.tag ? ' ' + input.tag : ''}（${hit.length} 字符）`)
+        this.outputTokens = await readFile(file.replace(/\.md$/, '.response.json'), 'utf8').then((t) => JSON.parse(t).usage?.completion_tokens, () => undefined)
+        log.debug(`缓存命中 ${k.slice(0, 8)}${input.tag ? ' ' + input.tag : ''}（${hit.length} 字符）`)
         return hit
       } catch {
         /* 未命中 */
@@ -130,7 +161,7 @@ export class Llm {
     for (let attempt = 0; ; attempt++) {
       const t = performance.now()
       try {
-        response = await this.client.chat.completions.create(build(), { signal })
+        response = isClaude(conf) ? await viaClaude(conf, input, signal, this.opt.timeoutMs) : await this.client(conf).chat.completions.create(build(), { signal })
         log.info(`模型响应 ${ms(t)}ms ${input.tag ?? ''} finish=${response.choices[0]?.finish_reason} tokens=${response.usage?.prompt_tokens ?? '?'}+${response.usage?.completion_tokens ?? '?'} 输入${input.user.length}字符${input.images?.length ? ` 图${input.images.length}` : ''}`)
         break
       } catch (e) {

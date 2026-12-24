@@ -22,7 +22,7 @@ const data = mkdtempSync(join(tmpdir(), 'yi-pdf-resize-')), lib = join(data, 'li
 mkdirSync(folder, { recursive: true })
 writeFileSync(join(folder, '00_original.pdf'), makePdf(12))
 writeFileSync(join(folder, 'document.json'), JSON.stringify({ title: 'Resize probe', stage: 'ready' }))
-writeFileSync(join(folder, 'in.md'), '# Title\n\n' + Array.from({ length: 40 }, (_, i) => `Paragraph ${i} with a little text.`).join('\n\n') + '\n')
+writeFileSync(join(folder, 'in.md'), '# Title\n\n## Part one\n\n' + Array.from({ length: 40 }, (_, i) => `${i === 12 ? '## Part two\n\n' : ''}Paragraph ${i} with a little text.`).join('\n\n') + '\n')
 writeFileSync(join(data, '.env'), `LIBRARY_DIR="${lib}"\n`)
 
 const app = await launch(data)
@@ -100,6 +100,29 @@ try {
   await page.evaluate(() => { document.querySelector('[data-page]').closest('.overflow-auto').scrollTop = 0 }); await page.waitForTimeout(300)
   await during(agent)
   if (await page.evaluate(() => document.querySelector('[data-page]').closest('.overflow-auto').scrollTop) > 1) fails.push('开头被推走')
+  // 目录在右半边稿子的左侧：短横线、浮层、固定栏都不压 PDF，PDF 也不变宽窄；源码模式一样
+  const toc = page.locator('nav[aria-label="目录"]'), button = page.locator('button[aria-label="目录"]')
+  const edge = async () => { const b = await page.locator('#text').boundingBox(); return { left: b.x, right: b.x + b.width } }
+  const inside = async (box, name) => { const b = await box.boundingBox(), e = await edge(); if (b.x < e.left - 1 || b.x + b.width > e.right + 1) fails.push(name + '跑出稿子那一边') }
+  const width = (await read()).w
+  for (const kind of ['阅读版式', '源码']) {
+    if (kind === '源码') { await page.locator('button[aria-label="切换到源码模式"]').click(); await page.waitForTimeout(500) }
+    const rail = toc.locator('[aria-hidden]')
+    await rail.waitFor(); await inside(rail, kind + '短横线')
+    await rail.hover(); await page.waitForTimeout(400)
+    const entry = toc.getByRole('button', { name: 'Part two' })
+    await inside(entry, kind + '浮层')
+    await page.screenshot({ path: join(data, `toc-${kind}-浮层.png`) })
+    await page.mouse.move(300, 500); await entry.waitFor({ state: 'detached' })
+    await button.click(); await page.waitForTimeout(700)
+    await inside(toc, kind + '固定栏')
+    if (Math.abs((await toc.boundingBox()).x - (await edge()).left) > 2) fails.push(kind + '固定栏没贴着稿子左边')
+    if ((await read()).w !== width) fails.push(kind + '固定目录时 PDF 变了宽窄')
+    await entry.click(); await page.waitForTimeout(700)
+    if (!(await entry.getAttribute('aria-current'))) fails.push(kind + '点目录没跳过去')
+    await page.screenshot({ path: join(data, `toc-${kind}-固定.png`) })
+    await button.click(); await page.waitForTimeout(700)
+  }
   assert.deepEqual(fails, []); assert.deepEqual(errors, [])
   console.log('PDF 停在原处：通过', data)
 } catch (e) {

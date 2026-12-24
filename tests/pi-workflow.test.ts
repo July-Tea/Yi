@@ -78,7 +78,8 @@ async function reviewRun(fetch: ReturnType<typeof vi.fn>, goal = false) {
   await writeFile(join(cwd, 'part-01.md'), 'Paper')
   vi.stubGlobal('fetch', fetch)
   const root = join(cwd, '.pi-review')
-  const again = () => runReviewWorkflow({ conf, cwd, system: 'Review', prompt: 'Start', goal, readable: ['part-01.md'], editable: 'part-01.md', tools: [], maxTurns: 20, timeoutMs: 60_000, signal: new AbortController().signal }, root, '')
+  // 每次都从同一份原稿开始，和复核编排一样
+  const again = async () => (await writeFile(join(cwd, 'part-01.md'), 'Paper'), runReviewWorkflow({ conf, cwd, system: 'Review', prompt: 'Start', goal, readable: ['part-01.md'], editable: 'part-01.md', tools: [], maxTurns: 20, timeoutMs: 60_000, signal: new AbortController().signal }, root, ''))
   return { result: await again(), root, again }
 }
 const says = (content = 'Looks right') => vi.fn(async (_url: unknown, _init?: RequestInit) => response({ content }))
@@ -118,13 +119,40 @@ test('终审：一开始就有目标；启用了任务却没列计划，也能�
   expect(result.stopped).toBeUndefined()
 }, 15000)
 
-test('有目标却一直只说话才算卡住；没跑成的记录挪到 failed，不会被接着用', async () => {
+test('有目标却一直只说话：换人再试，还是没进展才停；副本留在原处，再来时换一段新对话', async () => {
   const fetch = says('Hmm')
-  const { result, root } = await reviewRun(fetch, true)
+  const { result, root, again } = await reviewRun(fetch, true)
   expect(result.stopped).toBe(STOP.stuck)
-  expect(fetch).toHaveBeenCalledTimes(5)
-  expect(await readdir(root)).toEqual(['failed'])
-  expect(await readdir(join(root, 'failed', 'part-01.md'))).toContain('session.sqlite')
+  expect(fetch).toHaveBeenCalledTimes(18)
+  const [kept] = await readdir(root)
+  expect(await readdir(join(root, kept))).toEqual(['part-01.md', 'stopped.sqlite'])
+  fetch.mockImplementationOnce(async () => toolCall('update_goal', { status: 'complete' }))
+  expect((await again()).stopped).toBeUndefined()
+}, 15000)
+
+test('回头再看几遍不算卡住；反复做同一件事先提醒，再换人，改好的都在', async () => {
+  const fetch = says('Done')
+  const look = async () => toolCall('read', { path: 'part-01.md' })
+  fetch.mockImplementationOnce(async () => toolCall('edit', { path: 'part-01.md', edits: [{ oldText: 'Paper', newText: 'Fixed paper' }] }))
+  for (let i = 0; i < 9; i++) fetch.mockImplementationOnce(look)
+  const { result, root } = await reviewRun(fetch)
+  expect(result.stopped).toBeUndefined()
+  const bodies = fetch.mock.calls.map((c) => String(c[1]!.body))
+  expect(bodies[3]).not.toContain('再做也是同样的结果')
+  expect(bodies[6]).toContain('再做也是同样的结果')
+  expect(bodies.at(-1)).toContain('你是接着做的')
+  expect(await readFile(join(root, '..', 'part-01.md'), 'utf8')).toBe('Fixed paper')
+}, 15000)
+
+test('密钥失效：对话也留在原处，换好了从断的地方接着做', async () => {
+  const fetch = says('Done')
+  fetch.mockImplementationOnce(async () => toolCall('edit', { path: 'part-01.md', edits: [{ oldText: 'Paper', newText: 'Fixed paper' }] }))
+  fetch.mockImplementationOnce(async () => new Response('{"error":{"message":"invalid api key"}}', { status: 401, headers: { 'content-type': 'application/json' } }))
+  const { result, again } = await reviewRun(fetch)
+  expect(result.stopped).toContain('401')
+  expect(fetch).toHaveBeenCalledTimes(2)
+  expect((await again()).stopped).toBeUndefined()
+  expect(String(fetch.mock.calls[2][1]!.body)).toContain('Fixed paper')
 }, 15000)
 
 test('接口一直不通：半成品留在原处，下次从断的地方接着做', async () => {

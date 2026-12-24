@@ -17,7 +17,7 @@ type Props = Omit<ComponentProps<typeof ChatPanel>, 'mode'> & { draftOf(side: Ma
 
 export function SidePanel({ onMark, onNote, onSource, draftOf, ...chat }: Props) {
   const tab = usePanelTab()
-  const { docId, questionCount = 0 } = chat
+  const { docId } = chat
   return (
     <aside className="bg-background flex h-full w-full min-w-0 flex-col" aria-label="右侧面板">
       <div className="flex h-10 shrink-0 items-center justify-between gap-1 border-b pr-2 pl-2 select-none">
@@ -26,7 +26,6 @@ export function SidePanel({ onMark, onNote, onSource, draftOf, ...chat }: Props)
             {([['ask', '研究'], ['edit', '修改'], ['marks', '批注']] as const).map(([value, label]) => (
               <TabsTrigger key={value} value={value} className="flex-none px-2 group-data-[orientation=horizontal]/tabs:after:-bottom-px group-data-[orientation=horizontal]/tabs:after:inset-x-2">
                 {label}
-                {value === 'edit' && questionCount > 0 && tab !== 'edit' && <span className="bg-signal absolute top-2.5 right-0.5 size-1.5 rounded-full" />}
               </TabsTrigger>
             ))}
           </TabsList>

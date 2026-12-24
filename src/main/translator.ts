@@ -15,6 +15,7 @@ import { preferencePrompt } from './memory'
 
 const jobs = new Map<string, AbortController>()
 const key = (id: string, file: string) => id + '/' + file
+export const translatingCount = () => new Set([...jobs.keys()].map((k) => k.slice(0, k.lastIndexOf('/')))).size
 export const isTranslating = (id: string) => [...jobs.keys()].some((k) => k.startsWith(id + '/')) || queue.some((q) => q.id === id)
 
 /** 批量翻译的队列：同时只翻 DOC_LANES 篇（每篇内部本来就有 3 路并发），其余排队。 */

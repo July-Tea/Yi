@@ -3,7 +3,8 @@ import { app, BrowserWindow, dialog, ipcMain, nativeTheme, net, protocol, shell 
 import { readFile, readdir } from 'node:fs/promises'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
-import type { ModelCheck, ChatEvent, ChatMode, ChatRequest, ConvertEvent, ExportKind, LibraryState, MarkEvent, MarkerEvent, Settings, StoredChatMessage, TranslateEvent, ReviewQuestion } from '@shared/types'
+import type { ScribeEvent } from '@shared/scribe'
+import type { ModelCheck, ChatEvent, ChatMode, ChatRequest, ConvertEvent, ExportKind, LibraryState, MarkEvent, MarkerEvent, Settings, StoredChatMessage, TranslateEvent } from '@shared/types'
 import * as convert from './convert'
 import * as translator from './translator'
 import { changeMarks, listMarks, noteVersions, readNotes, writeNotes } from './marks'
@@ -14,6 +15,7 @@ import type { LibraryQuery } from '@shared/library-search'
 import { defaultName, exportAll, exportText, exportTo } from './export'
 import { absolutePaths } from '@shared/export'
 import { atomicWrite, createFolder, docPath, importMarkdownFile, libraryDir, listDocs, moveDoc, moveFolder, removeFolder, renameDoc, renameFolder, trashDoc } from './library'
+import { claudeStatus, onUsage } from './claude/cli'
 import { appVersion, getSettings, markerHome, setSettings } from './settings'
 import { cancelInstall, installMarker, killAll as killMarker, markerStatus, uninstallMarker } from './marker'
 import { logPath, logger, ms, summarize } from './log'
@@ -116,6 +118,18 @@ async function chatInterrupted(): Promise<boolean> {
   return found.includes(true)
 }
 
+// 转录 Agent 同样很重，用到才加载
+let scribe: typeof import('./scribe') | null = null
+const translateNew = (id: string, file: string) => void translator.start(id, file, emitTranslate).catch((e) => log.warn(`自动翻译未启动 ${id}: ${e instanceof Error ? e.message : e}`))
+const loadScribe = async () => {
+  if (!scribe) { scribe = await import('./scribe'); scribe.onReady(translateNew) }
+  return scribe
+}
+const emitScribe = (event: ScribeEvent) => BrowserWindow.getAllWindows().forEach((w) => w.webContents.send('scribe:event', event))
+const withScribing = (list: LibraryState): LibraryState => (scribe
+  ? { ...list, docs: list.docs.map((d) => (d.stage === 'scribe' ? { ...d, scribing: scribe!.stateOf(d.id) } : d)) }
+  : list)
+
 const chatDeps = {
   busy: (id: string) => convert.isActive(id) || translator.isTranslating(id),
   emit: (event: ChatEvent) => BrowserWindow.getAllWindows().forEach((w) => w.webContents.send('chat:event', event)),
@@ -130,7 +144,7 @@ function handle(channel: string, fn: (event: Electron.IpcMainInvokeEvent, ...arg
   ipcMain.handle(channel, async (event, ...args) => {
     const t = performance.now()
     // 设置、对话、偏好、批注、笔记与查找词不进日志
-    const privateChannel = /^(?:chat|memory|locationOcr|search|marks|notes|figures):/.test(channel)
+    const privateChannel = /^(?:chat|memory|locationOcr|search|marks|notes|figures|scribe):/.test(channel)
     const shown = channel === 'settings:set' || channel === 'settings:test' || privateChannel ? `<${channel}>` : summarize(args)
     try {
       const result = await fn(event, ...args)
@@ -184,8 +198,6 @@ function registerIpc() {
   handle('chat:endWork', async (_e, id: string) => (await loadChat()).endWork(id, chatDeps))
   handle('chat:reset', async (_e, id: string, mode?: ChatMode) => (await loadChat()).reset(id, mode))
   handle('chat:dropCaptures', async (_e, id: string, files: string[]) => (await loadChat()).dropCaptures(id, files))
-  handle('chat:questions', (_e, id: string) => convert.readQuestions(id))
-  handle('chat:keepQuestions', (_e, id: string, list: ReviewQuestion[]) => convert.keepQuestions(id, list))
   handle('chat:history', async (_e, id: string, mode?: ChatMode) => (await loadChat()).history(id, mode))
   handle('chat:save', async (_e, id: string, messages: StoredChatMessage[], mode?: ChatMode) => (await loadChat()).saveHistory(id, messages, mode))
   handle('chat:adopt', async (_e, id: string, before: string, after: string) => (await loadChat()).adopt(id, before, after))
@@ -208,7 +220,10 @@ function registerIpc() {
   handle('memory:update', (_e, id: string, patch: { text?: string; enabled?: boolean }) => editPreference(id, patch))
   handle('memory:remove', (_e, id: string) => deletePreference(id))
   handle('settings:get', () => getSettings())
-  handle('settings:set', (_e, value: Settings) => setSettings(value))
+  handle('settings:set', async (_e, value: Settings) => { await setSettings(value); await scribe?.settingsChanged(emitScribe) })
+  handle('settings:busy', async () => convert.activeCount() + translator.translatingCount() + (scribe?.activeCount() ?? 0))
+  onUsage((usage) => BrowserWindow.getAllWindows().forEach((w) => w.webContents.send('claude:usage', usage)))
+  handle('settings:claude', (_e, force?: boolean) => claudeStatus(force))
   // 要用到 Agent 那一套，点了测试才载入
   handle('settings:test', async (_e, run: string, value: Settings, check: ModelCheck) => (await import('./model-test')).testModel(run, value, check))
   handle('settings:stopTest', async (_e, run: string) => (await import('./model-test')).stopModelTest(run))
@@ -243,7 +258,7 @@ function registerIpc() {
     firstList = null
     const list = await early
     // 有没做完的转换或复核时状态马上会变，重新读
-    return list && !list.docs.some((d) => d.stage === 'failed' || d.reviewIncomplete) ? list : listDocs(convert.isActive, translator.isTranslating)
+    return withScribing(list && !list.docs.some((d) => d.stage === 'failed' || d.reviewIncomplete) ? list : await listDocs(convert.isActive, translator.isTranslating))
   })
   handle('library:read', async (_e, id: string, file: string) => readFile(await docPath(id, file), 'utf8'))
   handle('library:readPdf', async (_e, id: string) => readFile(await docPath(id, '00_original.pdf')))
@@ -256,13 +271,32 @@ function registerIpc() {
   handle('library:removeFolder', (_e, id: string) => removeFolder(id))
   handle('library:moveDoc', (_e, id: string | string[], folder: string | null, order?: string[]) => moveDoc(id, folder, order))
   handle('library:rename', (_e, id: string, title: string) => renameDoc(id, title))
-  handle('library:remove', async (_e, id: string) => { cancelLocationOcr(id); translator.cancelDoc(id, emitTranslate); await chat?.dispose(id); await convert.cancel(id); await trashDoc(id) }) // 在翻译或排队的先停掉，免得往已删的文件夹里写
+  handle('library:remove', async (_e, id: string) => { cancelLocationOcr(id); translator.cancelDoc(id, emitTranslate); await chat?.dispose(id); await scribe?.dispose(id); await convert.cancel(id); await trashDoc(id) }) // 在翻译或排队的先停掉，免得往已删的文件夹里写
   handle('library:path', (_e, id: string) => docPath(id))
   handle('library:reveal', async (_e, id: string) => shell.showItemInFolder(await docPath(id)))
   handle('library:importMarkdown', async () => {
     const r = await dialog.showOpenDialog({ properties: ['openFile'], filters: [{ name: 'Markdown', extensions: ['md', 'markdown'] }] })
     return r.canceled ? null : importMarkdownFile(r.filePaths[0])
   })
+
+  handle('scribe:create', async (_e, paths: string[]) => (await loadScribe()).create(paths))
+  handle('scribe:again', async (_e, id: string) => {
+    if (chat?.isActive(id)) throw new Error('这篇文档正在处理对话请求')
+    if (convert.isActive(id)) throw new Error('这篇文档正在转换')
+    translator.cancelDoc(id, emitTranslate) // 稿子要换，译到一半的先停
+    await (await loadScribe()).again(id)
+  })
+  handle('scribe:keep', async (_e, id: string) => (await loadScribe()).keep(id))
+  handle('scribe:get', async (_e, id: string) => (await loadScribe()).get(id))
+  handle('scribe:defaults', async () => (await loadScribe()).defaults())
+  handle('scribe:edit', async (_e, id: string, goal: string, rules: string) => (await loadScribe()).edit(id, goal, rules))
+  handle('scribe:start', async (_e, id: string, goal: string, rules: string) => (await loadScribe()).start(id, goal, rules, emitScribe))
+  handle('scribe:resume', async (_e, id: string, note: string) => (await loadScribe()).resume(id, note, emitScribe))
+  handle('scribe:tell', async (_e, id: string, text: string) => (await loadScribe()).tell(id, text, emitScribe))
+  handle('scribe:stop', (_e, id: string) => scribe?.stop(id))
+  handle('scribe:reset', async (_e, id: string) => (await loadScribe()).reset(id, emitScribe))
+  handle('scribe:answer', (_e, id: string, allow: boolean) => scribe?.answer(id, allow === true))
+  handle('scribe:draft', async (_e, id: string) => (await loadScribe()).draft(id))
 
   handle('convert:pickPdfs', async () => {
     const r = await dialog.showOpenDialog({ properties: ['openFile', 'multiSelections'], filters: [{ name: 'PDF', extensions: ['pdf'] }] })
@@ -273,11 +307,12 @@ function registerIpc() {
   handle('convert:start', (_e, pdf: string) => convert.start(pdf, emit))
   handle('convert:retry', (_e, id: string) => convert.retry(id, emit))
   handle('convert:cancel', (_e, id: string) => convert.cancel(id))
-  handle('convert:review', (_e, id: string) => {
+  handle('convert:review', (_e, id: string, fresh?: boolean) => {
     if (chat?.isActive(id)) throw new Error('这篇文档正在处理对话请求')
-    return convert.review(id, emit)
+    return convert.review(id, emit, fresh === true)
   })
   handle('convert:dismissReview', (_e, id: string) => convert.dismissReview(id))
+  handle('convert:draft', (_e, id: string) => convert.draftNow(id))
   handle('convert:progress', () => [...convertProgress.values()])
 
   // 本机 Marker：状态、一键安装、卸载。安装的输出实时推给设置页。
@@ -299,6 +334,7 @@ function registerIpc() {
 process.on('exit', (code) => log.info(`进程退出 code=${code}`))
 app.on('before-quit', () => {
   log.info('应用即将退出')
+  scribe?.stopAll()
   killMarker() // 退出时不留下还在跑的 Marker
 })
 app.on('child-process-gone', (_e, d) => log.error(`子进程异常：${d.type} ${d.reason} exitCode=${d.exitCode}`))
@@ -318,7 +354,7 @@ app.whenReady().then(() => {
   if (!app.isPackaged && !hidden) app.dock?.setIcon(join(__dirname, '../../build/icon.png'))
   registerIpc()
   // 「自动翻译」打开时，转换完成后接着翻译（默认关闭）。
-  convert.onReady((id, file) => void translator.start(id, file, emitTranslate).catch((e) => log.warn(`自动翻译未启动 ${id}: ${e instanceof Error ? e.message : e}`)))
+  convert.onReady(translateNew)
   // 先开窗口，页面加载与下面的日志并行；启动信息不挡界面
   const recovering = convert.recover(emit).catch(() => log.warn('恢复复核失败'))
   chatRecovery = recovering.then(chatInterrupted).then(async (left) => { if (left) await (await loadChat()).recover(chatDeps) }).catch(() => log.warn('恢复对话任务失败'))

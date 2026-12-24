@@ -56,6 +56,12 @@ try {
   assert.deepEqual((await page.locator('[data-step] > :first-child').allTextContents()).map((t) => t.replace(/复查 |\d.*/g, '')), ['逐页对照', '重录表格', '核对表格', '终审'])
   await page.waitForTimeout(300); await shot('final')
 
+  // ── 改过的页先由几个 Agent 同时复查，终审等着 ──
+  await review([...before, { stage: 'final', name: '终审', doing: '等复查做完', waiting: true }, { stage: 'final', name: '复查第 8–18 页', doing: '对照第 11 页（2/4）', page: 11 }, { stage: 'final', name: '复查第 25–42 页', doing: '对照第 25 页（1/3）', page: 25 }], { ...seen, rechecked: [8, 11, 25] })
+  await heading('正在复查改过的页')
+  await page.getByText('2 个 Agent 同时在看，共 7 页，看了 3 页').waitFor(); await shot('looks')
+  await review([...before, { stage: 'final', name: '终审', doing: '对照第 17 页（3/7）', page: 17 }], { ...seen, rechecked: [8, 11, 17] })
+
   // ── 接口断了在重试：直说，计数不动 ──
   await review([...before, { stage: 'final', name: '终审', doing: '连接断了，15 秒后接着做（第 2/5 次重试）', page: 17, retrying: true }], { ...seen, rechecked: [8, 11, 17] })
   await page.locator('header').getByText('连接断了，15 秒后接着做（第 2/5 次重试）').waitFor(); await shot('retry')
@@ -72,14 +78,14 @@ try {
   await shot('hover')
   await page.evaluate(() => window.__stop.abort())
   await page.mouse.move(5, 400)
-  await page.getByRole('button', { name: /终审/ }).click(); await page.getByText('有拿不准的地方，等待复查').waitFor(); await shot('final-open')
+  await page.getByRole('button', { name: /终审/ }).click(); await page.getByText('等待复查（起因：有拿不准的地方）').waitFor(); await shot('final-open')
   await page.emulateMedia({ colorScheme: 'dark' }); await page.waitForTimeout(600); await shot('dark'); await page.emulateMedia({ colorScheme: 'light' })
 
   // ── 先读现在的稿子：能看不能改，进度还在走 ──
   await page.getByRole('button', { name: '先读现在的稿子' }).click()
   await page.locator('[data-draft]').getByText('The draft as it was before the review.').waitFor()
   await review([...before, { stage: 'final', name: '终审', doing: '对照第 18 页（4/7）', page: 18 }], { ...seen, rechecked: [8, 11, 17, 18] })
-  await page.getByText('终审正在复查第 18 页。这是复核前的稿子').waitFor(); await shot('draft')
+  await page.getByText('终审正在复查第 18 页。改好的地方会自动出现').waitFor(); await shot('draft')
   await page.getByRole('button', { name: '回到进度' }).click()
   await heading('终审正在复查第 18 页')
 

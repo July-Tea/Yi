@@ -69,10 +69,12 @@ const CARD = {
 /** 让它打开一张卡片；返回到这一步为止的对话 */
 async function openCard(conf: ModelConf, signal: AbortSignal) {
   const id = `card-${fourDigits()}`
+  const stream = streamFor(conf)
+  signal.addEventListener('abort', () => stream.close(), { once: true })
   const messages: Message[] = [{ role: 'user', content: `用 open_card 打开卡片 ${id}，再告诉我卡片上写的四位数字。`, timestamp: Date.now() }]
   const turn = async (): Promise<AssistantMessage> => {
     const context = normalizeContext({ systemPrompt: '你要用工具完成用户的请求。', messages, tools: [CARD] } as unknown as Context)
-    const reply = await streamFor(conf)(modelOf(conf), context, { signal }).result()
+    const reply = await stream(modelOf(conf), context, { signal }).result()
     if (reply.stopReason === 'error' || reply.stopReason === 'aborted') throw new Error(reply.errorMessage || '回复中断了')
     messages.push(reply)
     return reply
@@ -80,7 +82,7 @@ async function openCard(conf: ModelConf, signal: AbortSignal) {
   const call = (await turn()).content.find((c) => c.type === 'toolCall')
   if (!call) throw new Unfit('模型没有调用工具，只回了文字。')
   if (call.name !== CARD.name || call.arguments?.id !== id) throw new Unfit('模型调用了工具，但参数填错了。')
-  return { messages, turn, call }
+  return { messages, turn, call, close: () => stream.close() }
 }
 
 const JOBS: Record<ModelCheck, Job> = {
@@ -90,12 +92,13 @@ const JOBS: Record<ModelCheck, Job> = {
     const reply = await ask(conf, signal, '只回答图片里的数字。', '图片里写着哪四位数字？', [`data:image/png;base64,${digitsPng(code)}`])
     if (!reads(reply, code)) throw new Unfit(`图里写的是 ${code}，模型答的是「${short(reply)}」。`)
   },
-  tool: async (conf, signal) => { await openCard(conf, signal) },
+  tool: async (conf, signal) => { (await openCard(conf, signal)).close() },
   toolImage: async (conf, signal) => {
-    const { messages, turn, call } = await openCard(conf, signal)
+    const { messages, turn, call, close } = await openCard(conf, signal)
     const code = fourDigits()
     messages.push({ role: 'toolResult', toolCallId: call.id, toolName: call.name, content: [{ type: 'image', data: digitsPng(code), mimeType: 'image/png' }], isError: false, timestamp: Date.now() })
     const reply = (await turn()).content.map((c) => (c.type === 'text' ? c.text : '')).join('')
+    close()
     if (!reads(reply, code)) throw new Unfit(`工具给的图里写的是 ${code}，模型答的是「${short(reply) || '（没有文字）'}」。`)
   },
   translate: async (conf, signal, settings) => {

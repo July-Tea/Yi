@@ -134,7 +134,7 @@ export function PreferenceSettings() {
       <section className="grid min-w-0 gap-2">
         <div className="px-1">
           <label htmlFor={draftId} className="text-sm font-medium">新增偏好</label>
-          <p className="text-muted-foreground mt-0.5 text-xs">写下你的处理习惯，之后的整理、复核、翻译和对话都会照做。</p>
+          <p className="text-muted-foreground mt-0.5 text-xs">写下你的处理习惯，之后的转录、翻译和对话都会照做。</p>
         </div>
         <form className="bg-card focus-within:border-ring focus-within:ring-ring/30 min-w-0 rounded-xl border focus-within:ring-2" onSubmit={(e) => { e.preventDefault(); void add() }}>
           <textarea

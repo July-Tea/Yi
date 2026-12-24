@@ -1,5 +1,6 @@
 import { useReading } from '@/lib/reading'
 import { usePdfLocation } from '@/hooks/use-pdf-location'
+import { useLocationNotice } from '@/hooks/use-location-notice'
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { EditorView } from '@codemirror/view'
 import { createPortal, flushSync } from 'react-dom'
@@ -23,7 +24,7 @@ import { HoverPreview } from '@/components/hover-preview'
 import { Lightbox } from '@/components/lightbox'
 import { Outline, OutlineButton, usePinned } from '@/components/outline'
 import { usePairs } from '@/hooks/use-pairs'
-import type { DocRecord, ReviewQuestion } from '@shared/types'
+import type { DocRecord } from '@shared/types'
 import { cn } from '@/lib/utils'
 import { useDefaultLayout } from 'react-resizable-panels'
 import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from '@/components/ui/resizable'
@@ -85,14 +86,14 @@ function lineRow(blocks: string[], text: string, at: number): number {
   return Math.max(0, blocks.length - 1)
 }
 
-export function DocumentView({ doc, notes, chat, chatSlot, onOpenChat, onQuestions, onLocationSettings, ocrReady, search, target, onArrived }: {
+export function DocumentView({ doc, notes, chat, chatSlot, onOpenChat, onLocationSettings, ocrReady, search, target, onArrived }: {
   /** 笔记页开着时才有；slot 是它在 App 里的位置 */
   notes: (Pick<NotePageProps, 'full' | 'auto' | 'onFull'> & { slot: HTMLElement; /** 笔记铺满时要看论文：先让出来 */ onReveal(): void }) | null
   /** 侧边栏正在查找的词 */
   search: LibraryQuery | null
   target: SearchTarget | null
   onArrived(): void
-  onOpenChat(): void; doc: DocRecord; chat: boolean; chatSlot: HTMLElement | null; onQuestions(n: number): void; onLocationSettings(): void; ocrReady: number }) {
+  onOpenChat(): void; doc: DocRecord; chat: boolean; chatSlot: HTMLElement | null; onLocationSettings(): void; ocrReady: number }) {
   const [file, setFile] = useState(doc.primary ?? '')
   const [text, setText] = useState<string | null>(null)
   const [pickedMode, setMode] = useState<Mode>(() => {
@@ -123,6 +124,7 @@ export function DocumentView({ doc, notes, chat, chatSlot, onOpenChat, onQuestio
   // 目录是否固定在左侧（不固定时悬停左缘展开）
   const body = useRef<HTMLDivElement>(null)
   const toc = usePinned('toc', 'yi.outline', body)
+  const textPane = useRef<HTMLDivElement>(null) // 原文页右半边的稿子：目录跟着它，不压在 PDF 上
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       // 按住 ⌥ 时 e.key 是别的字符，看物理键位
@@ -182,24 +184,6 @@ export function DocumentView({ doc, notes, chat, chatSlot, onOpenChat, onQuestio
     if (mode !== 'source') showPdf(null)
     if (mode !== 'source' && mode !== 'edit') showText(null)
   }, [mode, showPdf, showText])
-  /** 跳到稿子里需要确认的那一处；预览和翻译页改不了原稿，换到编辑页。 */
-  const locateQuestion = (q: ReviewQuestion) => {
-    const row = splitParagraphs(text ?? '').findIndex((p) => p.includes(q.where))
-    if (row < 0) { toast.info('这一处已经改动过，找不到原来的位置'); return }
-    if (mode !== 'source') go.current('edit', true)
-    showText({ row, screenY: window.innerHeight * 0.35 })
-  }
-  const openPage = (q: ReviewQuestion) => {
-    const screenY = window.innerHeight * 0.35
-    const row = splitParagraphs(text ?? '').findIndex((p) => p.includes(q.where))
-    go.current('source', true)
-    showPdf({ page: q.page!, rect: q.rect ?? { x: 0, y: 0, w: 1, h: 0.02 }, screenY })
-    if (row >= 0) showText({ row, screenY })
-  }
-  const followQuestion = (q: ReviewQuestion) => {
-    if (mode === 'source' && doc.hasPdf && q.page) openPage(q)
-    else if (mode === 'edit' || mode === 'source') locateQuestion(q)
-  }
   useCopyPaths(doc.id)
   // ── 批注、出处 ──
   const marks = useMarks(doc.id)
@@ -250,36 +234,7 @@ export function DocumentView({ doc, notes, chat, chatSlot, onOpenChat, onQuestio
     if (!id && href.startsWith('#')) return openSource(link.textContent ?? '')
     if (id) void window.yi.marks.list(doc.id).then((all) => { const mark = all.find((m) => m.id === id); if (mark) openMark(mark); else toast.info('这条批注已经删掉了') })
   }
-  const lastOcrReady = useRef(ocrReady)
-  useEffect(() => {
-    if (lastOcrReady.current === ocrReady) return
-    lastOcrReady.current = ocrReady
-    if (location.notice?.kind === 'settings') location.retry()
-  }, [ocrReady])
-  const locationToast = 'pdf-location-' + doc.id
-  useEffect(() => () => { toast.dismiss(locationToast) }, [locationToast])
-  useEffect(() => {
-    const notice = mode === 'source' && clickLocation ? location.notice : null
-    if (!notice) { toast.dismiss(locationToast); return }
-    const options = { id: locationToast }
-    if (notice.kind === 'working') {
-      toast.info(notice.message, { ...options, duration: Infinity, action: undefined, cancel: { label: '取消', onClick: location.dismiss } })
-    } else if (notice.kind === 'settings' || notice.kind === 'ocr' || notice.kind === 'retry') {
-      const settings = notice.kind === 'settings'
-      const retry = notice.kind === 'retry'
-      toast.info(notice.message, {
-        ...options, duration: Infinity,
-        action: { label: settings ? '打开阅读设置' : retry ? '重试' : '识别并定位', onClick: (event) => {
-          event.preventDefault()
-          if (settings) onLocationSettings()
-          else location.retry()
-        } },
-        cancel: { label: retry ? '关闭' : '以后再说', onClick: retry ? location.dismiss : location.later }
-      })
-    } else {
-      toast.info(notice.message, { ...options, duration: 3000, action: undefined, cancel: undefined })
-    }
-  }, [location.notice, locationToast, mode, clickLocation])
+  useLocationNotice(doc.id, location, mode === 'source' && clickLocation, ocrReady, onLocationSettings)
   useEffect(zoom.reset, [mode, zoom.reset]) // 换页从原大小看起
   // 预览页可切到译文；还没译到的段落照原文显示
   const [wantTranslated, setWantTranslated] = useState(() => localStorage.getItem('yi.previewTranslated') === 'true')
@@ -669,6 +624,8 @@ export function DocumentView({ doc, notes, chat, chatSlot, onOpenChat, onQuestio
     </div>
   )
 
+  const outline = text !== null && <Outline key={rawSource ? 'raw-source' : mode} root={mode === 'source' ? textPane : content} pinned={toc.mounted} source={rawSource ? text : undefined} />
+
   return (
     <div className="flex h-full flex-col">
       <div className="@container flex h-10 shrink-0 items-center gap-3 border-b pr-2 pl-4 select-none">
@@ -704,7 +661,7 @@ export function DocumentView({ doc, notes, chat, chatSlot, onOpenChat, onQuestio
         </div>
       </div>
       <div ref={body} className="relative flex min-h-0 flex-1 overflow-clip">
-      {text !== null && <Outline key={rawSource ? 'raw-source' : mode} root={content} pinned={toc.mounted} source={rawSource ? text : undefined} />}
+      {mode !== 'source' && outline}
       <div data-doc-body="" className="relative min-h-0 min-w-0 flex-1">
         {find && (
           <FindBar
@@ -739,7 +696,12 @@ export function DocumentView({ doc, notes, chat, chatSlot, onOpenChat, onQuestio
             </ResizablePanel>
             <ResizableHandle withHandle />
             <ResizablePanel id="text" defaultSize="50%" minSize="25%">
-              {sourceMode ? <div className="h-full overflow-auto">{editor}</div> : <RowEditor actions={rowActions} place={find ? null : arrival?.place} inline onLocation={clickLocation ? location.fromText : undefined} destination={location.toText} docId={doc.id} text={text} onChange={onChange} linked={linked} history={history.current} reveal={reveal} />}
+              <div className="@container relative flex h-full overflow-clip">
+                {outline}
+                <div ref={textPane} className="min-h-0 min-w-0 flex-1">
+                  {sourceMode ? <div className="h-full overflow-auto">{editor}</div> : <RowEditor actions={rowActions} place={find ? null : arrival?.place} inline onLocation={clickLocation ? location.fromText : undefined} destination={location.toText} docId={doc.id} text={text} onChange={onChange} linked={linked} history={history.current} reveal={reveal} />}
+                </div>
+              </div>
             </ResizablePanel>
           </ResizablePanelGroup>
         ) : mode === 'edit' ? (
@@ -751,7 +713,7 @@ export function DocumentView({ doc, notes, chat, chatSlot, onOpenChat, onQuestio
         </TextMenu>
       </div>
         {/* 面板在 App 里右侧独立的一栏；翻译页改的是译文，不开对话 */}
-        {chat && chatSlot && createPortal(<Suspense fallback={null}><SidePanel onNote={takeNote} onMark={(m) => openMark(m, true)} onSource={openSource} onLink={followLink} quote={quote} onQuoted={() => setQuote(null)} docId={doc.id} file={file} text={text} translated={reading} draftOf={draftOf} inputPlaceholder={mode === 'pair' ? '询问或修改原稿…' : undefined} questionCount={doc.reviewQuestions} onLocate={locateQuestion} onFollow={followQuestion} onPage={doc.hasPdf ? openPage : undefined} onQuestions={onQuestions} onApply={applyProposal} /></Suspense>, chatSlot)}
+        {chat && chatSlot && createPortal(<Suspense fallback={null}><SidePanel onNote={takeNote} onMark={(m) => openMark(m, true)} onSource={openSource} onLink={followLink} quote={quote} onQuoted={() => setQuote(null)} docId={doc.id} file={file} text={text} translated={reading} draftOf={draftOf} inputPlaceholder={mode === 'pair' ? '询问或修改原稿…' : undefined} hasPdf={doc.hasPdf} onApply={applyProposal} /></Suspense>, chatSlot)}
         {/* 笔记是和论文并排的一页，同样放到 App 里自己的那一栏 */}
         {notes && createPortal(<Suspense fallback={null}><NotePage docId={doc.id} title={doc.title} file={file} text={text} translated={reading} {...notes} onLink={(a) => { notes.onReveal(); followLink(a) }} onTrouble={() => { setPanelTab('ask'); onOpenChat() }} /></Suspense>, notes.slot)}
       </div>

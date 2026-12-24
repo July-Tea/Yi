@@ -1,53 +1,29 @@
-import { useEffect, useMemo, useState, type CSSProperties, type ReactNode } from 'react'
+import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import { useTheme } from 'next-themes'
 import { toast } from 'sonner'
 import { BookOpen, Check, Info, Sparkles, SlidersHorizontal, Waypoints, X } from 'lucide-react'
 import type { AppInfo, Settings } from '@shared/types'
+import { OcrSettings } from '@/components/ocr-settings'
 import { ReadingSettings } from '@/components/reading-settings'
 import { PreferenceSettings } from '@/components/preference-settings'
+import { ModelSource } from '@/components/claude-settings'
 import { ModelTest } from '@/components/model-test'
-import { ExtractSettings } from '@/components/marker-settings'
+import { Group, Row } from '@/components/settings-row'
 import logo from '../../../../logo/logo.svg'
+import { useClaude } from '@/lib/claude'
 import { cn } from '@/lib/utils'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogTitle, DialogClose } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
-import { Label } from '@/components/ui/label'
 import { ScrollArea } from '@/components/ui/scroll-area'
 import { Switch } from '@/components/ui/switch'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 
 type Section = 'general' | 'reading' | 'services' | 'memory' | 'about'
+/** 改了这些就是换了模型 */
+const MODEL_KEYS = ['agentClaude', 'workerClaude', 'agentBaseUrl', 'agentModel', 'agentKey', 'baseUrl', 'model', 'apiKey'] as const
 const languages = ['简体中文', '繁體中文', 'English', '日本語', '한국어', 'Français', 'Deutsch', 'Español']
-
-/* ── 版式：分组列表。组标题在上，组内每行「说明在左，控件在右」，行与行之间一条细线 ── */
-
-function Group({ title, note, children }: { title?: string; note?: string; children: ReactNode }) {
-  return (
-    <section className="grid gap-2">
-      {title && (
-        <div className="px-1">
-          <h4 className="text-sm font-medium">{title}</h4>
-          {note && <p className="text-muted-foreground mt-0.5 text-xs">{note}</p>}
-        </div>
-      )}
-      <div className="bg-card divide-y overflow-hidden rounded-xl border">{children}</div>
-    </section>
-  )
-}
-
-function Row({ label, hint, htmlFor, children, className }: { label: string; hint?: string; htmlFor?: string; children: ReactNode; className?: string }) {
-  return (
-    <div className={cn('flex min-h-14 items-center justify-between gap-6 px-4 py-3', className)}>
-      <div className="min-w-0">
-        <Label htmlFor={htmlFor} className="text-sm font-normal">{label}</Label>
-        {hint && <p className="text-muted-foreground mt-0.5 text-xs leading-relaxed">{hint}</p>}
-      </div>
-      <div className="flex shrink-0 items-center gap-2">{children}</div>
-    </div>
-  )
-}
 
 /* ── 主题选择：三张迷你窗口缩略图，直接看到会变成什么样 ── */
 
@@ -129,7 +105,9 @@ export function SettingsDialog({ open, onOpenChange, locationRequest, onOcrReady
   const [info, setInfo] = useState<AppInfo | null>(null)
   const [section, setSection] = useState<Section>('general')
   const { theme, setTheme } = useTheme()
-  useEffect(() => { if (locationRequest) setSection('reading') }, [locationRequest])
+  const claude = useClaude(open && section === 'services')
+  const seenRequest = useRef(0)
+  useEffect(() => { if (locationRequest) setSection('services') }, [locationRequest])
 
   useEffect(() => {
     if (!open) return
@@ -140,10 +118,10 @@ export function SettingsDialog({ open, onOpenChange, locationRequest, onOcrReady
   if (!value) return null
 
   const set = <K extends keyof Settings>(k: K, v: Settings[K]) => setValue({ ...value, [k]: v })
-  const text = (k: 'pipelineId' | 'baseUrl' | 'model' | 'agentBaseUrl' | 'agentModel', placeholder?: string) => (
+  const text = (k: 'baseUrl' | 'model' | 'agentBaseUrl' | 'agentModel', placeholder?: string) => (
     <Input className="h-8 w-72" value={value[k]} placeholder={placeholder} onChange={(e) => set(k, e.target.value)} />
   )
-  const secret = (k: 'datalabKey' | 'apiKey' | 'agentKey', id: string, placeholder = '未设置') => (
+  const secret = (k: 'apiKey' | 'agentKey', id: string, placeholder = '未设置') => (
     <Input id={id} className="h-8 w-72" type="password" autoComplete="off" placeholder={placeholder} value={value[k]} onChange={(e) => set(k, e.target.value)} />
   )
   const copyDiagnostics = async () => {
@@ -152,8 +130,10 @@ export function SettingsDialog({ open, onOpenChange, locationRequest, onOcrReady
     toast.success('已复制诊断信息')
   }
   const save = async () => {
+    const changed = MODEL_KEYS.some((k) => value[k] !== (JSON.parse(initial) as Settings)[k])
+    const busy = changed ? await window.yi.settings.busy().catch(() => 0) : 0
     await window.yi.settings.set(value)
-    toast.success('设置已保存')
+    toast.success('设置已保存', busy ? { description: `正在处理的 ${busy} 篇仍用原来的模型做完，之后开始的用新模型。` } : undefined)
     onOpenChange(false)
   }
 
@@ -210,26 +190,15 @@ export function SettingsDialog({ open, onOpenChange, locationRequest, onOcrReady
                         </Select>
                       </Row>
                     </Group>
-                    <Group title="转换" note="导入 PDF 后的自动处理。">
-                      <Row label="Agent 复核" hint="清洗后由几个 Agent 对着 PDF 页面并行核对：补回遗漏、接上断段、整理文首、标题和脚注。会多花一些时间和额度。">
-                        <Switch checked={value.agentReview} onCheckedChange={(v) => set('agentReview', v)} />
-                      </Row>
-                      <Row label="自动归档到已有文件夹" hint="转换完成后按内容放进你已有的、明显合适的文件夹；不会新建文件夹，拿不准就不动。">
+                    <Group title="转录" note="导入 PDF 后的自动处理。">
+                      <Row label="自动归档到已有文件夹" hint="转录完成后按内容放进你已有的、明显合适的文件夹；不会新建文件夹，拿不准就不动。">
                         <Switch checked={value.autoFile} onCheckedChange={(v) => set('autoFile', v)} />
                       </Row>
-                      <Row label="转换完成后自动翻译" hint="默认关闭。批量导入时尤其会消耗较多额度。">
+                      <Row label="转录完成后自动翻译" hint="默认关闭。批量导入时尤其会消耗较多额度。">
                         <Switch checked={value.autoTranslate} onCheckedChange={(v) => set('autoTranslate', v)} />
                       </Row>
                     </Group>
-                    <Group title="批量处理" note="一篇做完一段，下一篇马上接上，不必等整篇结束。">
-                      <Row label="同时提取" hint="同时送去提取版面的篇数。">
-                        <Input type="number" min={1} max={6} className="h-8 w-20 text-right tabular-nums" value={value.extractConcurrency} onChange={(e) => set('extractConcurrency', Number(e.target.value))} />
-                      </Row>
-                      <Row label="同时整理 / 复核" hint="整理和复核各自的篇数。会调用模型，太大可能触发限流。">
-                        <Input type="number" min={1} max={6} className="h-8 w-20 text-right tabular-nums" value={value.concurrency} onChange={(e) => set('concurrency', Number(e.target.value))} />
-                      </Row>
-                    </Group>
-                    <Group title="文档库" note="每份文档一个文件夹，原文、清洗稿、译文和图片都在里面。">
+                    <Group title="文档库" note="每份文档一个文件夹，PDF、稿子、译文和图片都在里面。">
                       <Row label="存放位置">
                         <span className="text-muted-foreground max-w-56 truncate text-xs" dir="rtl" title={value.libraryDir}>{'‎'}{value.libraryDir}</span>
                         <Button variant="outline" size="sm" onClick={async () => { const p = await window.yi.settings.pickLibraryDir(); if (p) set('libraryDir', p) }}>更改…</Button>
@@ -238,40 +207,30 @@ export function SettingsDialog({ open, onOpenChange, locationRequest, onOcrReady
                   </>
                 )}
 
-                {section === 'reading' && <ReadingSettings locationRequest={locationRequest} onOcrReady={onOcrReady} />}
+                {section === 'reading' && <ReadingSettings />}
 
                 {section === 'memory' && <PreferenceSettings />}
 
                 {section === 'services' && (
                   <>
-                    <ExtractSettings
-                      engine={value.extractEngine}
-                      onEngine={(v) => set('extractEngine', v)}
-                      datalabReady={!!(value.datalabKey && value.pipelineId)}
-                      datalabRows={
-                        <>
-                          <Row label="API Key" htmlFor="datalabKey">{secret('datalabKey', 'datalabKey')}</Row>
-                          <Row label="Pipeline ID" hint="形如 pl_xxxxxxxx">{text('pipelineId', 'pl_…')}</Row>
-                        </>
-                      }
-                      mode={value.markerMode}
-                      path={value.markerPath}
-                      onMode={(m) => set('markerMode', m)}
-                      onPath={(p) => set('markerPath', p)}
-                    />
-                    <Group title="Agent 模型" note="用于对照原页重做、Agent 复核和对话，需要 OpenAI 兼容的接口，并支持工具调用和图片输入。">
+                    <ModelSource title="Agent 模型" claude={value.agentClaude} first="opus" account={claude} onClaude={(m) => set('agentClaude', m)}
+                      note="用于转录和对话，需要 OpenAI 兼容的接口，并支持工具调用和图片输入。"
+                      claudeNote="转录和对话都交给这台电脑上登录的 Claude Code，额度算在你自己的订阅里。"
+                      test={<ModelTest kind="agent" value={value} />}>
                       <Row label="接口地址">{text('agentBaseUrl', 'https://api.deepseek.com/v1')}</Row>
                       <Row label="模型">{text('agentModel', '例如 gpt-6.2-sol')}</Row>
                       <Row label="API Key" htmlFor="agentKey">{secret('agentKey', 'agentKey')}</Row>
-                      <ModelTest kind="agent" value={value} />
-                    </Group>
-                    <Group title="清洗与翻译模型（可选）" note="想用更快或更便宜的模型清洗和翻译时再填。留空的项沿用 Agent 模型。">
-                      <Row label="接口地址">{text('baseUrl', value.agentBaseUrl || '沿用 Agent 模型')}</Row>
-                      <Row label="模型">{text('model', value.agentModel || '沿用 Agent 模型')}</Row>
+                    </ModelSource>
+                    <ModelSource title="翻译模型（可选）" claude={value.workerClaude} first="sonnet" account={claude} onClaude={(m) => set('workerClaude', m)}
+                      note="想用更快或更便宜的模型翻译时再填。留空的项沿用 Agent 模型。"
+                      claudeNote="翻译、命名和归档都交给 Claude Code。额度剩不到 10% 时，每少 1% 提醒一次。"
+                      test={<ModelTest kind="worker" value={value} />}>
+                      <Row label="接口地址">{text('baseUrl', (!value.agentClaude && value.agentBaseUrl) || '沿用 Agent 模型')}</Row>
+                      <Row label="模型">{text('model', (!value.agentClaude && value.agentModel) || '沿用 Agent 模型')}</Row>
                       <Row label="API Key" htmlFor="apiKey" hint="换了接口地址时，记得填对应的密钥。">{secret('apiKey', 'apiKey', '沿用 Agent 模型')}</Row>
-                      <ModelTest kind="worker" value={value} />
-                    </Group>
+                    </ModelSource>
                     <p className="text-muted-foreground px-1 text-xs">密钥保存在本机用户目录（仅你可读），不会写入文档，也不会出现在日志里。</p>
+                    <OcrSettings locationRequest={locationRequest} seen={seenRequest} onOcrReady={onOcrReady} />
                   </>
                 )}
 

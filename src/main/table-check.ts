@@ -1,40 +1,12 @@
-/**
- * 表格逐格对照原页的文字层：稿子里的数字或词原页上没有，而原页恰好有个只差一点、表里又没有的，多半是提取时认错了。
- * 不调用模型，也不改稿子，只留下疑问给用户确认。原页没有文字层、或找不准是哪一页时不判断。
- */
-import type { ReviewQuestion } from '@shared/types'
+/** 照原页给表格定版式：画线、分组横线、表头粗体；再给终审列一份全文的表格清单。不调用模型，量不出来的保持原样。 */
 import { splitParagraphs } from '@shared/paragraphs'
 import { inferLayout, layoutProblems, pipeGrid, rowCells, setLooks, shownLayout, stripLayout } from '@shared/table-layout'
 import type { PageLines, PdfRun } from '@shared/pdf-location'
 import { looksLikeChart } from '@shared/charts'
 import type { PageFinder } from './figures'
 
-const MAX = 12
 const squash = (s: string) => s.normalize('NFKC').replace(/[−–‒]/g, '-').replace(/\s+/g, '').toLowerCase()
-const NUMBER = /\d[\d,]*\.\d+|\.\d+/g
-const WORD = /\p{Script=Latin}{7,}/gu
 const plainCell = (s: string) => s.normalize('NFKC').replace(/<[^>]+>/g, ' ').replace(/[*_]/g, '')
-/** 「.05」和「0.05」是同一个数 */
-const bare = (n: string) => n.replace(/,/g, '').replace(/^0(?=\.)/, '')
-
-const lower = (w: string) => w.toLowerCase()
-
-/** 只多一个、少一个或错一个字符 */
-function oneOff(a: string, b: string): boolean {
-  if (a === b || Math.abs(a.length - b.length) > 1) return false
-  let i = 0
-  while (i < a.length && a[i] === b[i]) i++
-  let j = 0
-  while (j < Math.min(a.length, b.length) - i && a[a.length - 1 - j] === b[b.length - 1 - j]) j++
-  return Math.max(a.length, b.length) - i - j <= 1
-}
-/** 开头大半相同、长短差不多的词 */
-const alike = (a: string, b: string) => {
-  let i = 0
-  while (i < a.length && a[i] === b[i]) i++
-  return oneOff(a, b) || (i >= 7 && i >= a.length * 0.6 && Math.abs(a.length - b.length) <= 1)
-}
-
 export const cellsOf = (block: string) => stripLayout(block).split('\n').filter((l) => l.trimStart().startsWith('|') && !/^[\s|:-]+$/.test(l)).flatMap(rowCells).filter((c) => c && !/[$\\]/.test(c))
 
 /** 从原页上量表格要用的两样：画的线、粗体字。每页只量一次。 */
@@ -208,38 +180,4 @@ export async function describeTables(markdown: string, finder: PageFinder): Prom
     out.push(`- ${page ? `第 ${page} 页` : '页码待查'}「${name}」：${looks.join('，')}${wrong.length ? `。写错的地方：${wrong.join('；')}` : ''}`)
   }
   return out.length ? `\n\n全文有 ${out.length} 张表格，下面是稿子里现在的排法，前面已经逐张对照过原页。写着有错的，或看着和上下文对不上的，打开那一页改好：\n${out.join('\n')}` : ''
-}
-
-export async function checkTables(markdown: string, finder: PageFinder): Promise<ReviewQuestion[]> {
-  const out: ReviewQuestion[] = []
-  for (const block of splitParagraphs(markdown)) {
-    if (out.length >= MAX) break
-    if (!block.trimStart().startsWith('|')) continue
-    const cells = cellsOf(block)
-    const [best] = await finder.rank(cells.map(plainCell).join(' '))
-    if (!best || best.score < 0.6) continue
-    // 表格可能跨页
-    const texts: string[] = []
-    for (const n of [best.page - 1, best.page, best.page + 1]) if (n >= 1 && n <= finder.pages) texts.push((await finder.page(n)).layout.runs.map((r) => r.text).join(' ').normalize('NFKC'))
-    const page = texts.join(' ')
-    const solid = squash(page)
-    const here = (await finder.page(best.page)).layout.runs.map((r) => r.text).join(' ').normalize('NFKC')
-    const table = squash(cells.map(plainCell).join(' '))
-    const seen = new Set<string>()
-    const look = (cell: string, shown: string, options: string[], key: (s: string) => string, same: (a: string, b: string) => boolean) => {
-      const found = key(shown)
-      if (seen.has(found) || out.length >= MAX) return
-      seen.add(found)
-      const near = [...new Map(options.map((o) => [key(o), o]))].filter(([k]) => same(found, k) && !table.includes(k)).map(([, o]) => o)
-      if (near.length === 1) out.push({ where: cell.slice(0, 60).trim(), question: `稿子里是「${shown}」，原页上是「${near[0]}」，请对照原页确认`, page: best.page, from: 'clean' })
-    }
-    const numbers = here.match(NUMBER) ?? []
-    const names = here.match(WORD) ?? []
-    for (const cell of cells) {
-      const text = plainCell(cell)
-      for (const n of text.match(NUMBER) ?? []) if (n.replace(/\D/g, '').length >= 3 && !solid.replace(/,/g, '').includes(bare(n))) look(cell, n, numbers, bare, oneOff)
-      for (const w of text.match(WORD) ?? []) if (!solid.replace(/-/g, '').includes(w.toLowerCase())) look(cell, w, names, lower, alike)
-    }
-  }
-  return out
 }

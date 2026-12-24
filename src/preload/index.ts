@@ -1,5 +1,6 @@
 import { contextBridge, ipcRenderer, webUtils } from 'electron'
-import type { ChatEvent, ConvertEvent, MarkEvent, MarkerEvent, TranslateEvent, YiApi } from '@shared/types'
+import type { ScribeEvent } from '@shared/scribe'
+import type { ChatEvent, ConvertEvent, MarkEvent, MarkerEvent, TranslateEvent, YiApi, ClaudeUsage } from '@shared/types'
 
 const invoke = (channel: string, ...args: unknown[]) => ipcRenderer.invoke(channel, ...args)
 
@@ -31,14 +32,12 @@ const api: YiApi = {
     resume: (id, request, keep) => invoke('chat:resume', id, request, keep),
     endWork: (id) => invoke('chat:endWork', id),
     reset: (id, mode) => invoke('chat:reset', id, mode),
-    questions: (id) => invoke('chat:questions', id),
     history: (id, mode) => invoke('chat:history', id, mode),
     save: (id, messages, mode) => invoke('chat:save', id, messages, mode),
     dropCaptures: (id, files) => invoke('chat:dropCaptures', id, files),
     adopt: (id, before, after) => invoke('chat:adopt', id, before, after),
     changes: (id, text) => invoke('chat:changes', id, text),
     learn: (id, text) => invoke('chat:learn', id, text),
-    keepQuestions: (id, list) => invoke('chat:keepQuestions', id, list),
     onEvent: (listener) => {
       const handler = (_: unknown, event: ChatEvent) => listener(event)
       ipcRenderer.on('chat:event', handler)
@@ -76,6 +75,13 @@ const api: YiApi = {
   settings: {
     get: () => invoke('settings:get'),
     set: (v) => invoke('settings:set', v),
+    busy: () => invoke('settings:busy'),
+    claude: (force) => invoke('settings:claude', force),
+    onClaudeUsage: (listener) => {
+      const handler = (_: unknown, usage: ClaudeUsage) => listener(usage)
+      ipcRenderer.on('claude:usage', handler)
+      return () => ipcRenderer.removeListener('claude:usage', handler)
+    },
     pickLibraryDir: () => invoke('settings:pickLibraryDir'),
     test: (run, v, check) => invoke('settings:test', run, v, check),
     stopTest: (run) => invoke('settings:stopTest', run)
@@ -112,14 +118,35 @@ const api: YiApi = {
     startMany: (paths) => invoke('convert:startMany', paths),
     cancelAll: () => invoke('convert:cancelAll'),
     retry: (id) => invoke('convert:retry', id),
-    review: (id) => invoke('convert:review', id),
+    review: (id, fresh) => invoke('convert:review', id, fresh),
     dismissReview: (id) => invoke('convert:dismissReview', id),
     cancel: (id) => invoke('convert:cancel', id),
+    draft: (id) => invoke('convert:draft', id),
     progress: () => invoke('convert:progress'),
     onEvent: (listener) => {
       const handler = (_: unknown, event: ConvertEvent) => listener(event)
       ipcRenderer.on('convert:event', handler)
       return () => ipcRenderer.removeListener('convert:event', handler)
+    }
+  },
+  scribe: {
+    create: (paths) => invoke('scribe:create', paths),
+    again: (id) => invoke('scribe:again', id),
+    keep: (id) => invoke('scribe:keep', id),
+    get: (id) => invoke('scribe:get', id),
+    edit: (id, goal, rules) => invoke('scribe:edit', id, goal, rules),
+    start: (id, goal, rules) => invoke('scribe:start', id, goal, rules),
+    resume: (id, note) => invoke('scribe:resume', id, note),
+    tell: (id, text) => invoke('scribe:tell', id, text),
+    stop: (id) => invoke('scribe:stop', id),
+    reset: (id) => invoke('scribe:reset', id),
+    answer: (id, allow) => invoke('scribe:answer', id, allow),
+    draft: (id) => invoke('scribe:draft', id),
+    defaults: () => invoke('scribe:defaults'),
+    onEvent: (listener) => {
+      const handler = (_: unknown, event: ScribeEvent) => listener(event)
+      ipcRenderer.on('scribe:event', handler)
+      return () => ipcRenderer.removeListener('scribe:event', handler)
     }
   },
   translate: {

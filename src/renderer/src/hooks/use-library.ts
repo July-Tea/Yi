@@ -11,6 +11,10 @@ export function useLibrary() {
   const edits = useRef(0)
   const pending = useRef(0)
 
+  /** 几篇同时在转录，提醒里要说清是哪一篇 */
+  const titles = useRef(new Map<string, string>())
+  titles.current = new Map(library.docs.map((d) => [d.id, d.title]))
+
   const refresh = useCallback(async () => {
     const seen = edits.current
     const state = await window.yi.library.list()
@@ -49,13 +53,26 @@ export function useLibrary() {
         if (event.incomplete) toast.warning('复核未完成', { description: event.reason ?? '右键点左侧文档可补跑没完成的部分' })
         else {
           const s = event.summary
-          const did = [s?.figures && `截回 ${s.figures} 张图`, s?.rescued && `对照原页修好 ${s.rescued} 处`, s?.questions && `还有 ${s.questions} 处需要你确认`].filter(Boolean)
+          const did = [s?.figures && `截回 ${s.figures} 张图`, s?.rescued && `对照原页修好 ${s.rescued} 处`].filter(Boolean)
           toast.success(what + '完成', did.length ? { description: did.join('，') } : undefined)
         }
       }
       if (event.stage === 'error') toast.error(what + '失败', { description: event.message })
     })
-    return () => { offTranslate(); offConvert() }
+    // 转录：开始、停下、做完时刷新列表；要用户点头、而眼前不是那一篇时提醒一声
+    const scribing = new Map<string, string>()
+    const offScribe = window.yi.scribe.onEvent((e) => {
+      if (e.type !== 'view') return
+      const { state, ask, error } = e.view
+      const away = !document.querySelector(`[data-scribe="${CSS.escape(e.id)}"]`)
+      if (ask && away) toast.info(`《${titles.current.get(e.id) ?? '论文'}》在等你点头`, { id: 'scribe-ask-' + e.id, description: `Agent 想访问 ${ask.host}` })
+      if (scribing.get(e.id) === state) return
+      scribing.set(e.id, state)
+      if (state === 'done') toast.success('转录完成', { description: titles.current.get(e.id) })
+      if (state === 'paused' && error && away) toast.error('转录停下了', { description: `${titles.current.get(e.id) ?? '论文'}：${error}` })
+      void refresh()
+    })
+    return () => { offTranslate(); offConvert(); offScribe() }
   }, [refresh])
 
   return { ...library, progress, loaded, refresh, edit }

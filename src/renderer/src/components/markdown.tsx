@@ -58,35 +58,44 @@ const keepPage = (key: string, element: ReactElement) => {
   pages.set(key, element)
   if (pages.size > 3) pages.delete(pages.keys().next().value!)
 }
-/** 整篇按顶层元素逐个转换，好在空闲时分几次做完。 */
-function* pageParts(tree: Root): Generator<undefined, ReactElement> {
+/** 整篇按顶层元素逐个转换，好在空闲时分几次做完。给了 source 就按内容认段：上面增删几段，没变的段落原样留在页面上，不重画、不闪 */
+function* pageParts(tree: Root, source?: string): Generator<undefined, ReactElement> {
   const parts: ReactNode[] = []
+  const times = new Map<string, number>()
+  const keyOf = (child: Root['children'][number]) => {
+    const [from, to] = [child.position?.start.offset, child.position?.end.offset]
+    if (source === undefined || from === undefined || to === undefined) return parts.length
+    const said = source.slice(from, to)
+    const nth = times.get(said) ?? 0
+    times.set(said, nth + 1)
+    return nth + '\0' + said
+  }
   for (const child of tree.children) {
-    parts.push(child.type === 'text' ? child.value : jsx(Fragment, { children: toElement({ type: 'root', children: [child] }) }, parts.length))
+    parts.push(child.type === 'text' ? child.value : jsx(Fragment, { children: toElement({ type: 'root', children: [child] }) }, keyOf(child)))
     yield
   }
   return jsxs(Fragment, { children: parts })
 }
-const cacheKey = (docId: string, version: number, text: string) => docId + '\0' + version + '\0' + text
+const cacheKey = (docId: string, version: number, text: string, live = false) => docId + '\0' + version + (live ? 'live' : '') + '\0' + text
 
 let worker: Worker | null = null
 let job = 0
 /** 趁空闲把整篇预先排好，切到预览时直接用。新的一次会顶掉没做完的上一次；返回取消。 */
-export function warmPage(text: string, docId: string): () => void {
+export function warmPage(text: string, docId: string, ready?: () => void, live = false): () => void {
   const id = ++job
-  const key = cacheKey(docId, assetVersion(docId), text)
-  if (key.length < BIG || pages.has(key)) return () => {}
+  const key = cacheKey(docId, assetVersion(docId), text, live)
+  if (key.length < BIG || pages.has(key)) { ready?.(); return () => {} }
   worker ??= new Worker(new URL('../lib/markdown-worker.ts', import.meta.url), { type: 'module' })
-  worker.onerror = () => {} // 预热失败不要紧：切过去时照常同步渲染
+  worker.onerror = () => ready?.() // 预热失败不要紧：切过去时照常同步渲染
   worker.onmessage = (e: MessageEvent<{ id: number; tree: Root }>) => {
     if (e.data.id !== job) return
     const mine = e.data.id
-    const parts = pageParts(toTree('', docId, e.data.tree))
+    const parts = pageParts(toTree('', docId, e.data.tree), live ? text : undefined)
     const run = (idle: IdleDeadline) => {
       if (mine !== job) return
       let step = parts.next()
       while (!step.done && idle.timeRemaining() > 3) step = parts.next()
-      if (step.done) keepPage(key, step.value)
+      if (step.done) { keepPage(key, step.value); ready?.() }
       else requestIdleCallback(run)
     }
     requestIdleCallback(run)
@@ -95,10 +104,10 @@ export function warmPage(text: string, docId: string): () => void {
   return () => { if (job === id) job++ }
 }
 
-function renderPage(key: string, text: string, docId: string) {
+function renderPage(key: string, text: string, docId: string, live: boolean) {
   let element = pages.get(key)
   if (!element) {
-    const parts = pageParts(toTree(text, docId))
+    const parts = pageParts(toTree(text, docId), live ? text : undefined)
     let step = parts.next()
     while (!step.done) step = parts.next()
     element = step.value
@@ -107,9 +116,9 @@ function renderPage(key: string, text: string, docId: string) {
   return element
 }
 
-function renderMarkdown(text: string, docId: string, version: number) {
-  const key = cacheKey(docId, version, text)
-  if (key.length >= BIG) return renderPage(key, text, docId)
+function renderMarkdown(text: string, docId: string, version: number, live = false) {
+  const key = cacheKey(docId, version, text, live)
+  if (live || key.length >= BIG) return renderPage(key, text, docId, live)
   const entry = rendered.get(key)
   if (entry) {
     rendered.delete(key)
@@ -133,13 +142,13 @@ function renderMarkdown(text: string, docId: string, version: number) {
 export const readingLang = (text: string) => ((text.match(/[\u3400-\u9fff]/g)?.length ?? 0) > text.length * 0.08 ? 'zh-CN' : 'en')
 
 /** 带公式、表格与本地图片（yi-asset 协议）的 Markdown 渲染。内容没变就不重新解析：长文档里别处的状态变化（保存、翻译进度、缩放）不会再牵动每一段。 */
-export const Markdown = memo(function Markdown({ docId, children, className, fragment, sidebar, cell }: { docId: string; children: string; className?: string; fragment?: boolean; sidebar?: boolean; cell?: { index: number; editor: ReactNode } }) {
+export const Markdown = memo(function Markdown({ docId, children, className, fragment, sidebar, cell, live }: { docId: string; children: string; className?: string; fragment?: boolean; /** 内容会不断换：没变的段落留着不重画 */ live?: boolean; sidebar?: boolean; cell?: { index: number; editor: ReactNode } }) {
   const lang = useMemo(() => readingLang(children), [children])
   // 图片被 Agent 改过后版本号变，地址随之变化，图才会重新加载
   const version = useAssetVersion(docId)
   const text = fragment ? renderableFragment(children) : children
   const slot = cell?.index
-  const body = useMemo(() => (slot === undefined ? renderMarkdown(text, docId, version) : renderWithSlot(text, docId, slot)), [text, docId, version, slot])
+  const body = useMemo(() => (slot === undefined ? renderMarkdown(text, docId, version, live) : renderWithSlot(text, docId, slot)), [text, docId, version, slot, live])
   return (
     <div lang={lang} className={cn('reading prose prose-neutral dark:prose-invert max-w-none', sidebar && 'sidebar-markdown', fragment && isFootnoteBlock(children) && 'footnote-def', className)}>
       {cell ? <SlotContent.Provider value={cell.editor}>{body}</SlotContent.Provider> : body}

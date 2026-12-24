@@ -1,10 +1,11 @@
 import type { LiveRun } from './live'
+import type { ScribeEvent, ScribeSnapshot } from './scribe'
 import type { PauseReason, WorkDone, WorkView } from './work'
 import type { NoteDraft, NoteView } from './notes'
 import type { FoundDoc, LibraryQuery } from './library-search'
 import type { Mark, MarkOp } from './marks'
 import type { NoteEdit, NoteVersion } from './notes'
-import type { OcrLanguage, OcrOptions, OcrStatus, PdfRect, PdfTextPage } from './pdf-location'
+import type { OcrLanguage, OcrOptions, OcrStatus, PdfTextPage } from './pdf-location'
 /** PDF 提取引擎：云端 Datalab，或本机运行的 Marker */
 export type ExtractEngine = 'datalab' | 'marker'
 export type MarkerMode = 'auto' | 'fast' | 'balanced' | 'vllm' | 'no_ocr'
@@ -50,6 +51,10 @@ export interface Settings {
   agentBaseUrl: string
   agentModel: string
   agentKey: string
+  /** Agent 模型用本机的 Claude Code：opus、sonnet、haiku；空的就是自定义，用上面填的接口 */
+  agentClaude: string
+  /** 清洗与翻译模型同样 */
+  workerClaude: string
   /** 转换后用视觉模型对着 PDF 页面自动复核 */
   agentReview: boolean
   /** 转换完成后，按内容把文献放进已有的合适文件夹（不会新建文件夹） */
@@ -62,7 +67,14 @@ export interface Settings {
   concurrency: number
 }
 
-/** 设置里测试模型的各项：前四项是 Agent 模型要会的，最后一项给清洗与翻译模型 */
+/** Claude Code 的一项额度：用了百分之几，什么时候恢复 */
+export interface ClaudeLimit { name: string; percent: number; resets: number | null }
+/** 本机的 Claude Code：装没装、登录没有、额度。不含账号信息 */
+export interface ClaudeStatus { installed: boolean; version?: string; signedIn: boolean; plan?: string; limits: ClaudeLimit[] }
+/** 额度有变化。low：清洗、翻译在用，而且剩得不多了，要提醒的那几项 */
+export interface ClaudeUsage { limits: ClaudeLimit[]; low: ClaudeLimit[] }
+
+/** 设置里测试模型的各项：前四项是 Agent 模型要会的，translate 给清洗与翻译模型。用 Claude Code 时只试 toolImage，它把前三项都包含了 */
 export type ModelCheck = 'reply' | 'image' | 'tool' | 'toolImage' | 'translate'
 export interface ModelCheckResult {
   ok: boolean
@@ -95,7 +107,8 @@ export interface PaperCard {
   doi?: string
 }
 
-export type DocStage = 'queued' | 'converting' | 'ready' | 'failed' | 'imported'
+/** scribe：交给转录 Agent，还没做完（停在哪一步见 shared/scribe.ts） */
+export type DocStage = 'scribe' | 'queued' | 'converting' | 'ready' | 'failed' | 'imported'
 
 export interface Refigured { after: string; restored: number; missed: number; /** 截下来的图片（相对路径），放弃时要删掉 */ files: string[] }
 
@@ -123,14 +136,18 @@ export interface DocRecord {
   reviewError?: string
   /** 复核跑成的个数，如 "10/11" */
   reviewCount?: string
-  /** 复核时有几处拿不准、等用户决定 */
-  reviewQuestions?: number
+  /** 还差哪一步，如「第 15 部分和终审没做完，还差 9 页」 */
+  reviewLeft?: string
+  /** 上次复核的进度还在，可以接着做 */
+  reviewResumable?: boolean
   /** 正在单独重新复核 */
   reviewing?: boolean
   /** 已有译文文件（译了一部分也算） */
   translated?: boolean
   /** 正在翻译，或在翻译队列里等着 */
   translating?: boolean
+  /** 转录 Agent 正在做这一篇 */
+  scribing?: 'running' | 'queued'
 }
 
 export interface ConvertEvent {
@@ -152,7 +169,7 @@ export interface ConvertEvent {
   /** 没能完成的原因 */
   reason?: string
   /** 结束时：整理阶段做了什么（只有数量） */
-  summary?: { figures: number; rescued: number; questions: number }
+  summary?: { figures: number; rescued: number }
 }
 
 /** 复核的四个阶段，按先后 */
@@ -171,6 +188,8 @@ export interface ReviewFlow {
   /** 终审要重看的页和原因；看过的页 */
   again: { page: number; why: string }[]
   rechecked: number[]
+  /** 正在用哪个模型 */
+  using?: string
 }
 
 export interface AgentActivity {
@@ -242,16 +261,11 @@ export interface Preference {
   source: 'chat' | 'manual'
 }
 
-/** 复核时 Agent 拿不准、保持原样的一处，留给用户决定 */
+/** 复核时 Agent 拿不准、保持原样的一处，交给后面的 Agent 再看 */
 export interface ReviewQuestion {
   /** 稿子里的一小段原文，用来定位 */
   where: string
   question: string
-  /** 在原 PDF 的哪一页、哪个位置；找不到就没有 */
-  page?: number
-  rect?: PdfRect
-  /** 整理阶段留下的；没有就是复核留下的 */
-  from?: 'clean'
 }
 
 /** 落盘的对话记录（界面状态的精简版：提议只留状态，不留整篇稿子） */
@@ -285,6 +299,10 @@ export interface ChatActivity {
   status: 'running' | 'succeeded' | 'failed' | 'interrupted'
   startedAt: number
   finishedAt?: number
+  /** 转录页展开看的：执行的命令、写了什么 */
+  detail?: string
+  /** 命令的输出（太长只留结尾） */
+  output?: string
 }
 
 /** 从用户手改里学到的偏好 */
@@ -396,7 +414,6 @@ export interface YiApi {
     /** 不做了：停下并丢掉进度 */
     endWork(id: string): Promise<void>
     reset(id: string, mode?: ChatMode): Promise<void>
-    questions(id: string): Promise<ReviewQuestion[]>
     history(id: string, mode?: ChatMode): Promise<StoredChatMessage[]>
     /** 空数组表示清空 */
     save(id: string, messages: StoredChatMessage[], mode?: ChatMode): Promise<void>
@@ -408,8 +425,6 @@ export interface YiApi {
     changes(id: string, text: string): Promise<number>
     /** 从用户的手改里学偏好（自动记住，可在设置里删） */
     learn(id: string, text: string): Promise<LearnResult>
-    /** 不给 index 就是全部忽略 */
-    keepQuestions(id: string, list: ReviewQuestion[]): Promise<void>
     onEvent(listener: (event: ChatEvent) => void): () => void
   }
   marks: {
@@ -443,7 +458,7 @@ export interface YiApi {
     update(id: string, patch: Partial<Pick<Preference, 'text' | 'enabled'>>): Promise<Preference[]>
     remove(id: string): Promise<Preference[]>
   }
-  settings: { get(): Promise<Settings>; set(value: Settings): Promise<Settings>; pickLibraryDir(): Promise<string | null>; /** 用还没保存的值测模型 */ test(run: string, value: Settings, check: ModelCheck): Promise<ModelCheckResult>; stopTest(run: string): Promise<void> }
+  settings: { get(): Promise<Settings>; /** 正在做的不受影响，用开工时的模型做完 */ set(value: Settings): Promise<Settings>; /** 正在转录、转换、翻译的有几篇 */ busy(): Promise<number>; claude(force?: boolean): Promise<ClaudeStatus>; onClaudeUsage(listener: (usage: ClaudeUsage) => void): () => void; pickLibraryDir(): Promise<string | null>; /** 用还没保存的值测模型 */ test(run: string, value: Settings, check: ModelCheck): Promise<ModelCheckResult>; stopTest(run: string): Promise<void> }
   figures: {
     /** 把误认成表格的图换回原页截图；只返回改好的全文，不写稿子 */
     restore(id: string, text: string): Promise<Refigured>
@@ -488,13 +503,40 @@ export interface YiApi {
     cancelAll(): Promise<void>
     retry(id: string): Promise<void>
     /** 只对已转换好的文档重新跑一遍复核 */
-    review(id: string): Promise<void>
+    /** 上次没做完的接着做；fresh：整篇从头来 */
+    review(id: string, fresh?: boolean): Promise<void>
     /** 不再提示这篇的复核未完成 */
     dismissReview(id: string): Promise<void>
     cancel(id: string): Promise<void>
+    /** 复核改到一半的全文；没在复核时为 null */
+    draft(id: string): Promise<string | null>
     /** 排队中和进行中文档的最新进度 */
     progress(): Promise<ConvertEvent[]>
     onEvent(listener: (event: ConvertEvent) => void): () => void
+  }
+  scribe: {
+    /** 每份 PDF 建一篇等着开始的文档，返回文档 id */
+    create(pdfPaths: string[]): Promise<string[]>
+    /** 重新识别已有的文档：回到定目标那一步，现在的稿子等做完才换 */
+    again(id: string): Promise<void>
+    /** 不重新识别了，回到原来的稿子 */
+    keep(id: string): Promise<void>
+    get(id: string): Promise<ScribeSnapshot>
+    /** 还没开始时改了目标或规则：记在这一篇里 */
+    edit(id: string, goal: string, rules: string): Promise<void>
+    start(id: string, goal: string, rules: string): Promise<void>
+    /** 从停下的地方接着做；note 是顺便交代的话 */
+    resume(id: string, note: string): Promise<void>
+    /** 插一句话：正在做的，做完手头这一步就看到；停着的，带着这句话接着做 */
+    tell(id: string, text: string): Promise<void>
+    stop(id: string): Promise<void>
+    /** 丢掉做过的，回到定目标那一步 */
+    reset(id: string): Promise<void>
+    answer(id: string, allow: boolean): Promise<void>
+    /** 写到现在的稿子；还没动笔是空的 */
+    draft(id: string): Promise<string>
+    defaults(): Promise<{ goal: string; rules: string }>
+    onEvent(listener: (event: ScribeEvent) => void): () => void
   }
   translate: {
     load(id: string, file: string): Promise<PairState>

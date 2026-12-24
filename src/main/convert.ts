@@ -7,37 +7,35 @@
 import OpenAI from 'openai'
 import { modelError, reasonOf } from './reason'
 import { createHash } from 'node:crypto'
-import { copyFile, mkdir, readdir, readFile, rm, writeFile, appendFile } from 'node:fs/promises'
+import { copyFile, mkdir, readdir, readFile, rm, stat, writeFile, appendFile } from 'node:fs/promises'
 import { basename, extname, join } from 'node:path'
-import type { AgentActivity, ConvertEvent, ReviewQuestion } from '@shared/types'
-import { mergeQuestions, openQuestions } from '@shared/questions'
+import type { AgentActivity, ConvertEvent } from '@shared/types'
 import { MarkdownCleaner, type CleanStats } from './cleaner'
 import { extractPdf } from './datalab'
-import { atomicWrite, docPath, findDocByPdfHash, findDuplicate, libraryDir, listFolders, newFolderName, readMeta, sha256File, writeMeta } from './library'
-import { chooseFolder } from './filing'
-import { Llm, configured } from './llm'
+import { atomicWrite, docPath, findDocByPdfHash, libraryDir, newFolderName, readMeta, sha256File, writeMeta } from './library'
+import { catalog } from './catalog'
+import { configured, isClaude, Llm, type ModelConf } from './llm'
 import { localizeImageLinks } from './markup'
 import { PdfPages } from './pdfpages'
 import { RenderPage } from './render'
 import { findMissing } from './coverage'
 import { locateTable, parseSheet, type TableEvidence } from './table-diff'
 import { splitParagraphs } from '@shared/paragraphs'
-import { looksLikeChart } from '@shared/charts'
+import { fakeTables, looksLikeChart } from '@shared/charts'
 import { pipeGrid } from '@shared/table-layout'
 import { describeAbreast, findAbreast, ratioOf } from './abreast'
 import { captureFrom, captureLog } from './capture'
 import { PageFinder, needsRestore, residueLines, restoreFigures } from './figures'
-import { locate, stillThere } from './unresolved'
-import type { AgentStat, Pending } from './agent/review'
-import { agentOf, workerOf } from './models'
+import type { AgentStat, Pending, Checkpoint } from './agent/review'
+import { refigure } from './refigure'
+import { agentOf, modelName, reviewersOf, workerOf } from './models'
 import { getSettings, markerHome } from './settings'
 import { preferencePrompt } from './memory'
 import { writeBaseline } from './baseline'
 import { clearChunkCache, extractWithMarker, hasLlama, needsLlama, resolveBinary } from './marker'
 import { stitch } from './stitch'
 import { tidy } from './tidy'
-import { extractCard } from './title'
-import { checkTables, describeTables, markLooks, pageLooks } from './table-check'
+import { describeTables, markLooks, pageLooks } from './table-check'
 import { verify } from './verify'
 import { docLogger } from './doclog'
 import { ms } from './log'
@@ -47,6 +45,8 @@ import { Pipeline, type Job, type Limits, type Stage } from './pipeline'
 interface Ctx {
   emit: Emit
   reviewOnly?: boolean
+  /** 重新复核时不接上次的，整篇从头来 */
+  fresh?: boolean
   t0: number
   settings?: Awaited<ReturnType<typeof getSettings>>
   folder?: string
@@ -61,6 +61,9 @@ interface Ctx {
 type Emit = (event: ConvertEvent) => void
 type ReadyHook = (id: string, file: string) => void
 type ConvertJob = Job<Ctx>
+
+/** 复核已经从产品里去掉，代码先留着；只有测试还打开它 */
+const REVIEW = process.env.YI_REVIEW === '1'
 
 const STAGE_LABEL: Record<Stage, string> = { extract: '提取', clean: '整理', review: '复核' }
 const WAIT_MESSAGE: Record<Stage, string> = { extract: '排队中', clean: '等待整理', review: '等待复核' }
@@ -110,6 +113,7 @@ let readyHook: ReadyHook | undefined
 export const onReady = (hook: ReadyHook) => void (readyHook = hook)
 
 export const isActive = (id: string) => pipeline.has(id)
+export const activeCount = () => pipeline.size
 
 const recoveryFile = (id: string) => docPath(id, '.pi-review-resume.json')
 const reviewVersion = (text: string) => createHash('sha256').update(text).digest('hex')
@@ -139,6 +143,7 @@ export async function recover(emit: Emit) {
     if (meta?.stage !== 'converting') continue
     const names = await readdir(folder)
     if (saved.reviewOnly === true) {
+      if (!REVIEW) continue
       const file = names.find((name) => name.endsWith('_cleaned.md'))
       const before = file && await readFile(join(folder, file), 'utf8').catch(() => null)
       if (typeof before === 'string' && reviewVersion(before) === saved.version) enqueue(id, emit, true)
@@ -199,18 +204,18 @@ export async function retry(id: string, emit: Emit) {
   void pipeline.kick()
 }
 
-/** 只重新复核：在当前整理稿上再跑一遍 Agent。 */
-export async function review(id: string, emit: Emit) {
+/** 只重新复核：在当前整理稿上再跑一遍 Agent。上次没做完的接着做；fresh 是整篇从头来。 */
+export async function review(id: string, emit: Emit, fresh = false) {
   if (isActive(id)) return
   if (!configured(agentOf(await getSettings()))) throw new Error('请先在设置中配置 Agent 模型')
-  docLogger(id, 'convert').info('重新复核')
+  docLogger(id, 'convert').info(fresh ? '重新复核（从头开始）' : '重新复核')
   await writeMeta(id, { stage: 'queued', reviewing: true, error: undefined })
-  enqueue(id, emit, true)
+  enqueue(id, emit, true, fresh)
   void pipeline.kick()
 }
 
-function enqueue(id: string, emit: Emit, reviewOnly?: boolean) {
-  pipeline.add(id, { emit, reviewOnly, t0: 0 }, reviewOnly ? 'review' : 'extract')
+function enqueue(id: string, emit: Emit, reviewOnly?: boolean, fresh?: boolean) {
+  pipeline.add(id, { emit, reviewOnly, fresh, t0: 0 }, reviewOnly ? 'review' : 'extract')
   emit({ id, stage: 'queued', message: '排队中', reviewOnly })
 }
 
@@ -265,7 +270,7 @@ async function runExtract(job: ConvertJob): Promise<boolean> {
     const pdf = join(folder, '00_original.pdf')
     const reviewer = agentOf(settings)
 
-    dlog.info(`开始 | 模型=${workerOf(settings).model} 复核=${settings.agentReview ? reviewer.model : '关'} 引擎=${settings.extractEngine}${settings.extractEngine === 'marker' ? '/' + settings.markerMode : ''} pipeline=${!!settings.pipelineId} keys(datalab=${!!settings.datalabKey},model=${!!workerOf(settings).apiKey})`)
+    dlog.info(`开始 | 模型=${workerOf(settings).model} 复核=${REVIEW && settings.agentReview ? reviewer.model : '关'} 引擎=${settings.extractEngine}${settings.extractEngine === 'marker' ? '/' + settings.markerMode : ''} pipeline=${!!settings.pipelineId} keys(datalab=${!!settings.datalabKey},model=${!!workerOf(settings).apiKey})`)
     const local = settings.extractEngine === 'marker'
     // 均衡/高精度要靠 llama.cpp；没装时 Marker 会悄悄退回快速模式（不提取插图），这里明确说出来
     const noLlama = local && needsLlama(settings.markerMode) && !(await hasLlama())
@@ -365,21 +370,12 @@ async function runClean(job: ConvertJob): Promise<boolean> {
     ctx.result = tidy(result).markdown
     signal.throwIfAborted()
 
-    // 没能确认的地方先存下来；复核会接着处理，处理完仍在的留给用户
-    let questions = stillThere(ctx.result, cleaner.unresolved)
-    if (questions.length || /^\s*\|/m.test(ctx.result)) {
+    if (/^\s*\|/m.test(ctx.result)) {
       const pdf = await original.get()
-      if (pdf) {
-        const odd = await checkTables(ctx.result, pdf.finder).catch(() => [])
-        const ruled = await markLooks(ctx.result, pdf.finder, pageLooks(pdf.pages)).catch(() => null)
-        if (ruled?.marked) ctx.result = ruled.markdown
-        dlog.info(`表格对照原页：${odd.length} 处对不上，${ruled?.marked ?? 0} 张照原页改了画线或粗体`)
-        questions = mergeQuestions(questions, odd)
-        questions = await locate(ctx.result, questions, pdf.finder).catch(() => questions)
-      }
+      const ruled = pdf && (await markLooks(ctx.result, pdf.finder, pageLooks(pdf.pages)).catch(() => null))
+      if (ruled?.marked) ctx.result = ruled.markdown
+      if (ruled) dlog.info(`表格对照原页：${ruled.marked} 张照原页改了画线或粗体`)
     }
-    await saveQuestions(id, questions)
-    dlog.info(`整理留下 ${questions.length} 处待确认`)
     signal.throwIfAborted()
     return true
   } catch (e) {
@@ -439,10 +435,9 @@ async function runFinish(job: ConvertJob): Promise<boolean> {
     const reviewer = agentOf(settings)
 
     // Agent 复核：并行分段处理，再终审全篇；出任何问题都不影响文档。
-    const left = await readQuestions(id)
     let review: AgentStat[] | { skipped: string } | undefined
     let checked: Awaited<ReturnType<typeof agentReview>> | undefined
-    if (settings.agentReview && configured(reviewer)) {
+    if (REVIEW && settings.agentReview && configured(reviewer)) {
       await logEvent(job, { id, stage: 'reviewing', message: 'Agent 正在复核', current: 0, total: 0 })
       await atomicWrite(partial, result)
       await atomicWrite(await recoveryFile(id), JSON.stringify({ reviewOnly: false, version: reviewVersion(result) }))
@@ -458,23 +453,7 @@ async function runFinish(job: ConvertJob): Promise<boolean> {
     const final = verify(raw, result, { optional: residueLines(raw) })
     dlog.info(`终检：${final.ok ? '通过' : final.issues.map((i) => i.kind + ' ' + i.detail).join('；')}，疑似缺失段落 ${final.lost.length}`)
 
-    // 文献卡片（原题、作者、年份、期刊、DOI）→ 命名；查重；归档到已有的合适文件夹。都是锦上添花，出错不影响文档。
-    const card = await extractCard(result, new Llm(worker, { signal, cacheDir: join(folder, '.ai-cache') }), stem)
-    const latest = await readMeta(id)
-    const title = latest?.titleLocked ? (latest.title ?? stem) : card.title
-    const duplicateOf = await findDuplicate(id, card.title, card.paper.doi).catch(() => undefined)
-    let filed: string | undefined
-    if (settings.autoFile && !latest?.folder) {
-      try {
-        const folders = await listFolders()
-        filed = (await chooseFolder(new Llm(worker, { signal, cacheDir: join(folder, '.ai-cache') }), folders, card.title, card.paper, result)) ?? undefined
-      } catch (e) {
-        if (signal.aborted) throw e
-        dlog.warn(`自动归档跳过：${e instanceof Error ? e.message : e}`)
-      }
-    }
-    dlog.info(`文献卡片：作者 ${card.paper.authors.length} 位，年份=${card.paper.year ?? '-'}，期刊=${card.paper.venue ? '有' : '-'}，DOI=${card.paper.doi ? '有' : '-'}；重复=${duplicateOf ? '是' : '否'}；归档=${filed ? '已放入文件夹' : '未归档'}`)
-    signal.throwIfAborted()
+    const card = await catalog(id, result, stem, settings, worker, signal, 'convert')
     const cleanedFile = `${stem}_cleaned.md`
     await writeFile(join(folder, cleanedFile), result.trimEnd() + '\n', 'utf8')
     await writeBaseline(folder, result.trimEnd() + '\n') // 之后用户手改了什么，就是和它比出来的
@@ -485,10 +464,9 @@ async function runFinish(job: ConvertJob): Promise<boolean> {
       'utf8'
     )
     await rm(await recoveryFile(id), { force: true })
-    const questions = openQuestions(result, mergeQuestions(stillThere(result, left), checked?.questions ?? []))
-    await writeMeta(id, { stage: 'ready', title, error: undefined, paper: card.paper, duplicateOf, ...(await reviewState(id, { incomplete: false, pending: null, ...checked, questions }, result.trimEnd() + '\n')), ...(filed ? { folder: filed } : {}) })
-    dlog.info(`全部完成，标题长度 ${title.length}，总耗时 ${ms(ctx.t0)}ms`)
-    await logEvent(job, { id, stage: 'complete', incomplete: !!checked?.incomplete, reason: checked?.reason, summary: { figures: ctx.figures ?? 0, rescued: ctx.cleanerStats?.rescued ?? 0, questions: questions.length } })
+    await writeMeta(id, { stage: 'ready', error: undefined, ...card, ...(await reviewState(id, { incomplete: false, pending: null, ...checked }, result.trimEnd() + '\n')) })
+    dlog.info(`全部完成，标题长度 ${card.title.length}，总耗时 ${ms(ctx.t0)}ms`)
+    await logEvent(job, { id, stage: 'complete', incomplete: !!checked?.incomplete, reason: checked?.reason, summary: { figures: ctx.figures ?? 0, rescued: ctx.cleanerStats?.rescued ?? 0 } })
     if (settings.autoTranslate) readyHook?.(id, cleanedFile)
     return true
   } catch (e) {
@@ -498,54 +476,77 @@ async function runFinish(job: ConvertJob): Promise<boolean> {
 
 const pendingFile = async (id: string) => join(await docPath(id), 'review-pending.json')
 
+/** 还差哪一步，给人看的 */
+function leftWords(p: Pending): string {
+  const steps = [p.parts.length && `第 ${p.parts.map((x) => x.n).join('、')} 部分`, p.final && '终审'].filter(Boolean).join('和')
+  const pages = new Set([...p.parts.flatMap((x) => (x.pages ?? []).filter((n) => !x.seen?.includes(n))), ...(p.final ? (p.again ?? []).map((a) => a.page).filter((n) => !p.seen?.includes(n)) : [])])
+  return `${steps}没做完${pages.size ? `，还差 ${pages.size} 页` : ''}`
+}
+
 /** 记下没跑成的部分，返回要写进文档信息的字段。 */
-async function reviewState(id: string, done?: { incomplete: boolean; reason?: string; pending?: Pending | null; questions?: ReviewQuestion[] }, text?: string) {
+async function reviewState(id: string, done?: { incomplete: boolean; reason?: string; pending?: Pending | null }, text?: string) {
   const file = await pendingFile(id)
   // pending 为 undefined：这次整个没跑起来，上次的记录留着
   if (done?.pending) await writeFile(file, JSON.stringify({ ...done.pending, ...(text ? { saved: reviewVersion(text) } : {}) }), 'utf8')
   else if (!done || done.pending === null) await rm(file, { force: true })
   const p = done?.pending
   const reviewCount = p ? `${p.total - p.parts.length - (p.final ? 1 : 0)}/${p.total}` : undefined
-  // 复核拿不准的地方：整篇重跑时换成新的，补跑时在旧的上累加；没跑起来则保持原样
-  const questions = done?.questions
-  if (questions) {
-    await saveQuestions(id, questions)
-  }
-  return { reviewIncomplete: !!done?.incomplete, reviewError: done?.incomplete ? done.reason : undefined, reviewCount, ...(questions ? { reviewQuestions: questions.length || undefined } : {}) }
-}
-
-async function saveQuestions(id: string, list: ReviewQuestion[]) {
-  if (list.length) await writeFile(await questionsFile(id), JSON.stringify(list), 'utf8')
-  else await rm(await questionsFile(id), { force: true })
-}
-
-const questionsFile = async (id: string) => join(await docPath(id), 'review-questions.json')
-
-export async function readQuestions(id: string): Promise<ReviewQuestion[]> {
-  try {
-    const list = JSON.parse(await readFile(await questionsFile(id), 'utf8')) as ReviewQuestion[]
-    return Array.isArray(list) ? list.filter((q) => typeof q?.where === 'string' && typeof q?.question === 'string') : []
-  } catch {
-    return []
-  }
-}
-
-/** 还剩哪几条疑问：处理掉的去掉，撤销的放回来，都由界面给出整份。 */
-export async function keepQuestions(id: string, list: ReviewQuestion[]): Promise<void> {
-  if (isActive(id)) return
-  await saveQuestions(id, list)
-  await writeMeta(id, { reviewQuestions: list.length || undefined }, false)
+  return { reviewIncomplete: !!done?.incomplete, reviewError: done?.incomplete ? done.reason : undefined, reviewCount, reviewLeft: p ? leftWords(p) : undefined }
 }
 
 /** 不再提示这篇的复核未完成。 */
 export async function dismissReview(id: string) {
   if (isActive(id)) return
-  docLogger(id, 'convert').info('忽略复核提示')
-  await rm(await pendingFile(id), { force: true })
-  await writeMeta(id, { reviewIncomplete: false, reviewError: undefined, reviewCount: undefined }, false)
+  docLogger(id, 'convert').info('忽略复核提示') // 进度留着：以后想接着做还能接
+  await writeMeta(id, { reviewIncomplete: false, reviewError: undefined, reviewCount: undefined, reviewLeft: undefined }, false)
 }
 
-async function agentReview(id: string, markdown: string, raw: string, conf: ReturnType<typeof agentOf>, signal: AbortSignal, emit: Emit, reviewOnly?: boolean, resume?: Pending) {
+/** 正在复核的稿子，随时可取 */
+const drafts = new Map<string, () => Promise<string>>()
+/** 复核改到一半的全文，给等待页实时看；没在复核就没有 */
+export const draftNow = async (id: string): Promise<string | null> => (await drafts.get(id)?.()) ?? null
+
+const imagesOf = (md: string) => [...new Set([...md.matchAll(/!\[[^\]]*\]\((assets\/[^)\s]+)\)/g)].map((m) => m[1]))]
+
+/**
+ * 复核前先把误认成表格的图换回原页截图，不调用模型：让 Agent 一张张截又慢，还会漏。截得对不对由它们逐页看。
+ * 换好的稿子记下来：中途退出后还用同一份，前面的进度才认得。已经有进度的不再动它的起点。
+ */
+async function redraw(id: string, folder: string, markdown: string, resumed: boolean): Promise<string> {
+  const root = join(folder, '.pi-review'), file = join(root, 'figures.json')
+  const from = reviewVersion(markdown)
+  const kept = await readFile(file, 'utf8').then((t) => JSON.parse(t) as { from: string; after: string }, () => null)
+  if (kept?.from === from) return kept.after
+  if (resumed || !fakeTables(splitParagraphs(markdown)).length || (await stat(root).then(() => true, () => false))) return markdown
+  try {
+    const { after } = await refigure(id, markdown)
+    await mkdir(root, { recursive: true })
+    await atomicWrite(file, JSON.stringify({ from, after }))
+    return after
+  } catch (e) {
+    docLogger(id, 'convert').warn(`换回原图没成，交给 Agent 看：${failure(e)}`)
+    return markdown
+  }
+}
+
+/**
+ * 0.4.3 及以前存的进度：那时终审一个人把要看的页全看完，没有「复查」这一步。
+ * 他还没改过稿子的，他看过的页划掉，剩下的分给几个人看；已经改过的，直接回到他那里接着做。
+ */
+async function fromOld(root: string, point: Checkpoint): Promise<Checkpoint> {
+  if (point.looked !== undefined) return point
+  const seen = new Set<number>()
+  let touched = false
+  for (const name of await readdir(root)) {
+    if (!name.startsWith('full.md-')) continue
+    const pages = await readFile(join(root, name, 'pages.json'), 'utf8').then((t) => Object.keys(JSON.parse(t)).map(Number), () => [])
+    if (await readFile(join(root, name, 'full.md'), 'utf8').catch(() => point.start) === point.start) pages.forEach((n) => seen.add(n))
+    else touched ||= pages.length > 0
+  }
+  return touched ? { ...point, looked: true } : { ...point, looked: false, again: point.again.filter((a) => !seen.has(a.page)) }
+}
+
+async function agentReview(id: string, markdown: string, raw: string, conf: ModelConf, signal: AbortSignal, emit: Emit, reviewOnly?: boolean, resume?: Pending) {
   const dlog = docLogger(id, 'convert')
   const t = performance.now()
   let pages: PdfPages | undefined
@@ -558,10 +559,11 @@ async function agentReview(id: string, markdown: string, raw: string, conf: Retu
     const finder = new PageFinder({ pages: pages.pages, layout: (n) => pages!.layout(n).catch(() => ({ width: 0, height: 0, runs: [] })) })
     // 先照原页量好画线和粗体，Agent 看到的就是量过的；它改完再量一遍，写错的改回来
     const measured = pageLooks(pages)
-    const start = (await markLooks(markdown, finder, measured).catch(() => null))?.markdown ?? markdown
+    const drawn = await redraw(id, folder, markdown, !!resume)
+    const start = (await markLooks(drawn, finder, measured).catch(() => null))?.markdown ?? markdown
     const texts: string[] = []
     for (let n = 1; n <= pages.pages; n++) texts.push(await pages.text(n).catch(() => ''))
-    const copier = new Llm(conf, { signal, cacheDir: join(folder, '.ai-cache') })
+    const copier = new Llm(conf, { signal, cacheDir: join(folder, '.ai-cache'), also: reviewersOf(await getSettings()) })
     /** 每张表：在原页哪里，以及只看截图独立抄的一份。抄不成不要紧，照样核对 */
     const tables = async (md: string, onProgress?: (done: number, total: number, page?: number) => void): Promise<TableEvidence[]> => {
       const list = splitParagraphs(md).filter((b, i, all) => b.trimStart().startsWith('|') && !looksLikeChart(all, i))
@@ -591,6 +593,7 @@ async function agentReview(id: string, markdown: string, raw: string, conf: Retu
     }
     // 中途取消的，工作副本里还引用着这些图，下次要接着用：先记着，跑成了再清掉没用上的
     const shots = await captureLog(join(folder, '.pi-review'))
+    if (drawn !== markdown) await Promise.all(imagesOf(drawn).filter((f) => !markdown.includes(f)).map((f) => shots.add(f)))
     const reviewed = await reviewWithAgents(start, {
       conf,
       strictCompletion: true,
@@ -600,6 +603,10 @@ async function agentReview(id: string, markdown: string, raw: string, conf: Retu
       workdir: join(await docPath(id), '.agent'),
       signal,
       resume,
+      checkpoint: {
+        load: () => readFile(join(folder, '.pi-review', 'final.json'), 'utf8').then(JSON.parse).then((point) => fromOld(join(folder, '.pi-review'), point)).catch(() => undefined),
+        save: async (point) => { await mkdir(join(folder, '.pi-review'), { recursive: true }); await atomicWrite(join(folder, '.pi-review', 'final.json'), JSON.stringify(point)) }
+      },
       preferences: await preferencePrompt(),
       render: (md) => screen.shots(md),
       tables,
@@ -615,27 +622,27 @@ async function agentReview(id: string, markdown: string, raw: string, conf: Retu
         dlog.info(`版面比对：${list.length} 处像是并排的`)
         return (part ? '' : await describeTables(md, finder).catch(() => '')) + describeAbreast(list)
       },
+      using: () => modelName(conf),
+      // 每个 Agent 是一个 Claude Code 进程，同时开少一些
+      concurrency: () => (isClaude(conf) ? 3 : 5),
+      onDraft: (now) => drafts.set(id, now),
       onProgress: (current, total, agents, flow) => emit({ id, stage: 'reviewing', message: 'Agent 正在复核', current, total, agents, flow, reviewOnly })
     })
     const failed = reviewed.agents.filter((x) => x.failed).length
     dlog.info(`反向查漏：复核前 ${findMissing(start, texts).length} 处，复核后 ${findMissing(reviewed.markdown, texts).length} 处`)
     // 都做完了，各 Agent 的工作副本就用不上了；留着会让下次「重新复核」直接拿旧结果
-    if (!failed) await shots.clean(folder, reviewed.markdown)
-    if (!failed) await rm(join(folder, '.pi-review'), { recursive: true, force: true })
-    dlog.info(`Agent 复核 ${ms(t)}ms：${reviewed.agents.length} 个，采纳 ${reviewed.agents.filter((x) => x.accepted).length} 个，失败 ${failed} 个`)
-    // 重新复核时，整理阶段留下的只要还在稿子里就保留；补跑时上次复核的也保留
-    const before = (await readQuestions(id)).filter((q) => q.from === 'clean' ? reviewed.markdown.includes(q.where) : resume)
+    if (!reviewed.pending) await shots.clean(folder, reviewed.markdown)
+    if (!reviewed.pending) await rm(join(folder, '.pi-review'), { recursive: true, force: true })
+    dlog.info(`Agent 复核 ${ms(t)}ms：${reviewed.agents.length} 个，采纳 ${reviewed.agents.filter((x) => x.accepted).length} 个，没做完 ${failed} 个`)
     const looks = await markLooks(reviewed.markdown, finder, measured).catch(() => null)
     if (looks?.marked) reviewed.markdown = looks.markdown
-    const all = mergeQuestions(before, reviewed.questions, await checkTables(reviewed.markdown, finder).catch(() => []))
-    const questions = await locate(reviewed.markdown, all, finder).catch(() => all)
-    dlog.info(`复核留下 ${questions.length} 处疑问`)
-    return { markdown: reviewed.markdown, review: reviewed.agents as AgentStat[] | { skipped: string }, incomplete: failed > 0, reason: reviewed.agents.find((x) => x.failed)?.stopped, pending: reviewed.pending as Pending | null | undefined, questions: questions as ReviewQuestion[] | undefined }
+    return { markdown: reviewed.markdown, review: reviewed.agents as AgentStat[] | { skipped: string }, incomplete: !!reviewed.pending, reason: reviewed.agents.find((x) => x.failed)?.stopped, pending: reviewed.pending as Pending | null | undefined }
   } catch (e) {
     if (signal.aborted) throw e
     dlog.warn('Agent 复核出错，保留整理稿')
-    return { markdown, review: { skipped: '复核出错' } as AgentStat[] | { skipped: string }, incomplete: true, reason: failure(e) as string | undefined, pending: undefined as Pending | null | undefined, questions: undefined as ReviewQuestion[] | undefined }
+    return { markdown, review: { skipped: '复核出错' } as AgentStat[] | { skipped: string }, incomplete: true, reason: failure(e) as string | undefined, pending: undefined as Pending | null | undefined }
   } finally {
+    drafts.delete(id)
     await Promise.all([pages?.close(), screen.close()])
   }
 }
@@ -657,8 +664,16 @@ async function runReview(job: ConvertJob): Promise<boolean> {
     const before = await readFile(file, 'utf8')
     const source = names.find((n) => n.endsWith('_source.md'))
     const raw = source ? await readRaw(folder, source) : before
+    if (job.ctx.fresh) {
+      // 从头开始：以现在的稿子为准，上次的进度都不要
+      await (await captureLog(join(folder, '.pi-review'))).clean(folder, before)
+      await rm(join(folder, '.pi-review'), { recursive: true, force: true })
+      await rm(await pendingFile(id), { force: true })
+      job.ctx.fresh = false
+    }
     const resume: Pending | undefined = await readFile(await pendingFile(id), 'utf8').then(JSON.parse).catch(() => undefined)
-    if (resume?.saved !== reviewVersion(before)) delete resume?.start // 之后改过稿子：终审从头看新的这份
+    // 之后改过稿子，或者工作副本不在了：以现在的稿子为准，终审只看还没看过的页
+    if (resume?.saved !== reviewVersion(before) || !names.includes('.pi-review')) delete resume?.start
     await atomicWrite(await recoveryFile(id), JSON.stringify({ reviewOnly: true, version: reviewVersion(before) }))
     const done = await agentReview(id, before, raw, agentOf(await getSettings()), signal, emit, true, resume)
     signal.throwIfAborted()
@@ -666,12 +681,12 @@ async function runReview(job: ConvertJob): Promise<boolean> {
     if (after !== before) {
       // 复核期间用户若改过文档，以用户的为准。
       if ((await readFile(file, 'utf8')) !== before) throw new Error('复核期间文档被修改，结果未写入')
-      await writeFile(file + '.bak', before, 'utf8')
+      // 补跑时留着最早的那份：它才是复核动手之前的样子
+      if (!resume || !(await stat(file + '.bak').catch(() => null))) await writeFile(file + '.bak', before, 'utf8')
       await atomicWrite(file, after)
     }
     await writeBaseline(folder, after)
     await rm(await recoveryFile(id), { force: true })
-    if (done.questions) done.questions = openQuestions(after, done.questions.filter((q) => q.from !== 'clean' || after.includes(q.where)))
     await writeMeta(id, { stage: 'ready', reviewing: false, ...(await reviewState(id, done, after)) })
     emit({ id, stage: 'complete', reviewOnly: true, incomplete: done.incomplete, reason: done.reason })
     return true

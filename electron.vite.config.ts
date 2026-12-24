@@ -30,6 +30,9 @@ function pdfResources(): Plugin {
 export default defineConfig({
   main: {
     plugins: [externalizeDepsPlugin()],
+    // sandbox：转录用的沙箱进程，每篇论文一个
+    build: { rollupOptions: { input: { index: resolve('src/main/index.ts'), sandbox: resolve('src/main/scribe/sandbox.ts') },
+      output: { chunkFileNames: '[name]-[hash].js' } } }, // 和入口放在一起，按 __dirname 找文件的才找得到
     // Pi 的包放在 devDependencies：只把用到的部分打进主进程产物
     resolve: { alias: { '@shared': resolve('src/shared'), 'pi-tools': resolve('node_modules/@earendil-works/pi-coding-agent/dist/core/tools') } }
   },

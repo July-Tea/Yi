@@ -8,7 +8,7 @@ vi.mock('../src/main/log', () => ({ logger: () => ({ info() {}, warn() {}, error
 
 import { findMissing } from '../src/main/coverage'
 import { PageFinder } from '../src/main/figures'
-import { compareTable, describeDiffs, findTable, locateTable, parseSheet, tableQuestions, type TableEvidence } from '../src/main/table-diff'
+import { compareTable, describeDiffs, findTable, locateTable, parseSheet, type TableEvidence } from '../src/main/table-diff'
 import { normCell } from '../src/shared/questions'
 import { gate, localGate } from '../src/main/agent/check'
 import { dispatchTool, mergeOrders, swapRange, trimEnds, widen, type Fix } from '../src/main/agent/dispatch'
@@ -44,12 +44,10 @@ describe('盲抄逐格比对', () => {
     expect(sheet?.grid.map((r) => r[0])).toEqual(['Variable', 'Income', 'Schooling', 'Observations'])
     expect(parseSheet('看不清')).toBeNull()
   })
-  it('稿子改过也认得出是哪张表；最后还和文字层对不上的留给用户', () => {
+  it('稿子改过也认得出是哪张表', () => {
     const e = evidence(T.replace('0.0382', '0.00382'))
     expect(findTable(['text', '| A | B |\n|---|---|\n| 1 | 2 |', T.replace('11.62', '11.63')], e)).toBe(2)
     expect(findTable(['text'], e)).toBe(-1)
-    expect(tableQuestions('Text.\n\n' + T, [e])).toEqual([{ where: '0.0382***', question: expect.stringContaining('原页上像是「0.00382***」'), page: 3 }])
-    expect(tableQuestions('Text.\n\n' + T.replace('0.0382', '0.00382'), [e])).toEqual([])
   })
   it('跨页的表每页截一块', async () => {
     const rows = Array.from({ length: 10 }, (_, i) => [`Variable${i} label`, `${i}1.25`, `${i}7.38`])
@@ -195,7 +193,7 @@ describe('整条流程', () => {
       conf: { model: 'm', baseUrl: 'http://x', apiKey: 'k' }, raw: doc, witness: PAGE, signal: new AbortController().signal,
       workdir: join(mkdtempSync(join(tmpdir(), 'yi-chief-')), '.agent'),
       pdf: { pages: 3, text: async () => '', image: async () => 'data:image/jpeg;base64,AAAA' },
-      pageTexts: ['Title\n' + para(1), PAGE, para(2), ...Array(27).fill('')],
+      pageTexts: ['Title\n' + para(1), PAGE, para(2), ...Array(12).fill('')],
       render: async () => ['data:image/jpeg;base64,BBBB'],
       tables: async (_md, onProgress) => { onProgress?.(0, 2); onProgress?.(1, 2); onProgress?.(2, 2); return [] },
       onProgress: (_d, _t, agents, flow) => { agents.forEach((a) => seen.add(`${a.name}：${a.doing}`)); last = { agents, flow } },
@@ -211,13 +209,30 @@ describe('整条流程', () => {
       }
     })
     expect(prompts['part-01.md']).toContain('你负责原页第 1、2、3、')
-    expect(turns['part-01.md']).toBe(75) // 30 页：轮数跟着页数走
+    expect(turns['part-01.md']).toBe(45) // 15 页：轮数跟着页数走
     expect(prompts['full.md']).toContain('前面改动过：第 3 页')
     expect(tools['part-01.md']).toEqual(expect.arrayContaining(['compare_page', 'hand_over']))
     // 界面按这些画：阶段的先后、哪些页看过、终审重看哪几页
     expect(last.agents.map((a) => a.stage)).toEqual(['part', 'copy', 'final'])
-    expect(last.flow).toMatchObject({ pages: 30, looked: [3], again: [{ page: 3, why: '前面改动过' }], rechecked: [3] })
-    expect(last.flow.mine).toHaveLength(30)
-    expect([...seen]).toEqual(expect.arrayContaining(['第 1 部分：对照第 3 页（1/30）', '重录表格：照 PDF 录 1/2', '重录表格：完成，录了 2 张', '终审：准备中：挑出要复查的页', '终审：对照第 3 页（1/1）']))
+    expect(last.flow).toMatchObject({ pages: 15, looked: [3], again: [{ page: 3, why: '前面改动过' }], rechecked: [3] })
+    expect(last.flow.mine).toHaveLength(15)
+    expect([...seen]).toEqual(expect.arrayContaining(['第 1 部分：对照第 3 页（1/15）', '重录表格：照 PDF 录 1/2', '重录表格：完成，录了 2 张', '终审：准备中：挑出要复查的页', '终审：对照第 3 页（1/1）']))
+  })
+})
+
+describe('图被误认成表格', () => {
+  it('程序没能换回的，分段和终审都点名让 Agent 对照原页；真表格不点', async () => {
+    const heat = '| 1.1 | | | | |\n|---|---|---|---|---|\n| 1.0 | | | | |\n| 0.9 | | | | |\n| 0.8 | | | | |\n| | 2021 | 2022 | 2023 | 2024 |\n| | | Date | | |'
+    const prompts = new Map<string, string>()
+    await reviewWithAgents(['# Title', 'Opening words for the paper.', heat, '> Figure 1: Headcount by month.', '> Table 1: Results', T].join('\n\n') + '\n', {
+      conf: { model: 'm', baseUrl: 'http://x', apiKey: 'k' }, raw: '', signal: new AbortController().signal, workdir: mkdtempSync(join(tmpdir(), 'yi-heat-')),
+      pdf: { pages: 1, text: async () => '', image: async () => 'data:image/jpeg;base64,AAAA' },
+      run: async (input) => { prompts.set(input.editable, input.prompt); return { turns: 1, toolCalls: {} } }
+    })
+    for (const name of ['part-01.md', 'full.md']) {
+      expect(prompts.get(name)).toContain('误认成了表格')
+      expect(prompts.get(name)).toContain('「| 1.1 |')
+      expect(prompts.get(name)).not.toContain('「| Variable')
+    }
   })
 })

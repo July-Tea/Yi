@@ -57,7 +57,7 @@ try {
 
   // ── 清洗与翻译：留空时测的是 Agent 模型，给出译文 ──
   await button(worker, '测试').click()
-  await status(worker, '可以用来清洗和翻译'); await worker.scrollIntoViewIfNeeded(); await page.waitForTimeout(300); await shot('worker')
+  await status(worker, '可以用来翻译'); await worker.scrollIntoViewIfNeeded(); await page.waitForTimeout(300); await shot('worker')
   assert.equal(await worker.locator('.katex').count(), 2)
   assert.equal(api.seen.at(-1).ask.model, 'vision-max')
   await page.emulateMedia({ colorScheme: 'dark' }); await page.waitForTimeout(700); await shot('worker-dark')

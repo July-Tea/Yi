@@ -53,11 +53,15 @@ export interface DurableInput {
   /** 停下时留着没做完的，之后能原样接上；不给就是真的停掉 */
   keep?: boolean
   maxTurns?: number
+  /** 看过的图只留最近几次的（复核一页页往下看，不用全带着） */
+  lean?: boolean
   extensions?: ExtensionFactory[]
   /** 一开始不给模型看的工具 */
   inactive?: string[]
   /** 扩展说停就停：这一轮工具做完就不再往下 */
   stopped?(): boolean
+  /** 开始跑了：之后可以用 steer 插话，它做完手头这一步就会看到。这时没在跑（比如正等着重连）会抛错，由调用的人留着再送 */
+  onLive?(steer: (text: string) => Promise<void>): void
   onExtensionError?(error: ExtensionError): void
   onEvent?(event: RunEvent): void
   /** 扩展存过的东西读好了、还没开始跑；返回 false 是已经做完了，没有剩下的就不跑 */
@@ -86,11 +90,12 @@ class ExtensionHost {
   blank = true
   private registered = new Map<string, ToolRegistration>()
   private readonly ctx: unknown
+  readonly stream: ReturnType<typeof streamFor>
 
   constructor(private input: DurableInput) {
     const model = modelOf(input.conf)
     const nothing = () => {}
-    const stream = streamFor(input.conf)
+    const stream = this.stream = streamFor(input.conf)
     this.ctx = {
       sessionManager: { getBranch: () => this.branch, getEntries: () => this.branch },
       ui: { notify: nothing, setStatus: nothing, setWidget: nothing },
@@ -183,8 +188,9 @@ export async function runDurable(input: DurableInput): Promise<DurableResult> {
   const { conf, signal } = input
   signal.throwIfAborted()
   const result: DurableResult = { turns: 0, toolCalls: {}, reply: '' }
-  const model = modelOf(conf)
-  const stream = streamFor(conf, 0) // 重试统一在下面做：次数算得清，界面也看得到
+  // 存进库里的名字固定：中途换了模型、退出后再打开，没答完的那一次仍认得。真正用哪个由 streamFor 定
+  const model = { ...modelOf(conf), id: 'yi' }
+  const stream = streamFor(conf, 0, input.lean) // 重试统一在下面做：次数算得清，界面也看得到
   let answered = 0
   // 边生成边转给界面。压缩对话时也会请求模型，那种请求用的是它自己的提示词，不显示
   const streamSimple: ProviderStreams['streamSimple'] = (_model, transcript, options) => {
@@ -237,7 +243,7 @@ export async function runDurable(input: DurableInput): Promise<DurableResult> {
 
   const harness = await Harness.open(input.store ? await openNodeSqliteStorage(input.store) : new MemoryStorage(), {
     models, registry, identity: { attribution: null },
-    settings: { retry: { enabled: false, maxRetries: 0 }, stream: {} }, // 重试在这个文件的末尾：由 Yi 自己来
+    settings: { retry: { enabled: false, maxRetries: 0 }, stream: {}, steeringMode: 'all' }, // 重试在这个文件的末尾：由 Yi 自己来
     // 报错原文可能带着论文内容，只记是哪一类
     onReport: (report) => log.warn(`${report.kind}${'reason' in report && report.reason ? '（' + String(report.reason) + '）' : ''}`)
   }, context)
@@ -269,11 +275,13 @@ export async function runDurable(input: DurableInput): Promise<DurableResult> {
       harness.resume()
     } else if (!resume && (await live())?.runFailure) await root.submit({ type: 'continue' }, context)
     else await say(AGAIN + resume)
+    input.onLive?.(async (text) => { await root.submit({ type: 'input', content: text, whenBusy: 'steer', whenIdle: 'reject' }, context) })
     await idle()
 
     let failure = (await live())?.runFailure
     // 上次是被强行关掉的：那次请求算失败一次，从原来的地方再要一次
-    if (resume !== undefined && (failure?.reason === 'interrupted' || failure?.reason === 'restart_limit')) {
+    // no_model：旧版存的是当时那个模型的名字，换过模型就认不得；名字已经在上面改好，接着要就行
+    if (resume !== undefined && ['interrupted', 'restart_limit', 'no_model'].includes(failure?.reason ?? '')) {
       await root.submit({ type: 'continue' }, context)
       await idle()
       failure = (await live())?.runFailure
@@ -301,6 +309,8 @@ export async function runDurable(input: DurableInput): Promise<DurableResult> {
     return result
   } finally {
     signal.removeEventListener('abort', abort)
+    stream.close()
+    host.stream.close()
     await harness.close(context).catch(() => {})
   }
 }

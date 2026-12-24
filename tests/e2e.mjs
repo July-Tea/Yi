@@ -389,9 +389,10 @@ await page.click('role=radio[name="深色"]')
 await page.waitForFunction(() => document.documentElement.classList.contains('dark'))
 await page.waitForTimeout(700)
 await page.screenshot({ path: join(data, 'settings-dark.png') })
-await page.click('role=tab[name="服务"]'); await page.waitForSelector('text=PDF 提取')
+await page.click('role=tab[name="服务"]'); await page.waitForSelector('text=Agent 模型')
+assert(!/Datalab|Marker|提取|清洗/.test(await page.getByRole('dialog').innerText()), '提取的设置已经去掉')
 await page.screenshot({ path: join(data, 'settings-services.png') })
-// 旧配置只写了 LLM_*：搬到 Agent 模型，清洗与翻译留空沿用
+// 旧配置只写了 LLM_*：搬到 Agent 模型，翻译模型留空沿用
 assert.equal(await page.locator('#agentKey').inputValue(), 'sk-test-secret-123456')
 assert.equal(await page.locator('#apiKey').inputValue(), '')
 await page.locator('#apiKey').scrollIntoViewIfNeeded(); await page.waitForTimeout(200)

@@ -1,4 +1,4 @@
-// 端到端：Agent 对话、偏好、复核疑问、对话记录落盘、从手改学习。
+// 端到端：Agent 对话、偏好、对话记录落盘、从手改学习。
 // 第一部分不需要模型服务；设置环境变量 LIVE_CHAT=1 时再用项目 .env 里的模型实测（只发送下面自造的文稿）。
 import { launch as launchApp } from './launch.mjs'
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
@@ -17,8 +17,7 @@ const bodyText = body.join('\n\n') + '\n'
 writeFileSync(join(folder, 'in.md'), bodyText)
 writeFileSync(join(folder, 'review-baseline.txt'), bodyText) // 复核结果 = 现在的稿子：没有手改
 copyFileSync(new URL('./fixtures/sample.pdf', import.meta.url), join(folder, '00_original.pdf')) // 让对话 Agent 能开 PDF 页面窗口
-writeFileSync(join(folder, 'document.json'), JSON.stringify({ title: 'Probe', stage: 'ready', updated: new Date().toISOString(), reviewQuestions: 2 }))
-writeFileSync(join(folder, 'review-questions.json'), JSON.stringify([{ where: 'We model growth', question: '这句是摘要还是引言？' }, { where: 'Estimated values', question: '这里要不要加小标题？' }]))
+writeFileSync(join(folder, 'document.json'), JSON.stringify({ title: 'Probe', stage: 'ready', updated: new Date().toISOString() }))
 // 上次的对话记录（重启后应当还在；没处理完的提议只剩状态）
 writeFileSync(join(folder, 'chat.json'), JSON.stringify([
   { role: 'user', text: '上次：把作者行补全' },
@@ -78,18 +77,6 @@ await panel().getByText(/已删除偏好：作者行写全称/).waitFor()
 await panel().getByText('改动已过期（重启后无法再采纳）').waitFor()
 assert.equal(await panel().getByRole('button', { name: '采纳' }).count(), 0, '恢复的提议不能再采纳')
 
-// ── 复核疑问 ──
-await panel().getByText('有 2 处需要你确认').waitFor()
-await panel().getByText('这句是摘要还是引言？').waitFor()
-await panel().getByRole('button', { name: '让 Agent 改' }).click()
-assert.match(await panel().locator('textarea').inputValue(), /^关于「We model growth」（这句是摘要还是引言？）：/, '点疑问把它带进输入框')
-await panel().getByRole('button', { name: '不用改' }).click(); await wait(300)
-await panel().getByText('有 1 处需要你确认').waitFor()
-assert.equal(JSON.parse(readFileSync(join(folder, 'review-questions.json'), 'utf8')).length, 1)
-await page.getByRole('button', { name: '撤销' }).click(); await panel().getByText('有 2 处需要你确认').waitFor()
-await panel().getByText('全部忽略').click(); await wait(300)
-assert.equal(existsSync(join(folder, 'review-questions.json')), false, '全部忽略后文件删掉')
-assert.equal(JSON.parse(readFileSync(join(folder, 'document.json'), 'utf8')).reviewQuestions, undefined)
 assert.equal(await panel().getByText(/手改了/).count(), 0, '没手改过，不显示学习提示')
 
 // ── 新对话：清掉记录文件 ──
@@ -225,7 +212,7 @@ if (!live) {
 // ── 从手改里学习：第二篇相对复核结果手改了三处 ──
 await openDoc('Learn')
 await ensurePanel()
-await panel().getByText('你相对复核结果手改了 3 处').waitFor({ timeout: 10_000 })
+await panel().getByText('你手改了 3 处').waitFor({ timeout: 10_000 })
 const learnBtn = panel().getByRole('button', { name: '学习', exact: true })
 if (!live) {
   await learnBtn.click()
@@ -314,7 +301,7 @@ await writeStripes()
 if (live) {
   await learnBtn.click()
   await panel().getByText(/看了你手改的 3 处/).waitFor({ timeout: 180_000 })
-  await panel().getByText(/你相对复核结果手改了/).waitFor({ state: 'detached' })
+  await panel().getByText(/你手改了/).waitFor({ state: 'detached' })
   assert.equal(readFileSync(join(lib, 'doc2', 'review-baseline.txt'), 'utf8'), caps('Figure'), '学完后基线更新为当前稿子')
   console.log('学到的偏好：', JSON.stringify(prefs().map((p) => p.text)))
   await page.evaluate(async () => { for (const p of await window.yi.memory.list()) await window.yi.memory.remove(p.id) })

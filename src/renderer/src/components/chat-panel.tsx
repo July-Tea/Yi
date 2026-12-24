@@ -1,10 +1,8 @@
 import { useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { Check, ChevronRight, Copy, FilePenLine, Loader2, NotebookPen, Send, Square, Target, X } from 'lucide-react'
 import { toast } from 'sonner'
-import type { Capture, ChatActivity, ChatEvent, ChatMode, ChatReplyPart, ChatResult, ImageEdit, Preference, ReviewQuestion, StoredChatMessage } from '@shared/types'
+import type { Capture, ChatActivity, ChatEvent, ChatMode, ChatReplyPart, ChatResult, ImageEdit, Preference, StoredChatMessage } from '@shared/types'
 import { RunActivity } from '@/components/run-activity'
-import { QuestionCard } from '@/components/question-card'
-import { openQuestions, takeReading } from '@shared/questions'
 import { SlashMenu, useSlashMenu } from '@/components/slash-menu'
 import { WorkBar } from '@/components/work-bar'
 import { commandTag, commandsFor, parseCommand, type PauseReason, type SlashCommand, type WorkDone, type WorkView } from '@shared/work'
@@ -370,17 +368,12 @@ function Finished({ goal, tasks }: WorkDone) {
 
 const STARTERS = ['它要解决什么问题，得出了什么结论？', '方法是怎么一步步做的？', '证据撑得住结论吗，有哪些局限？']
 
-export function ChatPanel({ mode, docId, file, text, translated, questionCount, onLocate, onFollow, onPage, onLink, onApply, onQuestions, inputPlaceholder, quote, onQuoted }: {
+export function ChatPanel({ mode, docId, file, text, translated, hasPdf, onLink, onApply, inputPlaceholder, quote, onQuoted }: {
   mode: ChatMode
   /** 右键「引用到 Agent 对话」、划字「问 AI」送来的文字；收下后调 onQuoted */
   quote?: string | null
   onQuoted?(): void
-  /** 在稿子里找到这一处 */
-  onLocate?(q: ReviewQuestion): void
-  /** 换到下一处疑问：正开着的页面跟过去，不换页 */
-  onFollow?(q: ReviewQuestion): void
-  /** 打开原 PDF 的那一页 */
-  onPage?(q: ReviewQuestion): void
+  hasPdf?: boolean
   /** 点了回答里的出处 */
   onLink(link: HTMLAnchorElement): void
   docId: string
@@ -388,12 +381,10 @@ export function ChatPanel({ mode, docId, file, text, translated, questionCount, 
   text: string | null
   /** 眼前是译文时才有：译文的全文 */
   translated?: string
-  questionCount?: number
   inputPlaceholder?: string
   onApply(base: string, after: string): boolean
-  onQuestions(n: number): void
 }) {
-  const fakes = useMemo(() => (mode === 'edit' && onPage && text ? fakeTables(splitParagraphs(text)).length : 0), [mode, !onPage, text])
+  const fakes = useMemo(() => (mode === 'edit' && hasPdf && text ? fakeTables(splitParagraphs(text)).length : 0), [mode, hasPdf, text])
   const key = chatKey(docId, mode)
   const editing = mode === 'edit'
   const state = useSyncExternalStore(subscribe, () => read(key))
@@ -424,7 +415,7 @@ export function ChatPanel({ mode, docId, file, text, translated, questionCount, 
       const r = await window.yi.chat.learn(docId, text)
       update(key, (s) => ({
         ...s,
-        msgs: [...s.msgs, { role: 'agent', text: r.learned.length ? `看了你手改的 ${r.changes} 处，从中学到 ${r.learned.length} 条偏好，以后复核会照做：` : `看了你手改的 ${r.changes} 处，都像是针对这篇的具体修正，没有记下偏好。`, remembered: r.learned.map((preference) => ({ preference })) }]
+        msgs: [...s.msgs, { role: 'agent', text: r.learned.length ? `看了你手改的 ${r.changes} 处，从中学到 ${r.learned.length} 条偏好，以后会照做：` : `看了你手改的 ${r.changes} 处，都像是针对这篇的具体修正，没有记下偏好。`, remembered: r.learned.map((preference) => ({ preference })) }]
       }))
       setEdits(0)
     } catch (e) {
@@ -434,43 +425,6 @@ export function ChatPanel({ mode, docId, file, text, translated, questionCount, 
       setLearning(false)
     }
   }
-  const [questions, setQuestions] = useState<ReviewQuestion[]>([])
-  const saved = useRef('')
-  // 复核结束（数量变了）或换文档时重新读
-  useEffect(() => {
-    if (!editing) return
-    let live = true
-    void window.yi.chat.questions(docId).then((q) => { if (!live) return; saved.current = JSON.stringify(q); setQuestions(q) }).catch(() => {})
-    return () => { live = false }
-  }, [docId, questionCount, editing])
-  // 改过之后已经不成问题的不再问；撤销了改动又会回来
-  const asking = useMemo(() => (text === null ? [] : openQuestions(text, questions)), [text, questions])
-  useEffect(() => { if (editing && questions.length) onQuestions(asking.length) }, [asking.length, questions.length, editing])
-  // 记录跟着走：解决了的去掉，撤销了的放回来。只有整理稿才算数，看别的文件时不动它
-  const store = (list: ReviewQuestion[]) => {
-    const now = JSON.stringify(list)
-    if (saved.current === now) return
-    saved.current = now
-    void window.yi.chat.keepQuestions(docId, list).catch((e) => toast.error(errorText(e)))
-  }
-  useEffect(() => { if (questions.length && text !== null && file.endsWith('_cleaned.md')) store(asking) }, [asking])
-  const keep = (list: ReviewQuestion[]) => {
-    setQuestions(list)
-    const open = text === null ? list : openQuestions(text, list)
-    onQuestions(open.length)
-    store(open)
-  }
-  const settled = (said: string, left: ReviewQuestion[]) => {
-    const before = questions
-    keep(left)
-    toast(said, { id: 'question-' + docId, action: { label: '撤销', onClick: () => keep(before) } })
-  }
-  const take = (q: ReviewQuestion) => {
-    const after = text === null ? null : takeReading(text, q)
-    if (after === null || !onApply(text!, after)) toast.error('稿子刚刚变过，没有改成')
-    else toast('已照原页改好', { id: 'question-' + docId, action: { label: '撤销', onClick: () => { if (!onApply(after, text!)) toast.error('稿子后来又改过，请到编辑页撤销') } } })
-  }
-
   const marks = useMarks(docId)
   // 记住最近一次在面板之外选中的内容；点进输入框后选区会消失，所以得先存下来
   useEffect(() => {
@@ -549,18 +503,10 @@ export function ChatPanel({ mode, docId, file, text, translated, questionCount, 
           <Button size="sm" variant="outline" className="h-6 shrink-0 px-2 text-xs" onClick={() => void refigure(docId, text!)}>换回原图</Button>
         </div>
       )}
-      {editing && asking.length > 0 && (
-        <QuestionCard
-          key={docId} list={asking} busy={state.busy} canTake={(q) => takeReading(text!, q) !== null}
-          onTake={take} onKeep={(q) => settled('这一处保持原样', questions.filter((x) => x !== q))} onKeepAll={() => settled(`${asking.length} 处都保持原样`, [])}
-          onAsk={(q) => { setInput(`关于「${q.where}」（${q.question}）：`); input$.current?.focus({ preventScroll: true }); onLocate?.(q) }}
-          onLocate={(q) => onLocate?.(q)} onPage={onPage} onStep={(q) => onFollow?.(q)}
-        />
-      )}
       <div ref={scroller} className="min-h-0 flex-1 overflow-auto px-3 py-3">
         {edits > 0 && (
           <div className="bg-muted/40 mb-3 flex items-center justify-between gap-2 rounded-lg border p-2.5 text-xs">
-            <span>你相对复核结果手改了 {edits} 处，要让 Agent 从中学习偏好吗？</span>
+            <span>你手改了 {edits} 处，要让 Agent 从中学习偏好吗？</span>
             <Button size="sm" variant="outline" className="h-6 shrink-0 px-2 text-xs" disabled={learning || state.busy} onClick={() => void learn()}>
               {learning ? <><Loader2 className="size-3 animate-spin" />学习中</> : '学习'}
             </Button>

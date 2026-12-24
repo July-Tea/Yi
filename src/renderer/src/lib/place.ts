@@ -122,8 +122,9 @@ export function caretAt(scroller: HTMLElement, target: Element, x: number, y: nu
 }
 
 /** 让某处停在离顶 y 的地方；内容陆续排出来时再对几次；人一动手、或别处（目录、查找）滚动了它，就停。
+ * watch：给了正文，它的高度一变就在同一帧里对准，画出来之前就补好，中间不会晃一下。
  * selfScrolling：容器自己会调整滚动位置（CodeMirror），分不清是谁动的，只看人的操作。 */
-export function hold(scroller: HTMLElement, measure: () => number | null, y: number, rest: Map<HTMLElement, number>, { once = false, selfScrolling = false } = {}): () => void {
+export function hold(scroller: HTMLElement, measure: () => number | null, y: number, rest: Map<HTMLElement, number>, { once = false, selfScrolling = false, watch }: { once?: boolean; selfScrolling?: boolean; watch?: Element | null } = {}): () => void {
   const inputs = ['wheel', 'pointerdown', 'keydown'] as const
   const started = performance.now()
   let found = 0
@@ -132,8 +133,15 @@ export function hold(scroller: HTMLElement, measure: () => number | null, y: num
   let last = -1
   const anchoring = scroller.style.overflowAnchor
   scroller.style.overflowAnchor = 'none' // 浏览器自己的滚动补偿会和这里打架
+  const sized = watch ? new ResizeObserver(() => {
+    const at = measure()
+    if (at === null) return
+    scroller.scrollTop += at - scroller.getBoundingClientRect().top - Math.max(0, Math.min(y, scroller.clientHeight - 32))
+    last = scroller.scrollTop
+  }) : null
   const stop = () => {
     cancelAnimationFrame(frame)
+    sized?.disconnect()
     scroller.style.overflowAnchor = anchoring
     inputs.forEach((name) => window.removeEventListener(name, stop, true))
   }
@@ -156,6 +164,7 @@ export function hold(scroller: HTMLElement, measure: () => number | null, y: num
   }
   inputs.forEach((name) => window.addEventListener(name, stop, { capture: true, passive: true }))
   align()
+  if (watch) sized!.observe(watch)
   return stop
 }
 

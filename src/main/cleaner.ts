@@ -5,8 +5,6 @@ import { Llm, LlmError, configured, type ModelConf } from './llm'
 import { feedbackFor, verify, type Verdict } from './verify'
 import { logger, ms } from './log'
 import { splitParagraphs } from '@shared/paragraphs'
-import { describe } from './unresolved'
-import type { ReviewQuestion } from '@shared/types'
 import { ChunkBudget, estimateTokens, isTable, planEnd, splitUnits, type Halves } from './chunking'
 
 export { splitParagraphs }
@@ -109,8 +107,6 @@ const severity = (v: Verdict) => v.lost.length * 100 + v.issues.length
 export class MarkdownCleaner {
   private worker: Llm
   readonly stats: CleanStats = { chunks: 0, repaired: 0, fallback: 0, split: 0, rescued: 0 }
-  /** 到最后也没能确认的地方 */
-  readonly unresolved: ReviewQuestion[] = []
   private agent?: Llm
   private rescues = 0
   private seesImages = true
@@ -167,14 +163,9 @@ export class MarkdownCleaner {
     }
   }
 
-  private note(source: string, final: string, verdict: Verdict) {
-    const q = describe(source, final, verdict)
-    if (q && !this.unresolved.some((x) => x.where === q.where)) this.unresolved.push(q)
-  }
-
   /**
    * 清洗一个块并自行复核。预计太长的先拆开；校验不过时，长块拆小重做，短块带着“缺了什么”重做；
-   * 还不行就让 Agent 模型看着原页重做，仍不行才保留原文并记下来，绝不静默丢内容。输出被截断、超时也拆开重来。
+   * 还不行就让 Agent 模型看着原页重做，仍不行才保留原文，绝不静默丢内容。输出被截断、超时也拆开重来。
    * checked：拼回去以后上一层还会再校验一次，小出入交给上一层处理。
    */
   private async cleanBlock(payloadFor: (chunk: string, feedback?: string) => string, units: string[], depth = 0, afterFail = false, checked = false): Promise<string> {
@@ -183,7 +174,6 @@ export class MarkdownCleaner {
     const size = estimateTokens(original)
     signal?.throwIfAborted()
     const halves = depth < MAX_DEPTH ? splitUnits(units) : null
-    const known = this.unresolved.length
     const inHalves = async ({ parts, join }: Halves, failed: boolean, again = checked) => {
       this.stats.split++
       const first = await this.cleanBlock(payloadFor, parts[0], depth + 1, failed, again)
@@ -235,7 +225,6 @@ export class MarkdownCleaner {
         this.stats.fallback++
         log.warn(`模型没能完成这一块（${e.kind}），无法再拆，保留该块原文`)
         const kept = organizeMarkdown(original).trimEnd()
-        this.note(original, kept, { ok: false, issues: [{ kind: 'lost', detail: '' }], lost: [original] })
         return kept
       }
       if (!(e instanceof LlmError) || !candidates.length) throw e
@@ -247,7 +236,6 @@ export class MarkdownCleaner {
       const redone = await this.rescue(original, payloadFor, best.verdict)
       if (redone) best = redone
       if (redone?.verdict.ok) {
-        this.unresolved.length = known // 整块都换成新的了，拆开时记下的不再作数
         this.stats.rescued++
         this.opt.onRescue?.(undefined, this.stats.rescued)
         return redone.text
@@ -257,12 +245,9 @@ export class MarkdownCleaner {
       this.stats.fallback++
       log.warn(`块多次清洗仍丢内容，保留该块原文（${units.length} 段）`)
       const kept = organizeMarkdown(original).trimEnd()
-      this.unresolved.length = known
-      this.note(original, kept, best.verdict)
       return kept
     }
     this.stats.repaired++
-    if (!checked) this.note(original, best.text, best.verdict)
     return best.text
   }
 
