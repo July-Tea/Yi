@@ -2,6 +2,7 @@
 import { readFile, stat } from 'node:fs/promises'
 import type { FoundDoc, LibraryQuery } from '@shared/library-search'
 import { MAX_PLACES, matcher, searchable, searchBlocks } from '@shared/library-search'
+import { stripCaption } from '@shared/captions'
 import { markerOf, stripSize } from '@shared/columns'
 import { splitParagraphs } from '@shared/paragraphs'
 import { docPath } from './library'
@@ -27,8 +28,8 @@ async function load(id: string, file: string): Promise<Parsed | null> {
   try { record = saved ? JSON.parse(saved) : null } catch { /* 记录损坏：只查原文 */ }
   return {
     stamp,
-    source: splitParagraphs(text).map((b) => (markerOf(b) ? '' : stripSize(b))),
-    translated: record?.entries ? buildRows(text, record, false).map((r) => (r.verbatim ? null : r.translation)) : []
+    source: splitParagraphs(text).map((b) => (markerOf(b) ? '' : stripCaption(stripSize(b)))),
+    translated: record?.entries ? buildRows(text, record, false).map((r) => (r.verbatim ? null : r.translation && stripCaption(r.translation))) : []
   }
 }
 

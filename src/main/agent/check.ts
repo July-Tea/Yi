@@ -5,6 +5,7 @@
  * 两者都只通过 check 工具给 Agent 参考，过不过由它自己判断。
  */
 import { splitParagraphs } from '@shared/paragraphs'
+import { captionOf, isLooseMark } from '@shared/captions'
 import { layoutBody, layoutProblems } from '@shared/table-layout'
 import { groupsOf, markerOf } from '@shared/columns'
 import { directoryRanges, stripDirectory, tokens, verify } from '../verify'
@@ -158,8 +159,8 @@ export function formatProblems(md: string, raw: string): string[] {
   const loose = md.split('\n').filter((l) => /^<sup>\d{1,3}<\/sup>[ \t]+\S/.test(l)).length
   if (loose) problems.push(`还有 ${loose} 段页底注释没写成 [^n] 脚注`)
 
-  const bare = splitParagraphs(md).filter((b) => CAPTION.test(b))
-  if (bare.length) problems.push(`有 ${bare.length} 处图表题注没用 > 引用格式：${bare.slice(0, 3).map(excerpt).join(' ｜ ')}`)
+  const bare = splitParagraphs(md).filter((b) => CAPTION.test(b) && !b.includes('<!--') && captionOf(b))
+  if (bare.length) problems.push(`有 ${bare.length} 处图表题注没用注释标明（段落下一行写 <!-- caption -->，原页居中的写 <!-- caption: align=center -->）：${bare.slice(0, 3).map(excerpt).join(' ｜ ')}`)
 
   const source = verify(raw, md)
   if (source.images?.length) problems.push(`原稿里这些插图缺失：${source.images.map((u) => `![](${u})`).join(' ')}`)
@@ -175,6 +176,7 @@ export function tableProblems(md: string): string[] {
   const blocks = splitParagraphs(md)
   return blocks.flatMap((block, i) => {
     if (layoutBody(block) !== null) return [`有一条表格版式注释没有紧跟在表格后面：${excerpt(block)}（中间不能空行）`]
+    if (isLooseMark(block)) return [`有一条题注的注释没有紧跟在它那一段后面：${excerpt(block)}（中间不能空行）`]
     const list = layoutProblems(block)
     if (!list.length) return []
     const caption = [blocks[i - 1], blocks[i + 1]].find((b) => b && CAPTION.test(unquote(b)))

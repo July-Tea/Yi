@@ -1,5 +1,7 @@
 /** 悬停预览用的索引：脚注、参考文献条目、图和表。全部从当前显示的 Markdown 段落里认，认不出就不给预览。 */
 
+import { captionOf } from './captions'
+
 export type Work = { author: string; year: string; entry: string }
 
 export type RefIndex = {
@@ -19,13 +21,14 @@ const NOTE = /^(?:\[\^([^\]\s]+)\]:|<sup>(\d{1,3})<\/sup>(?=[ \t]))[ \t]*/
 const REFERENCES = /^#{1,6}\s*(?:\d+\.?\s*)?(?:references?|bibliography|works cited|literature cited|参考文献|参考资料)/i
 const ENTRY = /^\s*(?:[-*+]\s+)?(?:\\?\[(\d{1,4})\\?\]|<sup>(\d{1,4})<\/sup>|(\d{1,4})[.)](?=\s))\s*(.*)$/
 /* 题注：块首（允许引用符、加粗）的编号，后面必须是分隔符或换行——「Table 1 displays …」是正文 */
-const CAPTION = /^[ \t]*(?:>[ \t]*|#{1,6}[ \t]*|<[^>\n]+>[ \t]*|\*{1,3}|_{1,2})*(Figure|FIGURE|Fig\.?|FIG\.?|Table|TABLE|图|表)[ \t]*(\d{1,3}[a-z]?)(?![\d.]\d)(?:[ \t]*(?:[.:：|、。．—–]|\*\*|__)|[ \t]*(?=\n|$)|(?<=[图表][ \t]*\d{1,3}[a-z]?)[ \t]+(?=[^\n]{0,60}(?:\n|$)))/
+const CAPTION = /^[ \t]*(?:>[ \t]*|#{1,6}[ \t]*|<[^>\n]+>[ \t]*|\*{1,3}|_{1,2})*(Figure|FIGURE|Fig\.?|FIG\.?|Table|TABLE|Algorithm|ALGORITHM|Box|BOX|Scheme|SCHEME|Exhibit|EXHIBIT|附图|附表|图|表|算法)[ \t]*((?:[A-Z][.-]?)?\d{1,3}[a-z]?)(?![\d.]\d)(?:[ \t]*(?:[.:：|、。．—–]|\*\*|__)|[ \t]*(?=\n|$)|(?<=[图表][ \t]*\d{1,3}[a-z]?)[ \t]+(?=[^\n]{0,60}(?:\n|$)))/
 const IMAGE_LINE = /^[ \t]*(?:>[ \t]*)?(?:!\[[^\]]*\]\([^)]*\)|<img\b[^>]*>|<\/?(?:p|div|figure|center)\b[^>]*>)[ \t]*$/i
 const IMAGE = /^(?:\s*(?:!\[[^\]]*\]\([^)]*\)|<img\b[^>]*>|<\/?(?:p|div|figure|center)\b[^>]*>))+\s*$/i
 const TABLE = /(?:^|\n)[ \t]*(?:<table\b|\|[^\n]*\n[ \t]*\|?[ \t]*:?-{2,})/i
 const YEAR = /(?<!\d)(?:19|20)\d{2}[a-z]?(?!\d)/
 
-export const figureKey = (label: string, number: string) => (/^(t|表)/i.test(label) ? 'tab' : 'fig') + number.toLowerCase()
+const KEYS: [RegExp, string][] = [[/^(?:t|表)/i, 'tab'], [/^附表/, 'xtab'], [/^附图/, 'xfig'], [/^(?:alg|算法)/i, 'alg'], [/^box/i, 'box'], [/^sch/i, 'sch'], [/^exh/i, 'exh']]
+export const figureKey = (label: string, number: string) => (KEYS.find(([rx]) => rx.test(label))?.[1] ?? 'fig') + number.replace(/[.-]/g, '').toLowerCase()
 
 export function buildIndex(blocks: string[]): RefIndex {
   const index: RefIndex = { notes: new Map(), legacy: new Set(), refs: new Map(), works: [], figures: new Map() }
@@ -83,27 +86,35 @@ export function buildIndex(blocks: string[]): RefIndex {
     const caption = CAPTION.exec(body)
     if (!caption) return
     const key = figureKey(caption[1], caption[2])
-    const table = key.startsWith('tab')
-    const has = (b: string) => (table ? TABLE.test(b) : IMAGE.test(b) || /!\[[^\]]*\]\(|<img\b/i.test(b))
+    const table = /^x?tab/.test(key)
+    const mixed = !/^x?(?:tab|fig)/.test(key) // Exhibit、Box、Algorithm 里可能是图，也可能是表、代码
+    const starts = (b: string) => TABLE.test(b) && b.trimStart().search(TABLE) === 0
+    const code = (b: string) => /^(?:```|~~~)/.test(b)
+    const has = (b: string) => (mixed && (starts(b) || code(b))) || (table ? TABLE.test(b) : IMAGE.test(b) || /!\[[^\]]*\]\(|<img\b/i.test(b))
     let parts = [block]
     let found = has(block)
+    let end = i
     if (!found) {
       // 图通常在题注上面，表通常在下面；编号独占一行的（**FIGURE 1**）内容一定在下面
       const alone = !body.split('\n')[0].slice(caption[0].length).replace(/[*_\s.]/g, '')
-      for (const step of table || alone ? [1, -1] : [-1, 1]) {
+      const next = blocks[i + 1] ?? ''
+      const below = table || alone || (mixed && (starts(next) || code(next))) // 算法、文本框的题注下面紧跟着代码或表格，就是它的
+      for (const step of below ? [1, -1] : [-1, 1]) {
         const near: string[] = []
         let j = i + step
         // 编号和图表之间可能隔着一行小标题
         if (step > 0 && blocks[j] !== undefined && !has(blocks[j]) && blocks[j].length < 200 && !CAPTION.test(blocks[j]) && blocks[j + 1] !== undefined && has(blocks[j + 1])) near.push(blocks[j++])
-        const bare = (b: string) => (table ? TABLE.test(b) && b.trimStart().search(TABLE) === 0 : IMAGE.test(b))
+        const bare = (b: string) => (mixed && (starts(b) || code(b))) || (table ? starts(b) : IMAGE.test(b))
         while (blocks[j] !== undefined && bare(blocks[j])) {
           step < 0 ? near.unshift(blocks[j]) : near.push(blocks[j])
           j += step
           found = true
         }
-        if (found) { parts = step < 0 ? [...near, block] : [block, ...near]; break }
+        if (found) { parts = step < 0 ? [...near, block] : [block, ...near]; end = step < 0 ? i : j - 1; break }
       }
     }
+    // 图表下面的附注一起带上
+    if (found) while (blocks[end + 1] !== undefined && captionOf(blocks[end + 1])?.kind === 'note') parts.push(blocks[++end])
     // 同一个编号出现多处时，带着图表的那处才算数
     if (!index.figures.has(key) || (found && !withAsset.has(key))) {
       index.figures.set(key, parts.join('\n\n'))

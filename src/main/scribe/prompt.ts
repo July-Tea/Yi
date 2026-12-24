@@ -2,7 +2,7 @@
 import { PAPER } from '@shared/scribe'
 import { RULES } from '../agent/prompt'
 
-export const DEFAULT_GOAL = '把这份 PDF 从第一页到最后一页逐字转录成 Markdown：该留的内容一字不漏，版面噪声不要，空白页跳过，图片从原页裁下来放回原位。注意顺序：按论文的阅读顺序抄，分栏、跨页和图表的先后不要弄乱。'
+export const DEFAULT_GOAL = '把这份 PDF 从第一页到最后一页逐字转录成 Markdown：该留的内容一字不漏，版面噪声不要，空白页跳过，图片从原页裁下来放回原位。注意顺序：按论文的阅读顺序抄，分栏、跨页和图表的先后不要弄乱。注意分段：原文是一段的，稿子里就是一段。不要因为换行、换栏、换页，或者中间隔着图表、脚注，就把一段话断成几段；原文真正分段的地方照样分开。'
 export const DEFAULT_RULES = RULES
 
 export const SCRIBE_SYSTEM = `你是一个转录 Agent，独立把一份 PDF 转录成 Markdown。你在自己的工作文件夹里干活：

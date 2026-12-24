@@ -49,10 +49,11 @@ describe('护栏', () => {
   })
 })
 
-describe('图表题注用引用格式', () => {
+describe('图表题注要标明', () => {
   const at = (block: string) => formatProblems(doc + '\n' + block + '\n', doc).join('；')
-  it('没加引用的题注会提醒；正文里提到图表不算', () => {
+  it('没标明的题注会提醒；正文里提到图表不算', () => {
     for (const c of ['**Fig. 1.** Model.', '**Table 1**\nMeans', 'FIGURE A1', 'Table 2. Estimates.', '图 1：框架']) expect(at(c)).toMatch(/题注没用/)
+    expect(at('**Table 1.** Means\n<!-- caption: align=center -->')).not.toMatch(/题注没用/)
     for (const c of ['Table 1 shows the results.', '> **Table 1** Means', '表 1 显示了结果。']) expect(at(c)).not.toMatch(/题注没用/)
   })
   it('引言前的题注引用不算第二个文首引用块', () => {

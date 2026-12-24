@@ -226,6 +226,26 @@
 .reading td { padding: .5rem .75rem; border-bottom: 1px solid color-mix(in oklch, var(--border) 55%, transparent); }
 .reading :is(ul, ol) > li::marker { color: var(--muted-foreground); }
 
+/* 题注、附注：和图表靠紧，不要引用的竖线。对齐、编号加不加粗照稿子写的来 */
+.reading .yi-caption { font-size: .92em; line-height: 1.6; margin-block: .9em; }
+.reading blockquote.yi-caption { border: 0; padding: 0; }
+.reading blockquote.yi-caption > p { margin-block: .35em; }
+.reading blockquote.yi-caption > :first-child { margin-top: 0; }
+.reading blockquote.yi-caption > :last-child { margin-bottom: 0; }
+.reading .yi-remark { font-size: .84em; color: var(--muted-foreground); }
+.reading .yi-center { text-align: center; }
+.reading .yi-right { text-align: right; }
+.reading .yi-caption.yi-above { margin-block: 1.5em .5em; }
+.reading .yi-caption.yi-below { margin-block: .5em 1.4em; }
+/* 上一段自己留的空要收回一些：负的和正的外边距会相抵 */
+.reading .yi-table + .yi-caption.yi-below, .reading .yi-columns + .yi-caption.yi-below { margin-top: -.6em; }
+.reading .yi-caption.yi-below + .yi-caption.yi-below { margin-top: -1em; }
+.reading .yi-caption.yi-above + .yi-table, .reading .yi-caption.yi-above + .yi-columns { margin-top: .5em; }
+.reading .yi-pic-above { margin-bottom: .5em; }
+.reading .yi-pic-above > img { margin-bottom: 0; }
+.reading .yi-pic-below { margin-top: .5em; }
+.reading .yi-pic-below > img { margin-top: 0; }
+
 /* 并排：窗口再窄也不叠成一栏，图等比缩小，表格在自己那一栏里横滚 */
 .reading .yi-columns { display: grid; gap: clamp(.875rem, 4%, 1.75rem); align-items: start; margin: 1.1em 0; }
 .reading .yi-column { min-width: 0; }
@@ -321,6 +341,7 @@
 .yi-source[data-kind="h2"] { --source-size: 1.2em; }
 .yi-source[data-kind="h3"] { --source-size: 1.07em; }
 .yi-source[data-kind="note"] { --source-size: .85em; }
+.yi-source[data-kind="caption"] { --source-size: .92em; }
 .yi-source[data-kind="raw"] {
   --source-font: ui-monospace, "SF Mono", Menlo, "PingFang SC", "Noto Sans CJK SC", monospace;
   --source-size: .9em; --source-leading: 1.6; --source-code-size: inherit;

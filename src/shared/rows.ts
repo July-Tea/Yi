@@ -4,6 +4,7 @@
  */
 import { isFootnoteBlock } from './footnotes'
 import { splitParagraphs } from './paragraphs'
+import { copyCaption, stripCaption } from './captions'
 import { groupsOf, isImage, markerOf } from './columns'
 
 export type Point = { row: number; off: number }
@@ -60,7 +61,11 @@ export function mergeUp(blocks: string[], order: number[], row: number): { block
   // 中间隔着并排的标记：不在同一栏，接起来版面就乱了
   const apart = blocks.slice(prev + 1, row).some((b) => markerOf(b))
   if (blocks[row].trim() && blocks[prev].trim() && (apart || isSealed(blocks[row]) || isSealed(blocks[prev]))) return { blocks, caret: end }
-  return replaceSelection(blocks, order, { anchor: end, focus: { row, off: 0 } }, '')
+  // 题注的注释要留在合并后的最末尾：先摘下来再接，跟着上一段走；上一段是空的就跟着这一段
+  const own = stripCaption(blocks[prev])
+  const merged = own.trim() ? copyCaption(blocks[prev], own + stripCaption(blocks[row])) : own + blocks[row]
+  const joined = replaceSelection(blocks, order, { anchor: end, focus: { row, off: 0 } }, '')
+  return { blocks: joined.blocks.map((b, i) => (i === joined.caret.row ? merged : b)), caret: { ...joined.caret, off: own.length } }
 }
 
 /** 离开某段时整理：空段删掉，段内空行拆成新段；map 把旧位置换算到整理后的位置。 */

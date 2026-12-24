@@ -3,6 +3,7 @@
  * 这里只处理规则能确定的情形：前半段没有收尾、后半段以小写字母（或续写标点）开头，
  * 且两者之间只隔着图/表/图注。合并后，被隔开的图表紧跟在合并后的段落之后，顺序不变。
  */
+import { captionOf } from '@shared/captions'
 import { splitParagraphs } from '@shared/paragraphs'
 
 const IMAGE = /^!\[[^\]]*\]\([^)]*\)(?:\s*!\[[^\]]*\]\([^)]*\))*$/
@@ -10,7 +11,7 @@ const CAPTION = /^(?:>\s*)?(?:\*\*)?(?:Figure|Fig\.|Table|图|表)\s*\d+/i
 const TABLE = /^(?:\||<table\b)/i
 const NOTE = /^(?:>\s*)?(?:\*\*)?(?:Note|Source|Notes)[:.]/i
 
-export const isFloat = (b: string) => IMAGE.test(b.trim()) || CAPTION.test(b) || TABLE.test(b) || NOTE.test(b)
+export const isFloat = (b: string) => IMAGE.test(b.trim()) || CAPTION.test(b) || TABLE.test(b) || NOTE.test(b) || !!captionOf(b)
 /** 普通正文段：不是标题、列表、引用、公式、代码、表格、图 */
 export const isProse = (b: string) => !/^(?:#|>|[-*+]\s|\d+\.\s|\$\$|```|~~~|!\[|\||<)/.test(b) && !isFloat(b)
 const ENDS = /[.!?。！？;；:：…)"”’\]*_]\s*$/

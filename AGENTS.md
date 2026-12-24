@@ -59,6 +59,7 @@
 - 会整段换掉文字的操作（重新翻译、采纳改动、复核），动手前先用 `src/shared/covered.ts` 算出划在上面的批注和手动改过的译文，经 `confirmCover` 问一声；新加这类操作时也要接上。
 - 目录在正文左侧（短横线、浮层、固定栏都是），评论卡片在右侧。原文页的目录在右半边稿子的左侧，不压 PDF，也不让 PDF 变宽窄。笔记页用同一个 `Outline`，有标题才出现，固定与否单独记。
 - 合并单元格写在 Markdown 表格下一行的注释里（`<!-- table: header=2 merge=A1:A2 lines=grid -->`，`lines` 还可以是 `cols`，表头粗体写 `head=bold`，正文里的分组横线写 `rules=5,9-11`，格式见 `src/shared/table-layout.ts`），表格本身保持原生管道表。改动表格的代码要让注释跟着走。
+- 题注和附注（`src/shared/captions.ts`）：文字是普通段落，下一行写 `<!-- caption -->` 或 `<!-- note -->`，对齐写在里面（`align=center`、`right`，靠左不写），由模型照原页定，不加设置、程序也不量。没写明的（旧稿的 `>` 引用、普通段落）按开头的编号认，只换显示、不改稿子；认错了写 `<!-- caption: off -->`。判断一段是不是题注只用 `captionOf`，不要再另写正则；显示在 `lib/captions.ts`，要在 `remarkColumns` 收走并排标记之前做。译文的注释跟着原文走（`copyCaption`），改对齐不用重译。
 - 并排与图片大小（`src/shared/columns.ts`）：`<!-- columns: 1 1 -->`、`<!-- column -->`、`<!-- /columns -->` 各自成一段，图片下一行写 `<!-- image: width=60% -->`。没配成套的标记当它不存在。改段落先后、增删段落的代码要用这里的函数，删完用 `tidyColumns` 收拾；编辑页、翻译页不显示标记（`group-mark.tsx`），段号跳过它们，但 `blocks` 的下标仍包含标记。
 - 预览里排版面在 `arrange-layer.tsx`：拖动途中只改样式，松手才改稿子，和编辑页共用一份撤销历史（带 `layout` 的步骤在预览里也能撤）。预览的正文不再都是 `.reading` 的直接子元素，按段取用 `place.ts` 的 `PIECE`。
 - Agent 排版只用 `layout-tools.ts` 的三个工具，标记由程序写；复核有自己的工作副本，工具要绑到那一份（`RunInput.layout`）。原页上哪些图表并排由 `src/main/abreast.ts` 判断，不调用模型，只当线索，双栏页面不算。

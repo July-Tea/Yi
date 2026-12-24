@@ -1,6 +1,7 @@
 /** 排版面的工具：模型只说哪几段并排、各占多宽，标记由程序写进工作副本，写不坏正文。 */
 import { readFile, writeFile } from 'node:fs/promises'
 import { withFileMutationQueue } from 'pi-tools/file-mutation-queue.js'
+import { captionOf } from '@shared/captions'
 import { MAX_COLUMNS, arrange, dissolve, groupAt, imageWidth, isImage, markerOf, setImageWidth, wholeOf } from '@shared/columns'
 import { splitParagraphs } from '@shared/paragraphs'
 import { joinBlocks } from '@shared/rows'
@@ -26,7 +27,7 @@ export function findBlock(blocks: string[], ref: string): number {
   let hits = list.flatMap((b, i) => (b.startsWith(want) ? [i] : []))
   if (!hits.length && want.length >= 8) hits = list.flatMap((b, i) => (b.includes(want) ? [i] : []))
   // 「Table 1」既是题注又是正文里的一句：说的是那张表
-  if (hits.length > 1) { const own = hits.filter((i) => blocks[i].startsWith('>') || /^\s*(?:\||<table\b)/i.test(blocks[i])); if (own.length === 1) hits = own }
+  if (hits.length > 1) { const own = hits.filter((i) => blocks[i].startsWith('>') || captionOf(blocks[i]) || /^\s*(?:\||<table\b)/i.test(blocks[i])); if (own.length === 1) hits = own }
   if (!hits.length) throw new Error(`没找到以「${ref.slice(0, 40)}」开头的段落，请从稿子原样摘抄开头几个字`)
   if (hits.length > 1) throw new Error(`有 ${hits.length} 段都以「${ref.slice(0, 40)}」开头，请多抄几个字`)
   return hits[0]

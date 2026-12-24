@@ -4,6 +4,7 @@
  *  - 各有题注的图或表：题注在同一页、同一高度。双栏期刊里左右两栏各放各的，不算并排。
  */
 import type { PdfTextPage } from '@shared/pdf-location'
+import { captionOf } from '@shared/captions'
 import { groupAt, isImage, markerOf, unitOf } from '@shared/columns'
 import { figureAbove, isTwoColumn, linesOf, type PageFinder } from './figures'
 
@@ -86,7 +87,7 @@ export async function findAbreast(blocks: string[], finder: PageFinder, shots: P
   for (let i = 0; i < blocks.length; i++) {
     if (!free(i) || !(isImage(blocks[i]) || isTable(blocks[i]))) continue
     const rows = unitOf(blocks, i)
-    const caption = rows.find((k) => k !== i && /^[>*_#\s]*(?:Figure|Fig|Table|图|表)/i.test(blocks[k]))
+    const caption = rows.find((k) => k !== i && (captionOf(blocks[k])?.kind === 'caption' || /^[>*_#\s]*(?:Figure|Fig|Table|图|表)/i.test(blocks[k])))
     if (caption !== undefined) units.push({ rows, body: i, caption })
   }
   const spot = async (u: (typeof units)[number]) => {

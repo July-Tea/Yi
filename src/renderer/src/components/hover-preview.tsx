@@ -14,7 +14,7 @@ import { cn } from '@/lib/utils'
 const OPEN_MS = 150
 const CLOSE_MS = 220
 const HIGHLIGHT = 'yi-ref'
-const MENTION = /(?:\[(\d{1,4}(?:\s*[,，–—-]\s*\d{1,4})*)\]|(Figures?|Figs?\.|Tables?|图|表)\s?(\d{1,3}[a-z]?))/g
+const MENTION = /(?:\[(\d{1,4}(?:\s*[,，–—-]\s*\d{1,4})*)\]|(Figures?|Figs?\.|Tables?|Algorithms?|Box(?:es)?|Schemes?|Exhibits?|附图|附表|图|表|算法)\s?((?:[A-Z][.-]?)?\d{1,3}[a-z]?))/g
 
 type Card = { markdown: string }
 type Hit = { key: string; card: Card; rect: DOMRect; range?: Range }
@@ -162,7 +162,7 @@ function Popup({ hit, docId, onEnter, onLeave }: { hit: Hit; docId: string; onEn
     <motion.div
       ref={box} data-hover-card="" role="tooltip"
       initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ duration: 0.1 }}
-      className={cn('bg-popover text-popover-foreground fixed z-50 flex max-h-[50vh] max-w-[calc(100vw-1rem)] flex-col rounded-xl border shadow-lg', /^(fig|tab)/.test(hit.key) ? 'w-[38rem]' : 'w-[26rem]')}
+      className={cn('bg-popover text-popover-foreground fixed z-50 flex max-h-[50vh] max-w-[calc(100vw-1rem)] flex-col rounded-xl border shadow-lg', /^(?![nrw])/.test(hit.key) ? 'w-[38rem]' : 'w-[26rem]')}
       style={place ?? { left: 0, top: 0, visibility: 'hidden' }}
     >
       <div className="min-h-0 overflow-auto px-3.5 py-3" data-card-body="">

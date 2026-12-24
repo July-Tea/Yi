@@ -3,6 +3,7 @@
  * 每个 Agent 只改自己那份文件。过不过由它自己对照原页判断，程序只提醒，不拦也不退回。
  * 没做完就停下的，已经改好的照样收进稿子，记下还剩哪几段、哪几页，下次只补这些。
  */
+import { captionOf } from '@shared/captions'
 import { findCharts } from '@shared/charts'
 import { MODEL_ERROR, reasonOf } from '../reason'
 import { createHash } from 'node:crypto'
@@ -344,7 +345,7 @@ function holesIn(markdown: string, part: string, holes: Missing[]): Missing[] {
 /** 说的是哪张表 */
 const titleOf = (blocks: string[], at: number) => {
   const own = tableRange(blocks, at)
-  const caption = blocks.slice(own[0], own[1] + 1).find((b) => b.startsWith('>'))
+  const caption = blocks.slice(own[0], own[1] + 1).find((b) => captionOf(b)?.kind === 'caption') ?? blocks.slice(own[0], own[1] + 1).find((b) => b.startsWith('>'))
   return (caption ?? blocks[at]).replace(/^[>*_#|\s]+/, '').split('\n')[0].replace(/[*_]+/g, '').slice(0, 40)
 }
 

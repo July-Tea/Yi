@@ -14,6 +14,8 @@
  * 数字是各栏的宽度比例。不认识这些注释的软件照常从上往下显示。标记没配成对的，当它不存在。
  * 图片大小写在图片下一行：<!-- image: width=60% -->，占所在那一栏的宽度。
  */
+import { captionFor, captionOf } from './captions'
+
 export const MAX_COLUMNS = 4
 export type Marker = 'open' | 'column' | 'close'
 const MARKER = /^[ \t]*<!--[ \t]*(?:(columns:)[ \t]*([\d. \t]*)|(column)|(\/columns))[ \t]*-->[ \t]*$/i
@@ -199,9 +201,12 @@ export const setImageWidth = (block: string, width: number | null): string | nul
 
 const isTable = (b: string) => /^\s*(?:\||<table\b)/i.test(b)
 const label = (b: string) => b.replace(/^[>*_#\s]+/, '')
-const isFigureCaption = (b: string) => /^(?:(?:Supplementary|Appendix)\s+)?(?:Figure|Fig\.?|图)\s*[A-Z]{0,2}[.-]?\d/i.test(label(b)) && b.length < 1200
-const isTableCaption = (b: string) => /^(?:(?:Supplementary|Appendix)\s+)?(?:Table|表)\s*(?:[A-Z]{0,2}[.-]?\d|[IVX]+\b)/i.test(label(b)) && b.startsWith('>')
-const isNote = (b: string) => b.startsWith('>') && /^(?:Notes?|Source|注|说明|资料来源)\s*[*_]*\s*[:：.]/i.test(label(b))
+/** 写明了、或按开头认得出是题注的；说清是图还是表的，只归那一种 */
+const captions = (b: string, what: 'figure' | 'table') => captionOf(b)?.kind === 'caption' && (captionFor(b) ?? what) === what
+const off = (b: string) => /<!--[ \t]*caption[ \t]*:[ \t]*off\b/i.test(b)
+const isFigureCaption = (b: string) => captions(b, 'figure') || !off(b) && /^(?:(?:Supplementary|Appendix)\s+)?(?:Figure|Fig\.?|图)\s*[A-Z]{0,2}[.-]?\d/i.test(label(b)) && b.length < 1200
+const isTableCaption = (b: string) => captions(b, 'table') || !off(b) && /^(?:(?:Supplementary|Appendix)\s+)?(?:Table|表)\s*(?:[A-Z]{0,2}[.-]?\d|[IVX]+\b)/i.test(label(b)) && b.startsWith('>')
+const isNote = (b: string) => captionOf(b)?.kind === 'note' || b.startsWith('>') && /^(?:Notes?|Source|注|说明|资料来源)\s*[*_]*\s*[:：.]/i.test(label(b))
 
 /**
  * 第 i 段和它紧挨着的题注、注释算一块，挪的时候一起走。几张图共用一条图注时，图注不跟着其中一张走。
@@ -225,8 +230,7 @@ export function unitOf(blocks: string[], i: number): number[] {
     if (get(i - 1) !== undefined && isTableCaption(get(i - 1)!)) out.push(i - 1)
     else if (get(i + 1) !== undefined && isTableCaption(get(i + 1)!)) out.push(i + 1)
   } else return out
-  const last = Math.max(...out)
-  if (get(last + 1) !== undefined && isNote(get(last + 1)!)) out.push(last + 1)
+  for (let k = Math.max(...out) + 1; get(k) !== undefined && isNote(get(k)!); k++) out.push(k)
   return out.sort((a, b) => a - b)
 }
 /** 同上，但题注也代表它那张图、那张表：说「和这一段并排」时，不能只带走题注。 */
@@ -236,6 +240,9 @@ export function wholeOf(blocks: string[], i: number): number[] {
   for (const j of [i + 1, i - 1, i + 2, i - 2]) if (blocks[j] !== undefined && !markerOf(blocks[j])) { const u = unitOf(blocks, j); if (u.length > 1 && u.includes(i)) return u }
   return own
 }
+
+/** 紧挨着图表（或它的题注、附注）的一段：多半就是题注、附注 */
+export const besideFloat = (blocks: string[], i: number): boolean => [i - 1, i + 1].some((k) => { const b = blocks[k]; return b !== undefined && (!!markerOf(b) || isImage(b) || isTable(b) || !!captionOf(b)) })
 
 const isHeading = (b: string) => /^#{1,6}\s/.test(b)
 /** 几段各自成一栏；连着的图和图注合在一栏。凑不成 2–4 栏，或里面有标题的返回 null。 */

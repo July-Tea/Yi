@@ -4,5 +4,5 @@
     "strict": true, "skipLibCheck": true, "esModuleInterop": true, "noEmit": true, "types": ["node"],
     "paths": { "@shared/*": ["./src/shared/*"], "@/lib/*": ["./src/renderer/src/lib/*"] }
   },
-  "include": ["electron.vite.config.ts", "src/main/**/*", "src/preload/**/*", "src/shared/**/*", "tests/**/*", "src/renderer/src/lib/tables.ts", "src/renderer/src/lib/columns.ts", "src/renderer/src/lib/markdown-tree.ts", "src/renderer/src/lib/math-cache.ts"]
+  "include": ["electron.vite.config.ts", "src/main/**/*", "src/preload/**/*", "src/shared/**/*", "tests/**/*", "src/renderer/src/lib/tables.ts", "src/renderer/src/lib/captions.ts", "src/renderer/src/lib/columns.ts", "src/renderer/src/lib/markdown-tree.ts", "src/renderer/src/lib/math-cache.ts"]
 }

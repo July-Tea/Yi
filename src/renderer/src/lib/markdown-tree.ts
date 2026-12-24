@@ -13,6 +13,7 @@ import type { Root } from 'hast'
 import type { Root as MarkdownRoot } from 'mdast'
 import { stripLayout } from '@shared/table-layout'
 import { rehypeMath } from '@/lib/math-cache'
+import { markCaptions, rehypeCaptions } from '@/lib/captions'
 import { rehypeColumns, remarkColumns } from '@/lib/columns'
 import { rehypeTables, remarkTableLayout } from '@/lib/tables'
 
@@ -41,7 +42,7 @@ const schema: Schema = {
     table: [...(defaultSchema.attributes?.table ?? []), 'dataLayout'],
     div: [...(defaultSchema.attributes?.div ?? []), 'dataColumns', 'dataColumn'],
     img: [...(defaultSchema.attributes?.img ?? []), 'dataWidth'],
-    '*': [...(defaultSchema.attributes?.['*'] ?? []), 'align']
+    '*': [...(defaultSchema.attributes?.['*'] ?? []), 'align', 'dataCaption', 'dataNear']
   }
 }
 
@@ -99,11 +100,11 @@ const parser = unified().use(remarkParse).use(remarkGfm).use(remarkMath).use(rem
   .use(remarkTableLayout).use(remarkColumns).use(remarkHtmlPreviews).use(remarkRehype, { allowDangerousHtml: true, footnoteLabel: '注释', footnoteLabelProperties: {} })
 
 // 纯 Markdown 生成的树不必绕经 HTML 解析器。两条路径都经过同一套安全过滤。
-const plain = parser().use(rehypeSanitize, schema).use(rehypeLines).use(rehypeColumns).use(rehypeTables).use(rehypeMath).freeze()
-const rich = parser().use(rehypeRaw).use(rehypeSvgImages).use(rehypeSanitize, schema).use(rehypeLines).use(rehypeColumns).use(rehypeTables).use(rehypeMath).freeze()
+const plain = parser().use(rehypeSanitize, schema).use(rehypeLines).use(rehypeColumns).use(rehypeCaptions).use(rehypeTables).use(rehypeMath).freeze()
+const rich = parser().use(rehypeRaw).use(rehypeSvgImages).use(rehypeSanitize, schema).use(rehypeLines).use(rehypeColumns).use(rehypeCaptions).use(rehypeTables).use(rehypeMath).freeze()
 
-/** 并排与图片大小的注释由 remarkColumns 收走，不必为它们绕经 HTML 解析器 */
-const OWN = /<!--[ \t]*(?:columns:[\d. \t]*|column|\/columns|image:[ \t]*width[ \t]*=[ \t]*\d+%)[ \t]*-->/gi
+/** 并排、图片大小与题注的注释由 remarkColumns、markCaptions 收走，不必为它们绕经 HTML 解析器 */
+const OWN = /<!--[ \t]*(?:columns:[\d. \t]*|column|\/columns|image:[ \t]*width[ \t]*=[ \t]*\d+%|(?:caption|note)(?:[ \t]*:[^\n<>]*?)?)[ \t]*-->/gi
 
 /**
  * 单独成段的 $$…$$ 是独立公式。remark-math 只认 $$ 各占一行的写法，写在一行里的当成行内公式：不居中，带 \tag 编号的还会报错露出源码。
@@ -127,5 +128,6 @@ export function parseTree(text: string): Root {
   const source = hasHtml ? protectSvgBlankLines(text) : text
   const tree = processor.parse(source)
   if (source.includes('$$')) displayMath(tree, source)
+  markCaptions(tree, source)
   return processor.runSync(tree)
 }
