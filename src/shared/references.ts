@@ -1,6 +1,7 @@
 /** 悬停预览用的索引：脚注、参考文献条目、图和表。全部从当前显示的 Markdown 段落里认，认不出就不给预览。 */
 
 import { captionOf } from './captions'
+import { sidesIn } from './columns'
 
 export type Work = { author: string; year: string; entry: string }
 
@@ -79,6 +80,7 @@ export function buildIndex(blocks: string[]): RefIndex {
     if (year && author && author.length > 1 && author.length < 60 && /^\p{Lu}|^(?:van|von|de|del|da|di|le|la)\s/u.test(author)) index.works.push({ author, year, entry })
   }
 
+  const sides = sidesIn(blocks)
   blocks.forEach((block, i) => {
     const lines = block.split('\n')
     const skip = lines.findIndex((l) => !IMAGE_LINE.test(l)) // 图和题注可能在同一块里
@@ -98,7 +100,7 @@ export function buildIndex(blocks: string[]): RefIndex {
       // 图通常在题注上面，表通常在下面；编号独占一行的（**FIGURE 1**）内容一定在下面
       const alone = !body.split('\n')[0].slice(caption[0].length).replace(/[*_\s.]/g, '')
       const next = blocks[i + 1] ?? ''
-      const below = table || alone || (mixed && (starts(next) || code(next))) // 算法、文本框的题注下面紧跟着代码或表格，就是它的
+      const below = sides[i] === 'above' || (sides[i] !== 'below' && (table || alone)) || (mixed && (starts(next) || code(next))) // 算法、文本框的题注下面紧跟着代码或表格，就是它的
       for (const step of below ? [1, -1] : [-1, 1]) {
         const near: string[] = []
         let j = i + step

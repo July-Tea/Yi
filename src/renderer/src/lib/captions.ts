@@ -1,7 +1,7 @@
 /** 题注和附注的显示：认出来的段落加上样式，说明它的那行注释收走。只动渲染出来的树，不动稿子。 */
 import type { Element, Root } from 'hast'
 import type { Root as MarkdownRoot } from 'mdast'
-import { captionOf, isLooseMark } from '@shared/captions'
+import { captionOf, isLooseMark, sidesOf, type Part } from '@shared/captions'
 import { markerOf } from '@shared/columns'
 
 type Node = { type: string; value?: string; children?: Node[]; position?: { start: { line: number; offset?: number }; end: { line: number; offset?: number } }; data?: { hProperties?: Record<string, unknown> } }
@@ -35,18 +35,22 @@ export function markCaptions(tree: MarkdownRoot, text: string): void {
   if (!kinds.size) return
   // 图片大小、表格版式的注释不算隔开
   const flow = list.filter((n) => n.type !== 'html' || !n.value?.startsWith('<!--') || markerOf(n.value))
-  const body = (n: Node | undefined, edge: 'open' | 'close') => !!n && (n.type === 'table' || isPicture(n) || (n.type === 'html' && (/^<(?:table|img|figure)\b/i.test(n.value ?? '') || markerOf(n.value ?? '') === edge)))
-  let attached = false // 上一段是图表，或者是已经挂在图表下面的题注
-  flow.forEach((n, i) => {
+  const partOf = (n: Node): Part => {
     const kind = kinds.get(n)
-    if (!kind) { attached = body(n, 'close'); return }
+    if (kind) return { is: kind.startsWith('note') ? 'note' : 'caption', text: text.slice(n.position?.start.offset, n.position?.end.offset) }
+    if (n.type === 'table' || isPicture(n)) return { is: n.type === 'table' ? 'table' : 'image' }
+    const html = n.type === 'html' ? n.value ?? '' : ''
+    const edge = markerOf(html)
+    return { is: edge ? edge : /^<table\b/i.test(html) ? 'table' : /^<(?:img|figure)\b/i.test(html) ? 'image' : 'text' }
+  }
+  const sides = sidesOf(flow.map(partOf))
+  flow.forEach((n, i) => {
+    const side = sides[i]
+    if (!side) return
+    give(n, { dataCaption: `${kinds.get(n)} ${side}` })
     const [before, after] = [flow[i - 1], flow[i + 1]]
-    // 两头都有图表时，表题归下面的表，其余归上面的
-    const leads = body(after, 'open') && (!attached || (after?.type === 'table' && kind.startsWith('caption')))
-    give(n, { dataCaption: `${kind} ${leads ? 'above' : attached ? 'below' : 'alone'}` })
-    if (leads && isPicture(after)) give(after!, { dataNear: 'below' })
-    if (!leads && attached && isPicture(before)) give(before!, { dataNear: 'above' })
-    attached = !leads && attached
+    if (side === 'above' && isPicture(after)) give(after!, { dataNear: 'below' })
+    if (side === 'below' && isPicture(before)) give(before!, { dataNear: before!.data?.hProperties?.dataNear ? 'both' : 'above' }) // 上面有题注、下面有附注
   })
 }
 
@@ -64,7 +68,8 @@ export function rehypeCaptions() {
         }
         if (dataNear !== undefined) {
           delete child.properties.dataNear
-          if (dataNear === 'above' || dataNear === 'below') child.properties.className = [`yi-pic-${dataNear}`]
+          const near = dataNear === 'both' ? ['above', 'below'] : dataNear === 'above' || dataNear === 'below' ? [dataNear] : []
+          if (near.length) child.properties.className = near.map((x) => `yi-pic-${x}`)
         }
         if (child.tagName === 'div') walk(child) // 题注只在最外层和并排的栏里
       }

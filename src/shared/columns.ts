@@ -14,7 +14,7 @@
  * 数字是各栏的宽度比例。不认识这些注释的软件照常从上往下显示。标记没配成对的，当它不存在。
  * 图片大小写在图片下一行：<!-- image: width=60% -->，占所在那一栏的宽度。
  */
-import { captionFor, captionOf } from './captions'
+import { captionOf, sidesOf, type Part } from './captions'
 
 export const MAX_COLUMNS = 4
 export type Marker = 'open' | 'column' | 'close'
@@ -201,11 +201,14 @@ export const setImageWidth = (block: string, width: number | null): string | nul
 
 const isTable = (b: string) => /^\s*(?:\||<table\b)/i.test(b)
 const label = (b: string) => b.replace(/^[>*_#\s]+/, '')
-/** 写明了、或按开头认得出是题注的；说清是图还是表的，只归那一种 */
-const captions = (b: string, what: 'figure' | 'table') => captionOf(b)?.kind === 'caption' && (captionFor(b) ?? what) === what
-const off = (b: string) => /<!--[ \t]*caption[ \t]*:[ \t]*off\b/i.test(b)
-const isFigureCaption = (b: string) => captions(b, 'figure') || !off(b) && /^(?:(?:Supplementary|Appendix)\s+)?(?:Figure|Fig\.?|图)\s*[A-Z]{0,2}[.-]?\d/i.test(label(b)) && b.length < 1200
-const isTableCaption = (b: string) => captions(b, 'table') || !off(b) && /^(?:(?:Supplementary|Appendix)\s+)?(?:Table|表)\s*(?:[A-Z]{0,2}[.-]?\d|[IVX]+\b)/i.test(label(b)) && b.startsWith('>')
+let seen: { blocks: string[]; sides: ReturnType<typeof sidesOf> } | null = null
+/** 每条题注、附注挂在图表的哪一边。会接连按段来问，稿子没变就用上一次的。 */
+export function sidesIn(blocks: string[]): ReturnType<typeof sidesOf> {
+  if (seen?.blocks.length === blocks.length && seen.blocks.every((b, i) => b === blocks[i])) return seen.sides
+  const sides = sidesOf(blocks.map((b): Part => { const c = captionOf(b); return c ? { is: c.kind, text: b } : { is: markerOf(b) ?? (isImage(b) ? 'image' : isTable(b) ? 'table' : 'text') } }))
+  seen = { blocks: [...blocks], sides }
+  return sides
+}
 const isNote = (b: string) => captionOf(b)?.kind === 'note' || b.startsWith('>') && /^(?:Notes?|Source|注|说明|资料来源)\s*[*_]*\s*[:：.]/i.test(label(b))
 
 /**
@@ -217,19 +220,16 @@ export function unitOf(blocks: string[], i: number): number[] {
   const list = g ? g.columns.find((c) => c.includes(i)) ?? [i] : null
   const get = (k: number) => (list ? (list.includes(k) ? blocks[k] : undefined) : markerOf(blocks[k] ?? '<!-- column -->') ? undefined : blocks[k])
   const out = [i]
-  if (isImage(blocks[i])) {
-    // 从这一串图和图注的开头看起，才知道图注是写在图上面还是下面
-    let start = i
-    while (get(start - 1) !== undefined && (isImage(get(start - 1)!) || isFigureCaption(get(start - 1)!))) start--
-    const above = isFigureCaption(blocks[start]) && start < i
-    const near = above ? i - 1 : i + 1
-    const other = above ? i + 1 : i - 1
-    const shared = (get(other) !== undefined && isImage(get(other)!)) || (!list && !above && markerOf(blocks[i - 1] ?? '') === 'close')
-    if (!shared && get(near) !== undefined && isFigureCaption(get(near)!)) out.push(near)
-  } else if (isTable(blocks[i])) {
-    if (get(i - 1) !== undefined && isTableCaption(get(i - 1)!)) out.push(i - 1)
-    else if (get(i + 1) !== undefined && isTableCaption(get(i + 1)!)) out.push(i + 1)
-  } else return out
+  if (!isImage(blocks[i]) && !isTable(blocks[i])) return out
+  const sides = sidesIn(blocks)
+  const along = (step: 1 | -1) => { const found: number[] = []; for (let k = i + step; get(k) !== undefined && sides[k] === (step < 0 ? 'above' : 'below') && captionOf(blocks[k])?.kind === 'caption'; k += step) found.push(k); return found }
+  const above = along(-1)
+  const own = above.length ? above : along(1)
+  const other = blocks[above.length ? i + 1 : i - 1] ?? ''
+  // 隔壁紧挨着另一张图，或者是一组没有自己题注的并排图：题注是共用的
+  const row = !list && !above.length && markerOf(other) === 'close' ? groupAt(blocks, i - 1) : null
+  const shared = isImage(blocks[i]) && (isImage(other) || (!!row && !row.columns.flat().some((k) => captionOf(blocks[k])?.kind === 'caption')))
+  if (!shared) out.push(...own)
   for (let k = Math.max(...out) + 1; get(k) !== undefined && isNote(get(k)!); k++) out.push(k)
   return out.sort((a, b) => a - b)
 }

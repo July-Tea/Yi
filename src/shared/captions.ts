@@ -69,3 +69,60 @@ export const captionFor = (block: string): 'table' | 'figure' | null => {
   const text = block.replace(/^[>*_#\s]+/, '')
   return TABLE_LABEL.test(text) ? 'table' : /^(?:(?:Supplementary|Supplemental|Appendix|Online Appendix|Extended Data)\s+)?(?:Fig|附?图)/i.test(text) ? 'figure' : null
 }
+
+/** 一段是什么：图、表，并排一组的开头、分栏和结尾，题注、附注；其他都是正文 */
+export type Part = { is: 'image' | 'table' | 'open' | 'column' | 'close' | 'text' } | { is: 'caption' | 'note'; text: string }
+export type Side = 'above' | 'below' | 'alone'
+/** 题注的编号，中英文各写一条的（图 1、Figure 1）算同一条 */
+const numberOf = (text: string) => { const label = LABEL.exec(text.replace(/^[>*_\\†‡\s]+/, ''))?.[0]; return label ? `${captionFor(label)}${/(?:[A-Z]{1,2}[.-]?)?\d[\d.-]*[a-z]?$/.exec(label)?.[0] ?? label}` : null }
+
+/**
+ * 每条题注、附注挂在图表的上面还是下面（不是题注的为 null）。预览和悬停共用，不要各写一套。
+ * 夹在两个图表中间的：上面那个已经有题注了，就归下面；还没有的看说的是图还是表，再不行跟着全篇的习惯走。
+ */
+export function sidesOf(parts: Part[]): (Side | null)[] {
+  const out: (Side | null)[] = parts.map(() => null)
+  const votes = { image: 0, table: 0 } // 有把握的那些：在上面加一，在下面减一
+  const same = (p: Part | undefined, number: string | null) => number !== null && p?.is === 'caption' && numberOf(p.text) === number
+  const pass = (settle: boolean): boolean => {
+    let clear = true
+    let last: { is: 'image' | 'table' | 'group'; taken: boolean } | null = null // 挨在上面的图表，有没有题注了
+    let led = false // 上一条题注说的是接下来的图表
+    let group = { led: false, numbered: false } // 并排的一组：整组的题注写在前面，或各栏有自己的编号
+    parts.forEach((p, i) => {
+      if (p.is !== 'caption' && p.is !== 'note') {
+        if (p.is === 'open') group = { led, numbered: false }
+        if (p.is === 'close') last = { is: 'group', taken: group.led || group.numbered }
+        else if (p.is === 'image' || p.is === 'table') last = { is: p.is, taken: led || (parts[i - 1]?.is === p.is && !!last?.taken) } // 一条题注可以管连着的几张
+        else last = null
+        led = false
+        return
+      }
+      const number = p.is === 'caption' ? numberOf(p.text) : null
+      if (number) group.numbered = true
+      let k = i + 1
+      while (same(parts[k], number)) k++
+      const after = parts[k]?.is
+      const next = after === 'image' || after === 'table' || after === 'open'
+      let side: Side = last ? 'below' : next ? 'above' : 'alone'
+      if (same(parts[i - 1], number)) side = out[i - 1]!
+      else if (p.is === 'caption' && last && next) {
+        const kind = { table: 'table', figure: 'image', none: null }[captionFor(p.text) ?? 'none']
+        if (last.taken) side = 'above'
+        else if (kind && last.is !== after && (last.is === kind || after === kind)) side = after === kind ? 'above' : 'below'
+        else {
+          clear = false
+          if (settle) side = (kind ?? after) === 'table' ? (votes.table >= 0 ? 'above' : 'below') : votes.image > 0 ? 'above' : 'below'
+        }
+      } else if (!settle && p.is === 'caption' && side !== 'alone') {
+        const at = side === 'above' ? after : last?.is
+        if (at === 'image' || at === 'table') votes[at] += side === 'above' ? 1 : -1
+      }
+      out[i] = side
+      if (side === 'below') { if (last) last.taken = true } else { last = null; led = side === 'above' && p.is === 'caption' }
+    })
+    return clear
+  }
+  if (!pass(false)) pass(true)
+  return out
+}

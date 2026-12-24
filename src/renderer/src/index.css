@@ -236,6 +236,7 @@
 .reading .yi-center { text-align: center; }
 .reading .yi-right { text-align: right; }
 .reading .yi-caption.yi-above { margin-block: 1.5em .5em; }
+.reading .yi-caption.yi-above + .yi-caption.yi-above { margin-top: 0; }
 .reading .yi-caption.yi-below { margin-block: .5em 1.4em; }
 /* 上一段自己留的空要收回一些：负的和正的外边距会相抵 */
 .reading .yi-table + .yi-caption.yi-below, .reading .yi-columns + .yi-caption.yi-below { margin-top: -.6em; }
