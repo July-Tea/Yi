@@ -19,14 +19,15 @@ function mathEnd(lines: string[], start: number, closes: (line: string) => boole
   return -1
 }
 
-export function splitParagraphs(text: string): string[] {
-  const blocks: string[] = []
-  let current: string[] = []
+/** 每段从第几行到第几行（含）。 */
+export function paragraphLines(lines: string[]): [number, number][] {
+  const out: [number, number][] = []
+  let from = -1 // 正在攒的这一段从哪一行开始
+  const flush = (to: number) => { if (from >= 0) out.push([from, to]); from = -1 }
   let fence = ''
   let mathTo = -1 // 当前独立公式收尾的行号
   let tableDepth = 0
   let svgDepth = 0
-  const lines = text.replace(/\r\n/g, '\n').split('\n')
   for (const [i, line] of lines.entries()) {
     const stripped = line.trim()
     const marker = stripped[0] === '`' || stripped[0] === '~' ? /^(`{3,}|~{3,})/.exec(stripped) : null
@@ -51,16 +52,15 @@ export function splitParagraphs(text: string): string[] {
     }
     // 并排的标记总是自成一段，紧挨着正文写也一样
     if (!fence && i > mathTo && !tableDepth && !svgDepth && stripped.startsWith('<!--') && markerOf(line)) {
-      if (current.length) blocks.push(current.join('\n').trim())
-      current = []
-      blocks.push(stripped)
-    } else if (!stripped && !(fence || i < mathTo || tableDepth || svgDepth)) {
-      if (current.length) {
-        blocks.push(current.join('\n').trim())
-        current = []
-      }
-    } else current.push(line)
+      flush(i - 1)
+      out.push([i, i])
+    } else if (!stripped && !(fence || i < mathTo || tableDepth || svgDepth)) flush(i - 1)
+    else if (from < 0) from = i
   }
-  if (current.length) blocks.push(current.join('\n').trim())
-  return blocks.filter(Boolean)
+  flush(lines.length - 1)
+  return out
+}
+export function splitParagraphs(text: string): string[] {
+  const lines = text.replace(/\r\n/g, '\n').split('\n')
+  return paragraphLines(lines).map(([a, b]) => lines.slice(a, b + 1).join('\n').trim()).filter(Boolean)
 }

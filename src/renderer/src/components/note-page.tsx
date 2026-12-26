@@ -1,27 +1,29 @@
 /** 笔记页：和论文并排的一篇文档。你直接写，AI 也直接写在同一页上；底下一行说要它做什么。 */
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { ArrowUp, History, Loader2, Maximize2, Minimize2, Plus, Square, X } from 'lucide-react'
+import { ArrowUp, History, Loader2, Maximize2, Minimize2, Square, X } from 'lucide-react'
 import { toast } from 'sonner'
+import { redo, undo } from '@codemirror/commands'
 import { EditorView } from '@codemirror/view'
 import { Markdown, readingLang } from '@/components/markdown'
+import type { ArrangeActions } from '@/components/arrange-layer'
+import { NoteArrange } from '@/components/note-arrange'
+import { CiteCard } from '@/components/cite'
 import { NoteEditor } from '@/components/note-editor'
 import { Button } from '@/components/ui/button'
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { NoteExportMenu } from '@/components/export-menu'
 import { Lightbox } from '@/components/lightbox'
 import { blockAt } from '@/components/note-block'
-import { NoteMenu, insertItems } from '@/components/note-menu'
+import { noteBlocks } from '@shared/note-blocks'
+import { NoteMenu } from '@/components/note-menu'
 import { NoteHistory } from '@/components/note-history'
 import { askFrom, useChatState } from '@/components/chat-panel'
 import { cleanNotes, flushNotes, hasCursor, keepAi, undoAi, useNote } from '@/lib/notes'
-import { useMarks } from '@/lib/marks'
 import { copyText } from '@/lib/copy'
-import { imagesIn, insertImages } from '@/lib/note-insert'
+import { imagesIn, insertImages, insertWidgets, widgetsIn } from '@/lib/note-insert'
 import { exportNote } from '@/lib/export'
 import { Outline, OutlineButton, sourceHeadings, usePinned } from '@/components/outline'
 import { cn } from '@/lib/utils'
 
-const COLLECT = '看我的高亮和评论，把它们按主题整理进笔记，写成一篇连贯的初稿，每个论点附上原文出处；我评论里的疑问，能从论文里找到答案的一并写上。'
 /** 选中笔记里的一段之后能让 AI 做的事 */
 const REWORK = [
   ['改写', '把选中的这段改写得更清楚，意思不变。'],
@@ -48,7 +50,6 @@ export interface NotePageProps {
 
 export function NotePage({ docId, title, file, text, translated, full, onFull, onLink, onTrouble }: NotePageProps) {
   const note = useNote(docId)
-  const marks = useMarks(docId)
   const chat = useChatState(docId, 'ask')
   const [wish, setWish] = useState('')
   const [writing, setWriting] = useState(false)
@@ -66,6 +67,23 @@ export function NotePage({ docId, title, file, text, translated, full, onFull, o
   latest.current = { ai: note?.ai ?? 0, reply: [...chat.msgs].reverse().find((m) => m.role === 'agent')?.text ?? '' }
   const body = useRef<HTMLDivElement>(null)
   const toc = usePinned('note-toc', 'yi.noteOutline', body)
+  const layout = useRef<ArrangeActions | null>(null)
+  // 拖完一段、焦点不在哪个框里时，⌘Z 撤的是笔记，不是旁边的论文
+  useEffect(() => {
+    let mine = false
+    const press = (e: PointerEvent) => { mine = !!(e.target as Element).closest?.('[data-note-page]') }
+    const key = (e: KeyboardEvent) => {
+      if (!mine || !view.current || !(e.metaKey || e.ctrlKey) || e.altKey || e.key.toLowerCase() !== 'z') return
+      const at = document.activeElement
+      if (at instanceof HTMLElement && (at.isContentEditable || at.closest('input, textarea, [role="menu"], [role="dialog"]'))) return
+      e.preventDefault()
+      e.stopImmediatePropagation()
+      ;(e.shiftKey ? redo : undo)(view.current)
+    }
+    document.addEventListener('pointerdown', press, true)
+    window.addEventListener('keydown', key, true)
+    return () => { document.removeEventListener('pointerdown', press, true); window.removeEventListener('keydown', key, true) }
+  }, [])
   const titled = useMemo(() => sourceHeadings(note?.text ?? '').length > 0, [note?.text])
   if (note === null) return null
 
@@ -99,7 +117,7 @@ export function NotePage({ docId, title, file, text, translated, full, onFull, o
   /** 拖进来的是图片：归笔记管。别的（PDF）照旧交给外面导入 */
   const ours = (e: React.DragEvent) => {
     const list = [...e.dataTransfer.items]
-    if (past || !list.some((i) => i.kind === 'file' && i.type.startsWith('image/'))) return false
+    if (past || !list.some((i) => i.kind === 'file' && (i.type.startsWith('image/') || i.type === 'text/html'))) return false
     e.preventDefault()
     e.stopPropagation()
     return true
@@ -114,13 +132,12 @@ export function NotePage({ docId, title, file, text, translated, full, onFull, o
         if (!ours(e) || e.nativeEvent.defaultPrevented && (e.target as Element).closest('.cm-content')) return
         // 没拖到字上：放在末尾
         const v = view.current
-        if (v) { v.dispatch({ selection: { anchor: v.state.doc.length } }); void insertImages(v, docId, imagesIn(e.dataTransfer)) }
+        if (v) { v.dispatch({ selection: { anchor: v.state.doc.length } }); void insertImages(v, docId, imagesIn(e.dataTransfer)); void insertWidgets(v, docId, widgetsIn(e.dataTransfer)) }
       }}
       className="yi-paper bg-background relative flex h-full w-full min-w-0 flex-col">
       <div className="flex h-10 shrink-0 items-center gap-0.5 border-b pr-2 pl-4 select-none">
         <h2 className="text-sm font-medium">笔记</h2>
         <span className="flex-1" />
-        {!past && <InsertMenu docId={docId} view={view} />}
         {!empty && <>
           <Button size="icon" variant="ghost" className="size-7" aria-label="历史版本" onClick={() => { flushNotes(docId); setPicked(null); setPast(true) }}><History className="size-3.5" /></Button>
           <NoteExportMenu onCopy={() => void copyText(docId, cleanNotes(note.text)).then(() => toast.success('已复制笔记'), () => toast.error('复制失败'))} onSave={() => void exportNote(docId, cleanNotes(note.text))} />
@@ -131,7 +148,11 @@ export function NotePage({ docId, title, file, text, translated, full, onFull, o
 
       {past && <NoteHistory docId={docId} now={note.text} onClose={() => setPast(false)} />}
       <div ref={body} className="relative flex min-h-0 flex-1 overflow-clip">
-      {titled && !past && <Outline key={docId} label="笔记目录" root={scroller} pinned={toc.mounted} source={note.text} />}
+      {titled && !past && <Outline key={docId} label="笔记目录" root={scroller} pinned={toc.mounted} source={note.text} onMove={busy || note.draft ? undefined : (from, before) => {
+        const spans = noteBlocks(note.text)
+        const row = (at: number) => spans.findIndex((s) => at >= s.from && at < s.to)
+        layout.current?.section(row(from), before === null ? null : row(before))
+      }} />}
       <div className="relative min-w-0 flex-1">
         <div ref={scroller} className="h-full overflow-auto overscroll-contain" onMouseDown={(e) => {
           // 点在文字下面的空白处：光标放到末尾
@@ -146,17 +167,14 @@ export function NotePage({ docId, title, file, text, translated, full, onFull, o
           v.dispatch({ selection: { anchor: v.state.doc.length } })
           v.focus()
         }}>
-          <div data-note-sheet="" className={cn('yi-note-sheet', !empty && 'min-h-full')} lang={readingLang(note.text)}>
-            <NoteMenu docId={docId} view={view} onView={(src) => setViewing({ src })}>
-              <div><NoteEditor key={docId} docId={docId} note={note} scroller={scroller} view={view} onLink={follow} onView={(src) => setViewing({ src })} onSelect={setPicked} /></div>
-            </NoteMenu>
-            {empty && !busy && text !== null && marks.length > 0 && (
-              <div className="mt-6 grid justify-items-start gap-1 text-sm">
-                <Button variant="outline" size="sm" disabled={chat.busy} onClick={() => void write(COLLECT)}>把我的 {marks.length} 条批注整理成初稿</Button>
-              </div>
-            )}
-          </div>
+          <NoteMenu docId={docId} view={view} layout={layout} onAsk={(text, from) => { setQuote({ text, from }); requestAnimationFrame(() => input.current?.focus()) }} onView={(src) => setViewing({ src })}>
+            <div data-note-sheet="" className="yi-note-sheet min-h-full" lang={readingLang(note.text)}>
+              <NoteEditor key={docId} docId={docId} note={note} scroller={scroller} view={view} onLink={follow} onView={(src) => setViewing({ src })} onSelect={setPicked} />
+            </div>
+          </NoteMenu>
         </div>
+        {!past && <NoteArrange view={view} scroller={scroller} text={note.text} disabled={busy || !!note.draft} actions={layout} />}
+        {!past && <CiteCard docId={docId} view={view} scroller={scroller} disabled={busy || !!note.draft} onGo={follow} />}
         {picked && !busy && (
           <Rework view={view} range={picked} scroller={scroller} disabled={chat.busy} onPick={(message) => void write(message, pickedText())} onAsk={() => { setQuote(pickedText()); setPicked(null); requestAnimationFrame(() => input.current?.focus()) }} />
         )}
@@ -208,20 +226,6 @@ export function NotePage({ docId, title, file, text, translated, full, onFull, o
       </div>
     <Lightbox root={scroller} enabled={false} view={viewing} />
     </aside>
-  )
-}
-
-/** 图片、表格、公式：放在光标那里，没有光标就放末尾 */
-function InsertMenu({ docId, view }: { docId: string; view: React.RefObject<EditorView | null> }) {
-  const chosen = useRef<(() => unknown) | null>(null)
-  return (
-    <DropdownMenu>
-      <DropdownMenuTrigger asChild><Button size="icon" variant="ghost" className="data-[state=open]:bg-accent size-7" aria-label="插入"><Plus className="size-3.5" /></Button></DropdownMenuTrigger>
-      {/* 菜单收起、焦点放开以后再插，光标才留得住 */}
-      <DropdownMenuContent align="end" onCloseAutoFocus={(e) => { e.preventDefault(); const run = chosen.current; chosen.current = null; run?.() }}>
-        {insertItems(() => view.current, docId).map((x) => <DropdownMenuItem key={x.label} className="pl-2 [&_svg]:text-muted-foreground" onSelect={() => { chosen.current = x.run }}>{x.icon} {x.label}</DropdownMenuItem>)}
-      </DropdownMenuContent>
-    </DropdownMenu>
   )
 }
 

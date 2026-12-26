@@ -330,7 +330,7 @@ try {
   await page.getByRole('button', { name: '打开', exact: true }).click()
   await notePage().locator('.yi-note-quote').waitFor(); await wait(500)
   await page.evaluate(() => { document.querySelector('[data-place]').scrollTop = 0 })
-  await notePage().locator('.yi-note-link', { hasText: '原文' }).click()
+  await notePage().locator('.yi-cite, .yi-cite-from').click()
   await card().waitFor()
   await page.keyboard.press('Escape')
   // 窗口窄：笔记和论文照样并排，不盖住论文
@@ -356,6 +356,7 @@ try {
   assert.equal(await card().count(), 0, '正文那边不展开')
 
   // ── 修改：从 PDF 截图补进稿子；没用上的截图不留 ──
+  await wait(800); await app.close(); await launch() // 一个窗口别开太久
   await panelTab('修改')
   await panel().getByText('告诉我怎么改这篇稿子').waitFor()
   assert.equal(await panel().getByText('它的方法是什么？').count(), 0, '两份对话分开')

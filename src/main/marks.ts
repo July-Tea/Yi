@@ -96,3 +96,13 @@ export const applyNote = (id: string, edit: NoteEdit) => inTurn(id, async () => 
   await atomicWrite(await notesFile(id), r.text)
   return { before, after: r.text }
 })
+/** AI 排版：整份交给 change 改；没变就不写。 */
+export const changeNote = (id: string, change: (text: string) => string) => inTurn(id, async () => {
+  const before = await loadNotes(id)
+  const after = change(before)
+  if (after !== before) {
+    await remember(id, before, after, 'ai')
+    await atomicWrite(await notesFile(id), after)
+  }
+  return { before, after }
+})

@@ -127,3 +127,18 @@ describe('validateTranslation：脚注标记', () => {
     expect(validateTranslation('A claim.[^5] More text.', '一个论断。[^5] 更多文字。', '简体中文')).toBeNull()
   })
 })
+
+describe('buildRows：一段是什么由原文定', () => {
+  const one = (source: string, text: string) => buildRows(source, { language: '简体中文', model: 'm', entries: [{ hash: hashOf(source), text }] })[0]
+  it('脚注的全角冒号、换了说法的表注，读出来就是对的；原来就对的一字不动', () => {
+    expect(one('[^16]: In the U.S. survey.', '[^16]：在美国的调查中。')).toMatchObject({ status: 'done', translation: '[^16]: 在美国的调查中。' })
+    expect(one('*Note*. *N* = 210.', '*注*。*N* = 210。').translation).toBe('*注*。*N* = 210。\n<!-- note -->')
+    expect(one('*Note*. *N* = 210.', '*注*：*N* = 210。').translation).toBe('*注*：*N* = 210。')
+    expect(one('Plain text here.', '普通的一段。').translation).toBe('普通的一段。')
+  })
+  it('再存再读不变样', () => {
+    const source = '*Note*. *N* = 210.'
+    const rows = buildRows(source, { language: '简体中文', model: 'm', entries: [{ hash: hashOf(source), text: '*注*。*N* = 210。' }] })
+    expect(buildRows(source, toRecord(rows, '简体中文', 'm'))).toEqual(rows)
+  })
+})

@@ -12,22 +12,26 @@
  *   <!-- /columns -->
  *
  * 数字是各栏的宽度比例。不认识这些注释的软件照常从上往下显示。标记没配成对的，当它不存在。
- * 图片大小写在图片下一行：<!-- image: width=60% -->，占所在那一栏的宽度。
+ * 各栏高矮不一时怎么对齐写在后面：<!-- columns: 1 1 valign=middle -->，不写就是顶端对齐。
+ * 图片的大小和位置写在图片下一行：<!-- image: width=60% align=left -->，宽度占所在那一栏，不写 align 就居中。
  */
 import { captionOf, sidesOf, type Part } from './captions'
 
 export const MAX_COLUMNS = 4
 export type Marker = 'open' | 'column' | 'close'
-const MARKER = /^[ \t]*<!--[ \t]*(?:(columns:)[ \t]*([\d. \t]*)|(column)|(\/columns))[ \t]*-->[ \t]*$/i
+const MARKER = /^[ \t]*<!--[ \t]*(?:(columns:)[ \t]*([\d. \t]*)(?:valign=(top|middle|bottom)[ \t]*)?|(column)|(\/columns))[ \t]*-->[ \t]*$/i
+export type Valign = 'top' | 'middle' | 'bottom'
 
 export const markerOf = (block: string): Marker | null => {
   if (!block.includes('<!--')) return null
   const m = MARKER.exec(block)
-  return m && (m[1] ? 'open' : m[3] ? 'column' : 'close')
+  return m && (m[1] ? 'open' : m[4] ? 'column' : 'close')
 }
 const widthsIn = (block: string) => (MARKER.exec(block)?.[2] ?? '').trim().split(/\s+/).map(Number).filter((n) => n > 0 && Number.isFinite(n))
 
-export interface Group { open: number; close: number; widths: number[]; /** 每一栏里是哪几段 */ columns: number[][] }
+export const parseValign = (block: string): Valign | undefined => { const v = MARKER.exec(block)?.[3]?.toLowerCase() as Valign | undefined; return v === 'top' ? undefined : v }
+
+export interface Group { open: number; close: number; widths: number[]; /** 顶端对齐的不写 */ valign?: Valign; /** 每一栏里是哪几段 */ columns: number[][] }
 
 /** 宽度和栏数对齐：少的按平均补，多的不要。 */
 const fit = (widths: number[], n: number) => {
@@ -36,7 +40,7 @@ const fit = (widths: number[], n: number) => {
 }
 
 /** 找出配成对的标记；of 说明第 i 项是哪种标记。段落和语法树共用。 */
-export function groupRanges<T>(list: readonly T[], of: (item: T) => Marker | null, widths: (item: T) => number[]): Group[] {
+export function groupRanges<T>(list: readonly T[], of: (item: T) => Marker | null, widths: (item: T) => number[], valign?: (item: T) => Valign | undefined): Group[] {
   const out: Group[] = []
   let open = -1
   let columns: number[][] = [[]]
@@ -45,13 +49,13 @@ export function groupRanges<T>(list: readonly T[], of: (item: T) => Marker | nul
     if (kind === 'open') { open = i; columns = [[]] }
     else if (open < 0) return
     else if (kind === 'column') columns.push([])
-    else if (kind === 'close') { out.push({ open, close: i, widths: fit(widths(list[open]), columns.length), columns }); open = -1 }
+    else if (kind === 'close') { out.push({ open, close: i, widths: fit(widths(list[open]), columns.length), columns, ...(valign?.(list[open]) && { valign: valign(list[open]) }) }); open = -1 }
     else columns.at(-1)!.push(i)
   })
   return out
 }
 export const parseWidths = widthsIn
-export const groupsOf = (blocks: string[]): Group[] => (blocks.some((b) => b.startsWith('<!--')) ? groupRanges(blocks, markerOf, widthsIn) : [])
+export const groupsOf = (blocks: string[]): Group[] => (blocks.some((b) => b.startsWith('<!--')) ? groupRanges(blocks, markerOf, widthsIn, parseValign) : [])
 export const groupAt = (blocks: string[], i: number): Group | undefined => groupsOf(blocks).find((g) => i >= g.open && i <= g.close)
 /** 配成对的标记占的段：界面上不当成一段显示。 */
 export function hiddenRows(blocks: string[]): Set<number> {
@@ -61,7 +65,7 @@ export function hiddenRows(blocks: string[]): Set<number> {
 export const withoutMarkers = (blocks: string[]): string[] => (blocks.some((b) => b.startsWith('<!--')) ? blocks.filter((b) => !markerOf(b)) : blocks)
 
 // ── 改动：先拆成一棵浅树，改完再写回去 ──
-interface Row { widths: number[]; columns: number[][] }
+interface Row { widths: number[]; columns: number[][]; valign?: Valign }
 type Node = number | Row
 
 function toNodes(blocks: string[]): Node[] {
@@ -69,7 +73,7 @@ function toNodes(blocks: string[]): Node[] {
   let at = 0
   for (const g of groupsOf(blocks)) {
     for (; at < g.open; at++) out.push(at)
-    out.push({ widths: g.widths, columns: g.columns.map((c) => [...c]) })
+    out.push({ widths: g.widths, valign: g.valign, columns: g.columns.map((c) => [...c]) })
     at = g.close + 1
   }
   for (; at < blocks.length; at++) out.push(at)
@@ -84,6 +88,8 @@ export function widthsText(widths: number[]): string {
   return widths.map((w) => Math.max(1, Math.round((w / total) * 100))).join(' ')
 }
 
+const openMark = (widths: number[], valign?: Valign) => `<!-- columns: ${widthsText(widths)}${valign && valign !== 'top' ? ` valign=${valign}` : ''} -->`
+
 /** 空栏去掉，只剩一栏的就不用并排了。 */
 function write(nodes: Node[], blocks: string[]): string[] {
   const out: string[] = []
@@ -91,7 +97,7 @@ function write(nodes: Node[], blocks: string[]): string[] {
     if (typeof n === 'number') { out.push(blocks[n]); continue }
     const kept = n.columns.flatMap((c, i) => (c.length ? [{ c, w: n.widths[i] }] : []))
     if (kept.length < 2) { kept.forEach(({ c }) => c.forEach((i) => out.push(blocks[i]))); continue }
-    out.push(`<!-- columns: ${widthsText(kept.map((k) => k.w))} -->`)
+    out.push(openMark(kept.map((k) => k.w), n.valign))
     kept.forEach(({ c }, i) => { if (i) out.push('<!-- column -->'); c.forEach((b) => out.push(blocks[b])) })
     out.push('<!-- /columns -->')
   }
@@ -110,11 +116,23 @@ export interface Drop { /** 落在哪一段旁边 */ at: number; side: 'left' | 
 export function place(blocks: string[], moving: number[], { at, side, whole }: Drop, unit: number[] = [at]): string[] | null {
   if (!moving.length || moving.includes(at) || moving.some((i) => blocks[i] === undefined || markerOf(blocks[i]))) return null
   const gone = new Set(moving)
+  // 落在外面、又带着整组并排的：组原样跟着走
+  const top = toNodes(blocks)
+  const lands = top.find((n) => (typeof n === 'number' ? n === at : inColumn(n, at) >= 0))
+  if ((side === 'before' || side === 'after') && lands !== undefined && (typeof lands === 'number' || whole)) {
+    const all = (n: Node) => (typeof n === 'number' ? gone.has(n) : n.columns.flat().every((i) => gone.has(i)))
+    const taken = top.filter(all)
+    if (taken.some((n) => typeof n !== 'number') && taken.flatMap((n) => (typeof n === 'number' ? [n] : n.columns.flat())).length === gone.size) {
+      const rest = top.filter((n) => !all(n))
+      rest.splice(rest.indexOf(lands) + (side === 'after' ? 1 : 0), 0, ...taken)
+      return changed(write(rest, blocks), blocks)
+    }
+  }
   let carried: number | undefined // 整栏挪走时宽度跟着走
   const nodes = toNodes(blocks).flatMap((n): Node[] => {
     if (typeof n === 'number') return gone.has(n) ? [] : [n]
     const mine = n.columns.some((c) => c.includes(at))
-    const left: Row = { widths: [], columns: [] }
+    const left: Row = { widths: [], columns: [], valign: n.valign }
     n.columns.forEach((c, i) => {
       const rest = c.filter((b) => !gone.has(b))
       if (!rest.length) { if (mine && c.length) carried = n.widths[i]; return }
@@ -149,12 +167,12 @@ export function place(blocks: string[], moving: number[], { at, side, whole }: D
 }
 
 /** 把列出的几段排成一组，放在最靠前那一段的位置；它们原来在别的组里的，先从那一组解开。 */
-export function arrange(blocks: string[], columns: number[][], widths?: number[]): string[] {
+export function arrange(blocks: string[], columns: number[][], widths?: number[], valign?: Valign): string[] {
   const all = columns.flat()
   const nodes = toNodes(blocks).flatMap((n): Node[] => (typeof n !== 'number' && n.columns.some((c) => c.some((i) => all.includes(i))) ? n.columns.flat() : [n]))
   const at = nodes.findIndex((n) => typeof n === 'number' && all.includes(n))
   const rest: Node[] = nodes.filter((n) => typeof n !== 'number' || !all.includes(n))
-  rest.splice(at, 0, { widths: fit(widths?.length === columns.length ? widths : [], columns.length), columns })
+  rest.splice(at, 0, { widths: fit(widths?.length === columns.length ? widths : [], columns.length), columns, valign })
   return write(rest, blocks)
 }
 
@@ -162,6 +180,84 @@ export function arrange(blocks: string[], columns: number[][], widths?: number[]
 export const dissolve = (blocks: string[], i: number): string[] => write(toNodes(blocks).flatMap((n): Node[] => (typeof n !== 'number' && inColumn(n, i) >= 0 ? n.columns.flat() : [n])), blocks)
 
 export const resize = (blocks: string[], i: number, widths: number[]): string[] => write(toNodes(blocks).map((n) => (typeof n !== 'number' && inColumn(n, i) >= 0 ? { ...n, widths: fit(widths, n.columns.length) } : n)), blocks)
+
+export const setValign = (blocks: string[], i: number, valign: Valign): string[] => write(toNodes(blocks).map((n) => (typeof n !== 'number' && inColumn(n, i) >= 0 ? { ...n, valign } : n)), blocks)
+/** 第 i 段所在的那一栏往左、往右换一个位置；到头了返回 null。 */
+export function shiftColumn(blocks: string[], i: number, step: -1 | 1): string[] | null {
+  let done = false
+  const nodes = toNodes(blocks).map((n) => {
+    if (typeof n === 'number') return n
+    const [a, b] = [inColumn(n, i), inColumn(n, i) + step]
+    if (a < 0 || b < 0 || b >= n.columns.length) return n
+    const swap = <T>(list: T[]) => { const out = [...list]; [out[a], out[b]] = [out[b], out[a]]; return out }
+    done = true
+    return { ...n, columns: swap(n.columns), widths: swap(n.widths) }
+  })
+  return done ? write(nodes, blocks) : null
+}
+
+// ── 整段的操作：rows 是几段（可以不连着），并排的标记不算 ──
+const headingLevel = (b: string) => /^ {0,3}(#{1,6})(?:\s|$)/.exec(b)?.[1].length ?? 0
+/** 标题管着的一整节：到下一个同级或更高的标题为止。不是标题就是它自己。并排里的标题只管那一栏。 */
+export function sectionOf(blocks: string[], i: number): number[] {
+  const level = headingLevel(blocks[i] ?? '')
+  if (!level) return [i]
+  const own = groupAt(blocks, i)?.columns.find((c) => c.includes(i))
+  const list = own ? own.slice(own.indexOf(i)) : blocks.map((_, k) => k).slice(i)
+  const end = list.findIndex((k, n) => n > 0 && (() => { const l = headingLevel(blocks[k]); return l > 0 && l <= level && !(!own && groupAt(blocks, k)) })())
+  const mine = (end < 0 ? list : list.slice(0, end)).filter((k) => !markerOf(blocks[k]))
+  // 文末的脚注不归最后一节
+  while (mine.length > 1 && /^\s*\[\^[^\]\s]+\][:：]/.test(blocks[mine.at(-1)!])) mine.pop()
+  return mine
+}
+/** 往上、往下挪一个位置：越过隔壁的一整块（图连图注、并排的一组算一块）；在栏里就在那一栏里挪。到头了返回 null。 */
+export function shift(blocks: string[], rows: number[], step: -1 | 1): string[] | null {
+  const moving = rows.filter((i) => blocks[i] !== undefined && !markerOf(blocks[i]))
+  if (!moving.length) return null
+  const edge = step < 0 ? Math.min(...moving) : Math.max(...moving)
+  const column = groupAt(blocks, edge)?.columns.find((c) => c.includes(edge))
+  if (column && moving.every((i) => column.includes(i))) {
+    const at = column[column.indexOf(edge) + step]
+    return at === undefined ? null : place(blocks, moving, { at: (step < 0 ? Math.min : Math.max)(...wholeOf(blocks, at).filter((i) => column.includes(i))), side: step < 0 ? 'before' : 'after' })
+  }
+  let at = edge + step
+  while (moving.includes(at) || (blocks[at] !== undefined && markerOf(blocks[at]) && !groupAt(blocks, at))) at += step
+  if (blocks[at] === undefined) return null
+  const group = groupAt(blocks, at)
+  // 整组都在挪的时候，边上的标记是它自己的
+  if (group && group.columns.flat().every((i) => moving.includes(i))) {
+    at = step < 0 ? group.open - 1 : group.close + 1
+    if (blocks[at] === undefined) return null
+  }
+  const next = groupAt(blocks, at)
+  if (next) return place(blocks, moving, { at: next.columns.flat()[0], side: step < 0 ? 'before' : 'after', whole: true })
+  // 挪的是一整节：越过隔壁的同级一整节
+  const level = headingLevel(blocks[Math.min(...moving)])
+  if (level && moving.length > 1) {
+    if (step > 0) { const over = sectionOf(blocks, at).at(-1)!; return moveTo(blocks, moving, over, 'after') }
+    for (let k = at; k >= 0; k--) { const l = headingLevel(blocks[k]); if (l && l <= level && !groupAt(blocks, k)) return moveTo(blocks, moving, k, 'before') }
+  }
+  const unit = wholeOf(blocks, at)
+  return place(blocks, moving, { at: step < 0 ? Math.min(...unit) : Math.max(...unit), side: step < 0 ? 'before' : 'after' })
+}
+/** 挪到第 at 段的上面、下面；at 在并排里就挪到整组的外面。 */
+export function moveTo(blocks: string[], rows: number[], at: number, side: 'before' | 'after'): string[] | null {
+  const group = groupAt(blocks, at)
+  const beside = group?.columns.flat().find((i) => !rows.includes(i))
+  return group ? (beside === undefined ? null : place(blocks, rows, { at: beside, side, whole: true })) : place(blocks, rows, { at, side })
+}
+export const removeRows = (blocks: string[], rows: number[]): string[] => tidyColumns(write(toNodes(blocks).flatMap((n): Node[] => (typeof n === 'number' ? (rows.includes(n) ? [] : [n]) : [{ ...n, columns: n.columns.map((c) => c.filter((i) => !rows.includes(i))) }])), blocks)).blocks
+/** 「挪到末尾」的末尾：文末那些脚注前面 */
+export const endOf = (blocks: string[]): number => { let k = blocks.length - 1; while (k > 0 && /^\s*\[\^[^\]\s]+\][:：]/.test(blocks[k])) k--; return k }
+/** 照样再来一份，放在后面。 */
+export function duplicateRows(blocks: string[], rows: number[]): string[] {
+  const mine = rows.filter((i) => blocks[i] !== undefined && !markerOf(blocks[i])).sort((a, b) => a - b)
+  if (!mine.length) return blocks
+  const top = toNodes(blocks)
+  const taken = top.filter((n) => (typeof n === 'number' ? mine.includes(n) : n.columns.flat().every((i) => mine.includes(i))))
+  if (taken.some((n) => typeof n !== 'number')) { const at = top.indexOf(taken.at(-1)!) + 1; return write([...top.slice(0, at), ...taken, ...top.slice(at)], blocks) }
+  return [...blocks.slice(0, mine.at(-1)! + 1), ...mine.map((i) => blocks[i]), ...blocks.slice(mine.at(-1)! + 1)]
+}
 
 /** 删改过段落以后收拾一下：空栏、只剩一栏的组。row 是这时关心的那一段，返回它的新段号。 */
 export function tidyColumns(blocks: string[], row = -1): { blocks: string[]; row: number } {
@@ -183,21 +279,36 @@ export function tidyColumns(blocks: string[], row = -1): { blocks: string[]; row
   const next = blocks.flatMap((b, i) => {
     if (drop.has(i)) return []
     const g = bad.find((g) => g.open === i)
-    return [g ? `<!-- columns: ${widthsText(g.widths.filter((_, k) => g.columns[k].length))} -->` : b]
+    return [g ? openMark(g.widths.filter((_, k) => g.columns[k].length), g.valign) : b]
   })
   return { blocks: next, row: row - [...drop].filter((i) => i < row).length }
 }
 
 // ── 图连同它的图注 ──
 const IMAGE = /^!\[[^\]]*\]\([^)\n]+\)$/
-const SIZE = /\n[ \t]*<!--[ \t]*image:[ \t]*width[ \t]*=[ \t]*(\d{1,3})%[ \t]*-->[ \t]*$/i
-export const imageSizeOf = (comment: string): number | null => { const m = SIZE.exec('\n' + comment.trim()); return m ? Math.min(100, Math.max(5, Number(m[1]))) : null }
+const SIZE = /\n[ \t]*<!--[ \t]*image:((?:[ \t]*(?:width[ \t]*=[ \t]*\d{1,3}%|align[ \t]*=[ \t]*(?:left|center|right)))+)[ \t]*-->[ \t]*$/i
+export type ImageAlign = 'left' | 'center' | 'right'
+export interface ImageLook { width: number | null; align: ImageAlign }
+/** 单独一行注释是不是说图片怎么摆的 */
+export const imageLookOf = (comment: string): ImageLook | null => {
+  const body = SIZE.exec('\n' + comment.trim())?.[1]
+  if (body === undefined) return null
+  const width = /width[ \t]*=[ \t]*(\d{1,3})%/i.exec(body)?.[1]
+  return { width: width ? Math.min(100, Math.max(5, Number(width))) : null, align: (/align[ \t]*=[ \t]*(\w+)/i.exec(body)?.[1].toLowerCase() as ImageAlign) ?? 'center' }
+}
 export const stripSize = (block: string): string => (block.includes('<!--') ? block.replace(SIZE, '') : block)
 export const isImage = (block: string): boolean => IMAGE.test(stripSize(block.trim()))
-export const imageWidth = (block: string): number | null => (isImage(block) ? imageSizeOf(SIZE.exec(block.trim())?.[0] ?? '') : null)
+export const imageWidth = (block: string): number | null => imageLook(block).width
+export const imageLook = (block: string): ImageLook => (isImage(block) && imageLookOf(SIZE.exec(block.trim())?.[0] ?? '')) || { width: null, align: 'center' }
+/** 换大小、位置，没提到的照旧；都是默认的就不留注释。不是单独一张图的返回 null。 */
+export function setImageLook(block: string, look: Partial<ImageLook>): string | null {
+  if (!isImage(block)) return null
+  const { width, align } = { ...imageLook(block), ...look }
+  const parts = [...(width === null ? [] : [`width=${Math.round(Math.min(100, Math.max(5, width)))}%`]), ...(align === 'center' ? [] : [`align=${align}`])]
+  return stripSize(block.trim()) + (parts.length ? `\n<!-- image: ${parts.join(' ')} -->` : '')
+}
 /** width 是百分比；null 恢复原来的大小。不是单独一张图的返回 null。 */
-export const setImageWidth = (block: string, width: number | null): string | null =>
-  !isImage(block) ? null : stripSize(block.trim()) + (width === null ? '' : `\n<!-- image: width=${Math.round(Math.min(100, Math.max(5, width)))}% -->`)
+export const setImageWidth = (block: string, width: number | null): string | null => setImageLook(block, { width })
 
 const isTable = (b: string) => /^\s*(?:\||<table\b)/i.test(b)
 const label = (b: string) => b.replace(/^[>*_#\s]+/, '')
@@ -246,9 +357,9 @@ export const besideFloat = (blocks: string[], i: number): boolean => [i - 1, i +
 
 const isHeading = (b: string) => /^#{1,6}\s/.test(b)
 /** 几段各自成一栏；连着的图和图注合在一栏。凑不成 2–4 栏，或里面有标题的返回 null。 */
-export function rowOf(blocks: string[], rows: number[]): string[] | null {
+export function rowOf(blocks: string[], rows: number[], headings = false): string[] | null {
   const columns: number[][] = []
   for (const i of rows) if (!markerOf(blocks[i]) && !columns.some((c) => c.includes(i))) columns.push(wholeOf(blocks, i).filter((k) => !columns.some((c) => c.includes(k))))
-  if (columns.length < 2 || columns.length > MAX_COLUMNS || columns.flat().some((i) => isHeading(blocks[i]))) return null
+  if (columns.length < 2 || columns.length > MAX_COLUMNS || (!headings && columns.flat().some((i) => isHeading(blocks[i])))) return null
   return changed(arrange(blocks, columns), blocks)
 }

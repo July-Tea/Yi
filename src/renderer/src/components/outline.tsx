@@ -12,9 +12,10 @@ import { AnimatePresence, motion } from 'motion/react'
 import { jumpTo } from '@/lib/flash'
 import { Button } from '@/components/ui/button'
 import { POPOVER, useSlide } from '@/lib/slide'
+import { flashAt } from '@/lib/flash-line'
 import { cn } from '@/lib/utils'
 
-type Item = { level: number; text: string; top(): number; jump(): void }
+type Item = { level: number; text: string; offset?: number; top(): number; jump(): void }
 
 function headings(root: HTMLElement): Item[] {
   const all = [...root.querySelectorAll<HTMLElement>('.reading :is(h1,h2,h3):not(.sr-only, [data-side-cards] *)')]
@@ -64,7 +65,7 @@ const CLOSE_MS = 400
 const SAFE = 48
 const TICK = ['w-3', 'w-[9px]', 'w-1.5']
 
-export function Outline({ root, pinned, source, label = '目录' }: { label?: string; root: RefObject<HTMLDivElement | null>; pinned: boolean; source?: string }) {
+export function Outline({ root, pinned, source, label = '目录', onMove }: { /** 拖标题换各节的先后：from 那一节挪到 before 那一节前面，null 是末尾（都是标题在源码里的位置） */ onMove?(from: number, before: number | null): void; label?: string; root: RefObject<HTMLDivElement | null>; pinned: boolean; source?: string }) {
   const parsed = useMemo(() => source === undefined ? undefined : sourceHeadings(source), [source])
   const [items, setItems] = useState<Item[]>([])
   const [active, setActive] = useState(0)
@@ -72,6 +73,8 @@ export function Outline({ root, pinned, source, label = '目录' }: { label?: st
   const rail = useRef<HTMLDivElement>(null)
   const list = useRef<HTMLDivElement>(null)
   const closing = useRef<number>(undefined)
+  /** 刚点过的那一节：文末的滚不到顶上，也认它，直到人自己滚动 */
+  const chosen = useRef<number | null>(null)
 
   useEffect(() => {
     const el = root.current
@@ -81,6 +84,7 @@ export function Outline({ root, pinned, source, label = '目录' }: { label?: st
     let frame = 0
     const locate = () => {
       frame = 0
+      if (chosen.current !== null && found[chosen.current]) return setActive(chosen.current)
       const top = el.getBoundingClientRect().top + 96
       // 标题按文档顺序排列，位置单调：二分查找，不必读每个标题的版面
       let lo = 0
@@ -97,9 +101,9 @@ export function Outline({ root, pinned, source, label = '目录' }: { label?: st
       const view = editor && EditorView.findFromDOM(editor)
       if (parsed && view) {
         found = parsed.map(({ offset, level, text }) => ({
-          level, text,
+          level, text, offset,
           top: () => view.documentTop + view.lineBlockAt(Math.min(offset, view.state.doc.length)).top,
-          jump: () => view.dispatch({ effects: EditorView.scrollIntoView(Math.min(offset, view.state.doc.length), { y: 'start' }) })
+          jump: () => flashAt(view, Math.min(offset, view.state.doc.length))
         }))
       } else {
         found = parsed ? [] : headings(el)
@@ -111,8 +115,11 @@ export function Outline({ root, pinned, source, label = '目录' }: { label?: st
     const observer = new MutationObserver(() => { window.clearTimeout(timer); timer = window.setTimeout(scan, 150) })
     observer.observe(el, { childList: true, subtree: true, characterData: true })
     const scroll = () => { frame ||= requestAnimationFrame(locate) }
+    const free = () => { chosen.current = null }
     el.addEventListener('scroll', scroll, true)
+    for (const name of ['wheel', 'pointerdown', 'keydown'] as const) el.addEventListener(name, free, { capture: true, passive: true })
     return () => {
+      for (const name of ['wheel', 'pointerdown', 'keydown'] as const) el.removeEventListener(name, free, true)
       observer.disconnect()
       window.clearTimeout(timer)
       cancelAnimationFrame(frame)
@@ -147,11 +154,44 @@ export function Outline({ root, pinned, source, label = '目录' }: { label?: st
 
   const top = Math.min(...items.map((h) => h.level))
   const show = () => setOpen(true)
+  // 拖一条标题：它那一节（连同下级）整个挪走
+  const moved = useRef(false)
+  const [carry, setCarry] = useState<{ from: number; end: number; to: number } | null>(null)
+  const grab = (e: React.PointerEvent<HTMLButtonElement>, i: number) => {
+    moved.current = false
+    if (e.button || !onMove || items[i].offset === undefined) return
+    const y0 = e.clientY
+    const next = items.findIndex((h, k) => k > i && h.level <= items[i].level)
+    const end = next < 0 ? items.length : next
+    let to = -1
+    const go = (m: PointerEvent) => {
+      if (!moved.current && Math.abs(m.clientY - y0) < 5) return
+      moved.current = true
+      const box = list.current!
+      const r = box.getBoundingClientRect()
+      if (m.clientY < r.top + 24) box.scrollTop -= 8
+      else if (m.clientY > r.bottom - 24) box.scrollTop += 8
+      const rows = [...box.querySelectorAll<HTMLElement>('[data-toc-item]')]
+      const at = rows.findIndex((el) => { const b = el.getBoundingClientRect(); return m.clientY < b.top + b.height / 2 })
+      to = at < 0 ? items.length : at
+      if (to >= i && to <= end) to = -1 // 还是原来的地方
+      setCarry({ from: i, end, to })
+    }
+    const stop = (m: Event) => {
+      for (const name of ['pointerup', 'pointercancel', 'keydown'] as const) window.removeEventListener(name, stop, true)
+      window.removeEventListener('pointermove', go)
+      setCarry(null)
+      if (m.type === 'keydown') { m.preventDefault(); m.stopPropagation() }
+      if (m.type === 'pointerup' && moved.current && to >= 0) { chosen.current = null; onMove(items[i].offset!, items[to]?.offset ?? null) }
+    }
+    window.addEventListener('pointermove', go)
+    for (const name of ['pointerup', 'pointercancel', 'keydown'] as const) window.addEventListener(name, stop, true)
+  }
   const entries = items.map((h, i) => (
     <button
-      key={i} type="button" data-current={i === active ? '' : undefined} aria-current={i === active ? 'location' : undefined} onClick={h.jump}
+      key={i} type="button" data-toc-item="" onPointerDown={(e) => grab(e, i)} data-drop={carry?.to === i ? 'before' : carry && carry.to === items.length && i === items.length - 1 ? 'after' : undefined} data-current={i === active ? '' : undefined} aria-current={i === active ? 'location' : undefined} onClick={() => { if (moved.current) return; chosen.current = i; setActive(i); h.jump() }}
       style={{ paddingLeft: `${0.625 + (h.level - top) * 0.75}rem` }}
-      className={cn('hover:bg-accent block w-full shrink-0 rounded-md py-1.5 pr-2.5 text-left text-[13px] leading-snug', i === active ? 'text-signal font-medium' : 'text-muted-foreground hover:text-foreground')}
+      className={cn('hover:bg-accent relative block w-full shrink-0 rounded-md py-1.5 pr-2.5 text-left text-[13px] leading-snug', i === active ? 'text-signal font-medium' : 'text-muted-foreground hover:text-foreground', carry && i >= carry.from && i < carry.end && 'opacity-40')}
     >
       <span className="line-clamp-2">{h.text}</span>
     </button>

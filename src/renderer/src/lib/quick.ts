@@ -53,7 +53,7 @@ export async function ask(id: string, key: string, q: string, draft: Draft) {
   patch(id, key, (a) => ({ ...a, turns: [...a.turns.filter((t) => t.a.trim()), { q, a: '', state: 'busy' }] }))
   try {
     const { side: _, ...anchor } = now.anchor
-    const a = await quick(id, { key, kind: 'ask', anchor, turns: before, message: q, ...draft }, (a) => last({ a }))
+    const a = await quick(id, { key, anchor, turns: before, message: q, ...draft }, (a) => last({ a }))
     last(a ? { a, state: 'done' } : { state: 'stopped' })
   } catch (e) { last({ state: 'failed', error: errorText(e) }) }
 }

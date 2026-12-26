@@ -66,15 +66,29 @@
 - 复制出去的 `assets/…` 换成完整路径，贴回本篇再换回来（`src/renderer/src/lib/copy.ts`）；新加复制按钮用里面的 `copyText`。
 - 预览里表格不超出正文宽：先缩小，缩到 `use-wide-tables.ts` 的下限还放不下就在框里横滚。
 - 划词「问 AI」就地问、就地答（`quick-cards.tsx`、`lib/quick.ts`），不开侧栏；「研究」正开着时才直接在那里问。它和评论回复走同一条只读的路（`chat.ts` 的 `aside`），每次都是新的一问，不进「研究」的对话。问答只在界面的内存里，关窗口就没了，这是有意的：要留就记进笔记、留成评论，或「到侧栏接着聊」——转过去的带 `carried`，下次说话时交给 Agent 一次。
-- 划词「记笔记」先出一张小纸条：写一句自己的话（或请 AI 代拟），存成「自己的话 + 原文引用」，空着只存原文；不打开笔记页。放在哪由 `sectionNear` 猜（附近原文以前记的那一节），用户能改；写入都走 `putInNotes`。改这两张纸条跑 `quick` 端到端。
+- 问过、收起来的在页边留个图标；评论摊开在右侧时，和评论排在同一列（`AskGlance`），点了就在那里展开（`quick.docked`）。那一列里的回答也是 `.reading`，按段找正文时要跳过 `[data-side-cards]`。
+- 划词「记笔记」先出一张小纸条：写一句自己的话，存成「自己的话 + 出处」，空着只存原文；选了半句默认补成整句；不打开笔记页。默认放笔记末尾，用户能改；写入都走 `putInNotes`。两张纸条都不放预设的问法和 AI 代拟的按钮（用户要求去掉的）。菜单开着时点别处会落在 `MenuBackdrop` 上，「点外面就收起」的判断要认它（`[data-menu-backdrop]`）。改这两张纸条跑 `quick` 端到端。
 - 侧边栏、论文、笔记、右侧面板可以同时开着：宽度由 `src/shared/share-width.ts` 分，放不下就一起变窄（笔记和面板先让，侧边栏后让），不收起、也不盖住谁；存的只是用户自己拖的宽度，窗口拉宽就恢复。笔记只有用户点「铺满」才盖住论文。改这里跑 `layout` 端到端。
 - 设置开着时 ⌘W 只关设置。关了窗口再打开，回到原来那一篇、那个视图和窗口大小（`LastPage`，只在主进程内存里）；⌘Q 之后从首页开始。
 - 笔记是和论文并排的一页（`note-page.tsx`，传送到 App 的 `[data-note-box]`），不在右侧面板里；它用「研究」那个 Agent，写笔记不经采纳，靠撤销和历史版本兜底。AI 正在写的只作草稿显示（`note-draft`），写完才落盘。里面的按键、选区不归论文（`documentOwnsKeys`）。在笔记页说话时把眼前的笔记连同光标、选区一起给它（`describeNote`）；改哪一处由 `placeEdit` 算，草稿显示和落盘共用。
-- 笔记编辑器（`lib/note-live.ts` 决定哪一段显示成什么，`note-block.tsx` 是渲染好的一块）：图、公式、表格、并排、题注都用预览的 `Markdown` 排，不另写渲染。就地改（点格子、拖图片边、右键菜单 `note-menu.tsx`）只经 `BlockApi.replace` 把变了的几个字写回去，笔记始终是普通 Markdown，光是看、移光标不能改动文件。格子里的撤销、全选要自己接（浏览器的全选会越过格子选中整份笔记）。放图、表格、公式都走 `lib/note-insert.ts`；图片存成 `assets/note-<序号>` 新文件，不覆盖。改这里跑 `note-edit` 端到端，它逐处核对源码。
+- 笔记编辑器（`lib/note-live.ts` 决定哪一段显示成什么，`note-block.tsx` 是渲染好的一块）：图、公式、表格、并排、题注都用预览的 `Markdown` 排，不另写渲染。就地改（点格子、拖图片边、右键菜单 `note-menu.tsx`）只经 `BlockApi.replace` 把变了的几个字写回去，笔记始终是普通 Markdown，光是看、移光标不能改动文件。格子里的撤销、全选要自己接（浏览器的全选会越过格子选中整份笔记）。放图、表格、公式都走 `lib/note-insert.ts`，入口只有右键菜单、粘贴和拖入；笔记页上不放预设的按钮（用户要求去掉的）；图片存成 `assets/note-<序号>` 新文件，不覆盖。改这里跑 `note-edit` 端到端，它逐处核对源码。
+- 笔记里排版面（`note-arrange.tsx`）和预览共用 `ArrangeLayer`，只是段落怎么找（`Surface`）换成问编辑器。分段用 `src/shared/note-blocks.ts` 的 `noteBlocks`（标题紧跟正文时也单独算一段），写回用 `rearrange`：没挪到的段落和空行一个字不动。改这里或 `ArrangeLayer` 跑 `note-arrange`、`arrange` 端到端。
+- 笔记的排版（只在笔记里有的用 `Surface.notes` 区分）：列表一条算一段，挪过以后 `renumber` 重新编号；拖标题带着整节（`sectionOf`，按住 ⌥ 只挪标题，文末脚注不算）；带着整组并排挪时组原样跟着走（`place`）。⌥↑↓ 挪、⌘D 复制、Tab 进退级，目录里能拖整节，拖列边改列宽。右键菜单一律用 `menu-groups.tsx` 画，排版项在 `lib/layout-items.tsx`，表格项在 `lib/table-items.tsx`，笔记和论文共用；不常用的放二级菜单。并排里的一张图、一张表经 `ArrangeActions.pick` 只动它自己。改这里跑 `note-layout` 端到端。
+- 版式注释新增的写法：`<!-- columns: 1 1 valign=middle -->`、`<!-- image: width=60% align=left -->`、`<!-- text: align=center -->`（正文、标题的对齐，不算题注）、表格的 `widths=40,60`（增删换列时跟着走）。列的左中右对齐写在表格自己的 `:---:` 里。
+- 「研究」给笔记排版的工具在 `agent/note-tools.ts`（名字带 `_notes`），「修改」用同一份 `styleTools` 改稿子；复核仍只有 `layoutTools` 那三个。模型只说哪几段，记号由程序写。笔记的排版改动是 `NoteEdit` 的 `layout`，用户同时改了同一处就以用户的为准。
+- 笔记里的引用（`src/shared/cite.ts`）：`[p.4](#quote "完整的原话")` 收成小出处，`> 原话 [p.4](#quote)` 是整段留在正文里的；指着批注的把 `#quote` 换成 `#mark-<id>`。旧写法照样认、不改文件；嵌在句子里的（见 [原话]）不收，收了句子就断了。认引用只用 `citesIn`，排好的块里用 `markdown.tsx` 的 `citeInto`，两边规则要一致。
+  - 整句由程序按稿子补（`citeSpot`），不靠模型摘准；AI 写进笔记的在落盘前过 `settleCites`。页码由 `cite-pages.ts` 拿 PDF 文字层对，不调用模型，对不上就写章节号，不猜。
+  - 停上去的卡片是 `cite.tsx`，点击、悬停都由它在笔记的滚动区上统一接。改这里跑 `cite`、`quick` 端到端。
+- 笔记里的脚注：编号可以是文字（`[^test1]`），角标显示稿子里写的；`note-editor.tsx` 去掉了 lezer 的上标和链接定义，不然会把脚注认错。
+- 组件（`src/shared/widget.ts`）：`widgets/<名字>-<n>.html`，笔记里只是单独成段的普通链接 `[标题](widgets/…html)`，别的软件照样打得开，不要在笔记里发明新语法。文件写好就不改，改组件是另存一份、换掉链接，撤销和历史版本才管用。
+  - 内容不可信：只经 `yi-widget://` 给 `sandbox="allow-scripts"` 的 iframe，不要加 `allow-same-origin`；CSP 断网，响应头和文件里各写一份；`will-frame-navigate` 不许它跳走。界面和它只用 `postMessage` 说高度、颜色、填过的值、右键和报错，不给它任何 Yi 的接口。
+  - 工具是 `make_widget`、`read_widget`、`edit_widget`，只给「研究」；内容、标题和文件名不进日志。导出时和图片一起带走。改这里跑 `widget` 端到端。
+- 设置没保存就要关（Esc、⌘W、叉、点外面、取消、关窗口、退出）都先问（`settings-leave.tsx`）。关窗口和退出由主进程拦（`app:hold`），先问完再停别的事，不要用 `beforeunload`。改这里跑 `settings-leave` 端到端。
 - 会整段换掉文字的操作（重新翻译、采纳改动、复核），动手前先用 `src/shared/covered.ts` 算出划在上面的批注和手动改过的译文，经 `confirmCover` 问一声；新加这类操作时也要接上。
 - 目录在正文左侧（短横线、浮层、固定栏都是），评论卡片在右侧。原文页的目录在右半边稿子的左侧，不压 PDF，也不让 PDF 变宽窄。笔记页用同一个 `Outline`，有标题才出现，固定与否单独记。
 - 合并单元格写在 Markdown 表格下一行的注释里（`<!-- table: header=2 merge=A1:A2 lines=grid -->`，`lines` 还可以是 `cols`，表头粗体写 `head=bold`，正文里的分组横线写 `rules=5,9-11`，格式见 `src/shared/table-layout.ts`），表格本身保持原生管道表。改动表格的代码要让注释跟着走。
 - 题注和附注（`src/shared/captions.ts`）：文字是普通段落，下一行写 `<!-- caption -->` 或 `<!-- note -->`，对齐写在里面（`align=center`、`right`，靠左不写），由模型照原页定，不加设置、程序也不量。没写明的（旧稿的 `>` 引用、普通段落）按开头的编号认，只换显示、不改稿子；认错了写 `<!-- caption: off -->`。判断一段是不是题注只用 `captionOf`，不要再另写正则；显示在 `lib/captions.ts`，要在 `remarkColumns` 收走并排标记之前做。题注归上面还是下面的图表，预览、拖动、悬停都只用 `sidesOf`（按段取用 `sidesIn`）。译文的注释跟着原文走（`copyCaption`），改对齐不用重译。
+- 译文里一段是什么（脚注、题注、表格版式）只由原文定：读取和写入译文都过 `pairing.ts` 的 `copyMarks`，模型把 `[^1]:` 写成 `[^1]：`、把 `*Note.*` 译成 `*注*。` 都会改回来，不靠重译。显示时另认一遍全角冒号（`halfColons`）。脚注在编辑页留在原处，别的页排到文末：脚注显示的是稿子里写的号（`labelNotes`），不用解析器按出现先后另排的。切页时顺着正文读到的停在它前面那段，看着文末那一条的（`Place.tail`）对准那一条。改这里跑 `footnotes`、`place` 端到端。
 - 并排与图片大小（`src/shared/columns.ts`）：`<!-- columns: 1 1 -->`、`<!-- column -->`、`<!-- /columns -->` 各自成一段，图片下一行写 `<!-- image: width=60% -->`。没配成套的标记当它不存在。改段落先后、增删段落的代码要用这里的函数，删完用 `tidyColumns` 收拾；编辑页、翻译页不显示标记（`group-mark.tsx`），段号跳过它们，但 `blocks` 的下标仍包含标记。
 - 预览里排版面在 `arrange-layer.tsx`：拖动途中只改样式，松手才改稿子，和编辑页共用一份撤销历史（带 `layout` 的步骤在预览里也能撤）。预览的正文不再都是 `.reading` 的直接子元素，按段取用 `place.ts` 的 `PIECE`。
 - Agent 排版只用 `layout-tools.ts` 的三个工具，标记由程序写；复核有自己的工作副本，工具要绑到那一份（`RunInput.layout`）。原页上哪些图表并排由 `src/main/abreast.ts` 判断，不调用模型，只当线索，双栏页面不算。

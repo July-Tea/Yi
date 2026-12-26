@@ -6,7 +6,8 @@ import { defaultKeymap, history, historyKeymap } from '@codemirror/commands'
 import { markdown, markdownLanguage } from '@codemirror/lang-markdown'
 import { livePreview, markFresh, setDraft } from '@/lib/note-live'
 import { changed } from '@/lib/changed'
-import { imagesIn, insertImages, takePaste } from '@/lib/note-insert'
+import { imagesIn, insertImages, insertWidgets, takePaste, widgetsIn } from '@/lib/note-insert'
+import { indentItems } from '@shared/note-blocks'
 import { inlineMath } from '@/lib/markdown-math'
 import { sourceHighlight } from '@/lib/source-theme'
 import { placeEdit } from '@shared/notes'
@@ -15,6 +16,20 @@ import { rememberCursor, setNotes, type Note } from '@/lib/notes'
 const outside = Annotation.define<boolean>()
 
 /** ⌘B、⌘I：给选中的字加上或去掉记号。 */
+/** 列表里按 Tab 进一级、⇧Tab 退一级；不在列表里时 Tab 照常（移走焦点） */
+const indent = (dir: 1 | -1) => (view: EditorView): boolean => {
+  const { doc, selection: { main } } = view.state
+  const text = doc.toString()
+  const next = indentItems(text.split('\n'), doc.lineAt(main.from).number - 1, doc.lineAt(main.to).number - 1, dir)
+  if (!next) return false
+  const c = changed(text, next.join('\n'))
+  if (c.from !== c.to || c.insert) {
+    // 光标留在原来那个字前面
+    const spot = (pos: number) => { const l = doc.lineAt(pos); return next.slice(0, l.number - 1).reduce((n, x) => n + x.length + 1, 0) + Math.max(0, next[l.number - 1].length - (l.to - pos)) }
+    view.dispatch({ changes: c, selection: { anchor: spot(main.anchor), head: spot(main.head) }, userEvent: 'input.indent' })
+  }
+  return true
+}
 const wrap = (mark: string) => (view: EditorView) => {
   const { from, to } = view.state.selection.main
   const n = mark.length
@@ -66,8 +81,8 @@ export function NoteEditor({ docId, note, scroller, view: handle, onLink, onView
         doc: note.text,
         extensions: [
           history(),
-          markdown({ base: markdownLanguage, extensions: [inlineMath] }),
-          keymap.of([{ key: 'Mod-b', run: wrap('**') }, { key: 'Mod-i', run: wrap('*') }, { key: 'Escape', run: (v) => { v.contentDOM.blur(); return true } }, ...defaultKeymap, ...historyKeymap]),
+          markdown({ base: markdownLanguage, extensions: [inlineMath, /* 脚注的 [^1]…[^2] 不是上标，[^1]: 也不是链接定义 */ { remove: ['Superscript', 'LinkReference'] }] }),
+          keymap.of([{ key: 'Tab', run: indent(1), shift: indent(-1) }, { key: 'Mod-b', run: wrap('**') }, { key: 'Mod-i', run: wrap('*') }, { key: 'Escape', run: (v) => { v.contentDOM.blur(); return true } }, ...defaultKeymap, ...historyKeymap]),
           EditorView.lineWrapping, sourceHighlight, live, placeholder('开始写'),
           EditorView.contentAttributes.of({ 'aria-label': '笔记', spellcheck: 'false' }),
           EditorView.inputHandler.of((v, _from, _to, text) => {
@@ -86,11 +101,13 @@ export function NoteEditor({ docId, note, scroller, view: handle, onLink, onView
             },
             drop: (e, v) => {
               const files = imagesIn(e.dataTransfer)
-              if (!files.length) return false
+              const widgets = widgetsIn(e.dataTransfer)
+              if (!files.length && !widgets.length) return false
               e.preventDefault()
               const at = v.posAtCoords({ x: e.clientX, y: e.clientY })
               if (at !== null) { v.dispatch({ selection: { anchor: at } }); rememberCursor(docId, at) }
               void insertImages(v, docId, files)
+              void insertWidgets(v, docId, widgets)
               return true
             },
             mousedown: (e) => {

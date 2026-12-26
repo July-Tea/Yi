@@ -33,21 +33,21 @@ async function writeOut(path: string, id: string, text: string, kind: string): P
   const folder = basename(path, extname(path)) + '.assets'
   const linked = relinkImages(text, folder)
   let lost = 0
-  if (linked.images.length) await mkdir(join(dirname(path), folder), { recursive: true })
-  for (const name of linked.images) {
+  const files = [...linked.images.map((name) => ['assets', name]), ...linked.widgets.map((name) => ['widgets', name])]
+  if (files.length) await mkdir(join(dirname(path), folder), { recursive: true })
+  for (const [from, name] of files) {
     try {
       const to = join(dirname(path), folder, name)
       if (!to.startsWith(join(dirname(path), folder) + '/')) throw new Error('非法图片路径')
-      const from = await docPath(id, join('assets', name))
       await mkdir(dirname(to), { recursive: true })
-      await copyFile(from, to)
+      await copyFile(await docPath(id, join(from, name)), to)
     } catch (e) {
       lost++
-      log.warn(`导出时有图片没复制成 ${id}: ${e instanceof Error ? e.message : e}`)
+      log.warn(`导出时有文件没复制成 ${id}: ${(e as NodeJS.ErrnoException).code ?? '路径不对'}`) // 组件的文件名是笔记里的标题，不记
     }
   }
   await atomicWrite(path, linked.text)
-  log.info(`导出 ${id} ${kind} → ${path}（${linked.text.length} 字符，${linked.images.length - lost} 张图片）`)
+  log.info(`导出 ${id} ${kind} → ${path}（${linked.text.length} 字符，${files.length - lost} 个文件）`)
   return { path, lost }
 }
 

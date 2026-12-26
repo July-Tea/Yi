@@ -1,7 +1,7 @@
 /** 题注和附注的显示：认出来的段落加上样式，说明它的那行注释收走。只动渲染出来的树，不动稿子。 */
 import type { Element, Root } from 'hast'
 import type { Root as MarkdownRoot } from 'mdast'
-import { captionOf, isLooseMark, sidesOf, type Part } from '@shared/captions'
+import { captionOf, isLooseMark, sidesOf, textAlign, type Part } from '@shared/captions'
 import { markerOf } from '@shared/columns'
 
 type Node = { type: string; value?: string; children?: Node[]; position?: { start: { line: number; offset?: number }; end: { line: number; offset?: number } }; data?: { hProperties?: Record<string, unknown> } }
@@ -18,9 +18,11 @@ export function markCaptions(tree: MarkdownRoot, text: string): void {
     const last = list.at(-1)
     if (n.type === 'html' && n.value?.startsWith('<!--') && isLooseMark(n.value)) {
       // 紧跟在段落下一行的才算它的；空了一行的谁也不管
-      if (last?.position && n.position && n.position.start.line === last.position.end.line + 1 && ['paragraph', 'blockquote', 'list'].includes(last.type)) {
+      if (last?.position && n.position && n.position.start.line === last.position.end.line + 1 && ['paragraph', 'blockquote', 'list', 'heading'].includes(last.type)) {
         kinds.delete(last)
-        const found = captionOf('x\n' + n.value)
+        const found = last.type === 'heading' ? null : captionOf('x\n' + n.value)
+        const align = textAlign('x\n' + n.value)
+        if (align !== 'left') give(last, { dataAlign: align })
         if (found) kinds.set(last, `${found.kind} ${found.align}`)
       }
       continue
@@ -60,6 +62,11 @@ export function rehypeCaptions() {
     const walk = (node: Root | Element) => {
       for (const child of node.children) {
         if (child.type !== 'element') continue
+        const { dataAlign } = child.properties
+        if (dataAlign !== undefined) {
+          delete child.properties.dataAlign
+          if (dataAlign === 'center' || dataAlign === 'right') child.properties.className = [`yi-${dataAlign}`]
+        }
         const { dataCaption, dataNear } = child.properties
         if (dataCaption !== undefined) {
           delete child.properties.dataCaption

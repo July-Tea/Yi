@@ -20,6 +20,13 @@ const api: YiApi = {
     info: () => invoke('app:info'),
     lastPage,
     keepPage: (page) => ipcRenderer.send('app:page', page),
+    hold: (on) => ipcRenderer.send('app:hold', on),
+    onAskLeave: (listener) => {
+      const handler = () => listener()
+      ipcRenderer.on('app:ask-leave', handler)
+      return () => ipcRenderer.removeListener('app:ask-leave', handler)
+    },
+    leave: () => ipcRenderer.send('app:leave'),
     reveal: (what) => invoke('app:reveal', what),
     onSmartZoom: (listener) => {
       const handler = () => listener()
@@ -67,7 +74,10 @@ const api: YiApi = {
     read: (id) => invoke('notes:read', id),
     write: (id, text, fresh) => invoke('notes:write', id, text, fresh),
     versions: (id) => invoke('notes:versions', id),
+    pages: (id, texts) => invoke('notes:pages', id, texts),
     addImage: (id, data) => invoke('notes:addImage', id, data),
+    addWidget: (id, title, html) => invoke('notes:addWidget', id, title, html),
+    openWidget: (id, path, how) => invoke('notes:openWidget', id, path, how),
     export: (id, text) => invoke('notes:export', id, text)
   },
   images: {

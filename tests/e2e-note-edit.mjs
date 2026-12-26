@@ -17,11 +17,17 @@ writeFileSync(join(folder, 'in.md'), '# Probe\n\nSome text.\n')
 writeFileSync(join(folder, 'document.json'), JSON.stringify({ title: 'Probe', stage: 'ready', updated: new Date().toISOString() }))
 const TABLE = '| 变量 | N |  系数 |\n|:---|--:|---|\n| $x_1$ | 12 | a\\|b |\n| 年龄 |  34 | 0.5 |\n<!-- table: lines=grid -->'
 const START = ['## 图', '![图一](assets/a.svg)\n<!-- image: width=50% -->', '文字里的 ![小图](assets/b.svg) 和 $E=mc^2$。', '$$\na_1\n+ b\n\n= c\n$$', TABLE, '<!-- columns: 1 1 -->\n\n![](assets/a.svg)\n\n<!-- column -->\n\n![](assets/b.svg)\n\n<!-- /columns -->', '图 1：说明文字\n<!-- caption: align=center -->', '结尾*一句*。'].join('\n\n') + '\n'
+mkdirSync(join(data, 'lib', 'doc2'))
+writeFileSync(join(data, 'lib', 'doc2', 'in.md'), '# Second\n\nWords here.\n')
+writeFileSync(join(data, 'lib', 'doc2', 'document.json'), JSON.stringify({ title: 'Second', stage: 'ready', updated: '2026-01-01T00:00:00.000Z' }))
+writeFileSync(join(data, 'lib', 'doc2', 'annotations.json'), JSON.stringify([{ id: 'm', side: 'source', color: 'green', quote: 'Words', prefix: '', suffix: ' here', pos: 0.5, by: 'me', at: new Date().toISOString(), comments: [] }]))
 const file = join(folder, 'yi-notes.md')
 writeFileSync(file, START)
 
 const app = await launch(data, { LIBRARY_DIR: join(data, 'lib') })
 const page = await app.firstWindow()
+// 有人正在用这台电脑时，真的鼠标扫过窗口会打断拖动：只认测试自己发的
+await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setIgnoreMouseEvents(true))
 page.setDefaultTimeout(6000)
 const errors = []
 page.on('pageerror', (e) => errors.push(e.message))
@@ -52,6 +58,7 @@ try {
   assert.equal(await notes.locator('.katex-display').count(), 1, '里面像列表、有空行的公式也是一整个')
   assert.equal(await notes.locator('.yi-columns img').count(), 2, '并排的图')
   assert(!(await notes.locator('.cm-content').innerText()).includes('<!--'), '注释不露出来')
+  assert.deepEqual(await notes.getByRole('button').evaluateAll((l) => l.map((b) => b.getAttribute('aria-label') ?? b.textContent)), ['历史版本', '导出笔记', '铺满', '笔记目录', '发给 AI'])
   await shot('shown')
 
   // ── 表格：点哪格改哪格 ──
@@ -84,7 +91,7 @@ try {
   await page.mouse.move(handle.x + 6, handle.y + 10); await page.mouse.down(); await page.mouse.move(handle.x + 40, handle.y + 10, { steps: 4 }); await shot('resize'); await page.mouse.up()
   await until('写进大小', () => /!\[图一\]\(assets\/a\.svg\)\n<!-- image: width=(?:5[5-9]|6\d|7\d)% -->/.test(read()))
   now = now.replace('width=50%', /width=\d+%/.exec(read())[0]); await same('只改了那个数', now)
-  await menu(pic, '恢复原来的大小'); await edit('去掉大小', /\n<!-- image: width=\d+% -->/.exec(now)[0], '')
+  await menu(pic, '恢复图片大小'); await edit('去掉大小', /\n<!-- image: width=\d+% -->/.exec(now)[0], '')
   await pic.click(); await page.getByRole('dialog', { name: '查看图片' }).waitFor(); await page.keyboard.press('Escape'); await wait(250)
 
   // ── 公式：点一下改源码，底下跟着变 ──
@@ -97,8 +104,8 @@ try {
 
   // ── 插入：放在光标那段后面 ──
   await notes.locator('.cm-line', { hasText: '结尾' }).click()
-  const insert = async (name) => { await notes.getByRole('button', { name: '插入' }).click(); await page.getByRole('menuitem', { name, exact: true }).click() }
-  await insert('表格'); await cell.waitFor(); await page.keyboard.type('甲'); await page.keyboard.press('Tab'); await page.keyboard.type('乙')
+  const insert = (name, on) => menu(notes.locator('.cm-line', { hasText: on }).last(), name)
+  await insert('插入表格', '结尾'); await cell.waitFor(); await page.keyboard.type('甲'); await page.keyboard.press('Tab'); await page.keyboard.type('乙')
   const added = '| 甲 | 乙 |  |\n| --- | --- | --- |\n|  |  |  |\n|  |  |  |'
   await until('插入表格', () => read() === opened.trimEnd() + '\n\n' + added + '\n')
   assert((await notes.locator('.yi-table').last().locator('tr').last().boundingBox()).height > 20, '空的一行也有正常的高度')
@@ -108,7 +115,7 @@ try {
   const last = await block.last().boundingBox()
   await page.mouse.click(sheet.x + sheet.width / 2, last.y + last.height + 25); await page.keyboard.type('后话')
   await until('表格下面接着写', () => read().trimEnd().endsWith(added + '\n\n后话'))
-  await insert('公式'); await page.getByRole('menu').waitFor({ state: 'detached' }); await until('光标在公式里', () => page.evaluate(() => document.activeElement.classList.contains('cm-content')))
+  await insert('插入公式', '后话'); await page.getByRole('menu').waitFor({ state: 'detached' }); await until('光标在公式里', () => page.evaluate(() => document.activeElement.classList.contains('cm-content')))
   await page.keyboard.type('\\frac{a}{b}')
   await until('插入公式', () => read().trimEnd().endsWith('后话\n\n$$\n\\frac{a}{b}\n$$'))
 
@@ -158,6 +165,12 @@ try {
   await notes.getByRole('button', { name: '导出笔记' }).click(); await page.getByRole('menuitem', { name: '导出 Markdown…' }).click()
   await until('写出文件和图片', () => existsSync(to) && existsSync(join(data, 'out.assets', 'note-1.png')) && existsSync(join(data, 'out.assets', 'a.svg')))
   assert(readFileSync(to, 'utf8').includes('![](out.assets/note-1.png)'))
+  // ── 空笔记：有批注也没有别的按钮；空白处右键能插入 ──
+  await page.locator('[data-doc="doc2"] button').first().click(); await until('空笔记', async () => (await notes.locator('.cm-content').innerText()).trim() === '开始写'); await wait(300)
+  assert.deepEqual(await notes.getByRole('button').evaluateAll((l) => l.map((b) => b.getAttribute('aria-label') ?? b.textContent)), ['铺满', '发给 AI']); await shot('empty')
+  const blank = await notes.locator('[data-note-sheet]').boundingBox()
+  await page.mouse.click(blank.x + 80, blank.y + blank.height - 60, { button: 'right' }); await page.getByRole('menuitem', { name: '插入表格' }).click(); await cell.waitFor(); await page.keyboard.type('空')
+  await until('插进空笔记', () => existsSync(join(data, 'lib', 'doc2', 'yi-notes.md')) && readFileSync(join(data, 'lib', 'doc2', 'yi-notes.md'), 'utf8').startsWith('| 空 |'))
   assert(!/后话|frac/.test(readFileSync(join(data, 'logs', 'main.log'), 'utf8')), '笔记内容不进日志')
   assert.deepEqual(errors, [])
   console.log('通过')

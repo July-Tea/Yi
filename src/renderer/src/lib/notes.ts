@@ -1,7 +1,8 @@
 /** 笔记在界面这边的状态：打字停下就存；AI 写的从主进程推过来，撞上没存完的改动时在本地再改一遍。 */
 import { useEffect, useSyncExternalStore } from 'react'
 import { toast } from 'sonner'
-import { editNote, insertBlock, insertUnder, noteSections, sectionNear, type NoteDraft } from '@shared/notes'
+import { citesToText } from '@shared/cite'
+import { editNote, insertBlock, insertUnder, type NoteDraft } from '@shared/notes'
 import { notesOpen, openNotes } from '@/lib/note-page'
 
 const SAVE_MS = 400
@@ -112,13 +113,6 @@ export async function putInNotes(id: string, text: string, place: NotePlace = 'c
   patch(id, { reveal: { at: r.end, n: (notes.get(id)!.reveal?.n ?? 0) + 1 } })
   return true
 }
-/** 没得选时放哪：笔记开着、光标停在里面就放光标处，不然接在附近原文以前记的那一节 */
-export async function usualPlace(id: string, marks: { id: string; pos: number }[], pos: number): Promise<NotePlace> {
-  if (notesOpen() && cursors.has(id)) return 'cursor'
-  await loadNotes(id).catch(() => {})
-  const text = notes.get(id)?.text ?? ''
-  return placeOf(noteSections(text), sectionNear(text, marks, pos))
-}
 export const placeOf = (sections: { title: string }[], i: number): NotePlace => (sections[i] ? { under: sections[i].title, nth: sections.slice(0, i).filter((s) => s.title === sections[i].title).length } : 'end')
 /** 给别的软件看的版本：只在 Yi 里有用的链接去掉。 */
-export const cleanNotes = (md: string) => md.replace(/ ?\[原文\]\(#mark-[^)]*\)/g, '').replace(/\[([^\]]*)\]\(#(?:quote|page-\d+|mark-[^)]*)\)/g, '$1')
+export const cleanNotes = (md: string) => citesToText(md).replace(/ ?\[原文\]\(#mark-[^)]*\)/g, '').replace(/\[([^\]]*)\]\(#(?:quote|page-\d+|mark-[^)]*)\)/g, '$1')

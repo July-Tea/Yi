@@ -4,8 +4,8 @@
  */
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react'
 import { createPortal } from 'react-dom'
-import { MessageSquareText, NotebookPen, Sparkles, Trash2 } from 'lucide-react'
-import { anchorOf, COLORS, type Mark, type MarkColor } from '@shared/marks'
+import { MessageSquareText, NotebookPen, Sparkles, Trash2, X } from 'lucide-react'
+import { anchorOf, COLORS, type Mark, type MarkColor, haystack } from '@shared/marks'
 import { Button } from '@/components/ui/button'
 import { ColorDots, Composer, Glance, NoColor, Thread } from '@/components/thread'
 import { scrollToRange } from '@/components/find-bar'
@@ -14,11 +14,13 @@ import { domText, fromRange, toRange, type DomText } from '@/lib/dom-text'
 import { askReply, changeMark, lastColor, newComment, newMark, rememberColor, clearColor, located, removeMark, setLost, useMarks, type Draft } from '@/lib/marks'
 import { underPoint } from '@/lib/text-target'
 import { documentOwnsKeys } from '@/lib/keys'
-import { AskCard, NoteSlip } from '@/components/quick-cards'
+import { AskCard, AskGlance, NoteSlip } from '@/components/quick-cards'
 import { noteOfTurns, noteWith } from '@shared/notes'
+import { findQuote } from '@shared/cite'
+import { citePicked } from '@/lib/cites'
 import { notesOpen, openNotes } from '@/lib/note-page'
-import { putInNotes, usualPlace, type NotePlace } from '@/lib/notes'
-import { answered, dropAsk, dropEmpty, startAsk, useAsks, type Ask } from '@/lib/quick'
+import { putInNotes, type NotePlace } from '@/lib/notes'
+import { answered, dropAsk, dropEmpty, startAsk, stopQuick, useAsks, type Ask } from '@/lib/quick'
 import { toast } from 'sonner'
 import { cn } from '@/lib/utils'
 
@@ -69,14 +71,15 @@ export function MarkLayer({ docId, scroller, content, side, draftNow, beside, zo
   const [open, setOpen] = useState<{ id: string; focus: boolean; /** 点右侧图标打开的：浮窗从图标那里出来 */ bubble?: boolean } | null>(null)
   const [draft, setDraft] = useState<{ range: Range; anchor: Anchor } | null>(null) // 正在写第一条评论，还没落成批注
   // 就地问、记笔记：一次只开一张。mark 是已经有的那条批注
-  const [quick, setQuick] = useState<{ type: 'ask'; key: string; range: Range } | { type: 'note'; range: Range; anchor: Anchor; mark?: Mark } | null>(null)
+  const [quick, setQuick] = useState<{ type: 'ask'; key: string; range: Range; /** 从右侧那一列点开的：就在那里展开 */ docked?: boolean } | { type: 'note'; range: Range; anchor: Anchor; mark?: Mark } | null>(null)
   const allAsks = useAsks(docId)
   const asks = useMemo(() => allAsks.filter((a) => a.anchor.side === side), [allAsks, side])
   const asking = quick?.type === 'ask' ? asks.find((a) => a.key === quick.key) : undefined
   const typed = useRef(false)
   const [bubbles, setBubbles] = useState<{ id: string; top: number; left: number; count: number }[]>([])
-  /** 问过、已经收起的：按键认，回答一截截来的时候不必重找 */
-  const askedKeys = asks.filter((a) => a.turns.length && a.key !== asking?.key).map((a) => a.key).join()
+  const docked = quick?.type === 'ask' && !!quick.docked
+  /** 问过、已经收起的（在右侧展开的也算，位置还占着）：按键认，回答一截截来的时候不必重找 */
+  const askedKeys = asks.filter((a) => a.turns.length && (docked || a.key !== asking?.key)).map((a) => a.key).join()
   const asked = useMemo(() => asks.filter((a) => askedKeys.split(',').includes(a.key)), [askedKeys])
   const reading = () => scroller.current?.querySelector('.reading') ?? null
 
@@ -123,13 +126,17 @@ export function MarkLayer({ docId, scroller, content, side, draftNow, beside, zo
   // 右侧的评论：摊开时是和原句对齐的卡片，收起时是图标
   const stack = useRef<HTMLDivElement>(null)
   const lines = useRef(new Map<string, number>())
-  const active = draft ? DRAFT : open?.id
+  const active = draft ? DRAFT : open?.id ?? (cards && docked && asking ? ASKED + asking.key : undefined)
   const askRanges = useRef(new Map<string, Range>())
+  const [askPlaced, setAskPlaced] = useState(0)
   useLayoutEffect(() => {
     askRanges.current = new Map(asked.flatMap((a) => { const r = find(a.anchor); return r ? [[a.key, r] as const] : [] }))
     const list = [...askRanges.current.values()]
     if (list.length) CSS.highlights.set('yi-asked', new Highlight(...list)); else CSS.highlights.delete('yi-asked')
+    setAskPlaced((n) => n + 1)
   }, [asked, find])
+  /** 在正文里找得到的才画 */
+  const spots = useMemo(() => asked.filter((a) => askRanges.current.has(a.key)), [asked, askPlaced])
   /** 展开的那张和原句对齐，别的上下让开 */
   const arrange = useCallback((smooth: boolean) => {
     const els = [...(stack.current?.children ?? [])] as HTMLElement[]
@@ -157,8 +164,8 @@ export function MarkLayer({ docId, scroller, content, side, draftNow, beside, zo
   useLayoutEffect(() => {
     const box = scroller.current
     const column = box?.querySelector<HTMLElement>('.reading-column')
-    if (!box || !column || !(talks.length || draft || asked.length)) { setBubbles((b) => (b.length ? [] : b)); return }
-    const items = [...talks.map((m) => ({ id: m.id, count: m.comments.length, range: ranges.current.get(m.id)! })), ...(cards && draft ? [{ id: DRAFT, count: 0, range: draft.range }] : []), ...(cards ? [] : asked.flatMap((a) => { const range = askRanges.current.get(a.key); return range ? [{ id: ASKED + a.key, count: 0, range }] : [] }))]
+    if (!box || !column || !(talks.length || draft || spots.length)) { setBubbles((b) => (b.length ? [] : b)); return }
+    const items = [...talks.map((m) => ({ id: m.id, count: m.comments.length, range: ranges.current.get(m.id)! })), ...(cards && draft ? [{ id: DRAFT, count: 0, range: draft.range }] : []), ...spots.flatMap((a) => { const range = askRanges.current.get(a.key); return range ? [{ id: ASKED + a.key, count: 0, range }] : [] })]
     if (!items.length) { setBubbles((b) => (b.length ? [] : b)); return }
     const measure = () => {
       const zoom = (column as { currentCSSZoom?: number }).currentCSSZoom ?? 1
@@ -198,7 +205,7 @@ export function MarkLayer({ docId, scroller, content, side, draftNow, beside, zo
     const grown = new ResizeObserver(() => arranging.current(true))
     if (cards) for (const el of stack.current!.children) grown.observe(el)
     return () => { observer.disconnect(); grown.disconnect(); column.removeEventListener('contentvisibilityautostatechange', soon, true); window.clearTimeout(timer); cancelAnimationFrame(raf) }
-  }, [talks, cards, draft, asked])
+  }, [talks, cards, draft, spots])
   useLayoutEffect(() => {
     if (!cards) return
     arrange(true)
@@ -216,7 +223,7 @@ export function MarkLayer({ docId, scroller, content, side, draftNow, beside, zo
   const [hovered, setHovered] = useState<string | null>(null)
   // 正展开的、正在写评论的、指着卡片的那一处标得更深
   useLayoutEffect(() => {
-    const range = quick?.range ?? draft?.range ?? (openMark ? ranges.current.get(openMark.id) : cards && hovered && talks.some((m) => m.id === hovered) ? ranges.current.get(hovered) : undefined)
+    const range = quick?.range ?? draft?.range ?? (openMark ? ranges.current.get(openMark.id) : cards && hovered ? (hovered.startsWith(ASKED) ? askRanges.current.get(hovered.slice(ASKED.length)) : talks.some((m) => m.id === hovered) ? ranges.current.get(hovered) : undefined) : undefined)
     if (range) { const h = new Highlight(range); h.priority = 1; CSS.highlights.set('yi-mark-now', h) } else if (CSS.highlights.get('yi-mark-now') !== glowing.current) CSS.highlights.delete('yi-mark-now')
   }, [draft, quick, openMark, hovered, cards, placed])
 
@@ -228,7 +235,7 @@ export function MarkLayer({ docId, scroller, content, side, draftNow, beside, zo
     if (!target) return
     if ('mark' in target && !all.length) return // 还没读回来
     onReached()
-    const range = 'mark' in target ? ranges.current.get(target.mark) : find({ quote: target.quote, prefix: '', suffix: '', pos: 0 })
+    const range = 'mark' in target ? ranges.current.get(target.mark) : (() => { const p = page(); const hit = p && findQuote(haystack(p.dom.text), target.quote); return hit ? toRange(p.dom, hit.start, hit.end) : null })()
     if (!range) { onMissing(); return }
     setPicked(null)
     close()
@@ -274,7 +281,7 @@ export function MarkLayer({ docId, scroller, content, side, draftNow, beside, zo
     const range = askRanges.current.get(key)
     if (!range) return
     close()
-    setQuick({ type: 'ask', key, range })
+    setQuick({ type: 'ask', key, range, docked: cards })
   }
   const at = (x: number, y: number): Mark | null => {
     // 几条叠在一起时，取最短的那条
@@ -293,7 +300,7 @@ export function MarkLayer({ docId, scroller, content, side, draftNow, beside, zo
     }
     const away = (e: PointerEvent) => {
       const el = e.target as Element
-      if (layer.current?.contains(el) || el.closest('[data-bubble], [data-side-card], [data-sonner-toaster], [role="menu"]') || typed.current) return
+      if (layer.current?.contains(el) || el.closest('[data-bubble], [data-side-card], [data-sonner-toaster], [role="menu"], [data-menu-backdrop]') || typed.current) return
       close()
     }
     const key = (e: KeyboardEvent) => { if (e.key === 'Escape' && !e.defaultPrevented && !e.isComposing && (open || draft || quick)) { e.preventDefault(); close() } }
@@ -301,7 +308,7 @@ export function MarkLayer({ docId, scroller, content, side, draftNow, beside, zo
     document.addEventListener('pointerdown', away, true)
     document.addEventListener('keydown', key)
     return () => { box.removeEventListener('click', click); document.removeEventListener('pointerdown', away, true); document.removeEventListener('keydown', key) }
-  }, [marks, open, draft, quick, close])
+  }, [marks, open, draft, quick, close, cards])
 
   const done = () => { window.getSelection()?.removeAllRanges(); setPicked(null) }
   const highlight = (color: MarkColor = lastColor() ?? 'yellow'): boolean => {
@@ -351,7 +358,7 @@ export function MarkLayer({ docId, scroller, content, side, draftNow, beside, zo
     toast(typeof place === 'object' ? `记在了「${place.under}」下` : '记进了笔记', { id: 'noted', duration: 5000, action: { label: '打开', onClick: openNotes } })
   }
   const askActions = (item: Ask) => ({
-    onNote: () => { const text = noteOfTurns(answered(item), item.anchor.quote, marked(item.anchor).id); void usualPlace(docId, marks, item.anchor.pos).then((place) => keepNote(text, place)); close() },
+    onNote: () => { const { whole, label } = citePicked(docId, item.anchor); const text = noteOfTurns(answered(item), whole ?? item.anchor.quote, marked(item.anchor).id, label); void keepNote(text, 'end'); close() },
     onKeep: () => {
       const comments = answered(item).flatMap((t) => [newComment(t.q), { ...newComment(t.a), by: 'ai' as const }])
       const same = marks.find((m) => m.quote === item.anchor.quote && Math.abs(m.pos - item.anchor.pos) < 1e-3)
@@ -403,6 +410,7 @@ export function MarkLayer({ docId, scroller, content, side, draftNow, beside, zo
     if (active === id) return
     typed.current = false
     setDraft(null)
+    setQuick(null)
     setOpen({ id, focus: false })
     const r = ranges.current.get(id)
     if (r) scrollToRange(r)
@@ -420,10 +428,10 @@ export function MarkLayer({ docId, scroller, content, side, draftNow, beside, zo
           </div>
         </Floating>
       )}
-      {quick && (quick.type === 'note' || asking) && (
+      {quick && (quick.type === 'note' || asking && !(cards && docked)) && (
         <Floating key={quick.type === 'ask' ? quick.key : 'note'} range={quick.range} scroller={scroller} steady>
           {quick.type === 'note'
-            ? <NoteSlip docId={docId} anchor={quick.anchor} draftNow={draftNow} onTyping={onDraft} onClose={close} onSave={(mine, place) => { void keepNote(noteWith(mine, quick.anchor.quote, marked(quick.anchor, quick.mark).id), place); close() }} />
+            ? <NoteSlip docId={docId} anchor={quick.anchor} onTyping={onDraft} onClose={close} onSave={(mine, place, quote) => { void keepNote(noteWith(mine, quote, marked(quick.anchor, quick.mark).id, citePicked(docId, quick.anchor).label), place); close() }} />
             : <AskCard docId={docId} item={asking!} draftNow={draftNow} onTyping={onDraft} onClose={close} onQuote={(q) => { close(); onQuote(q) }} {...askActions(asking!)} />}
         </Floating>
       )}
@@ -443,6 +451,21 @@ export function MarkLayer({ docId, scroller, content, side, draftNow, beside, zo
                 : <button type="button" aria-label={`${m.comments.length} 条评论`} className="hover:bg-accent/60 block w-full rounded-xl border border-transparent px-2.5 py-2 text-left" onClick={() => openCard(m.id)}><Glance mark={m} /></button>}
             </div>
           ))}
+          {spots.map(({ key }) => {
+            const item = asks.find((a) => a.key === key)
+            if (!item) return null
+            const id = ASKED + key
+            return (
+              <div key={id} data-side-card={id} className="yi-side-card group/ask" onPointerEnter={() => setHovered(id)} onPointerLeave={() => setHovered(null)}>
+                {active === id
+                  ? <AskCard docId={docId} item={item} docked draftNow={draftNow} onTyping={onDraft} onClose={close} onQuote={(q) => { close(); onQuote(q) }} {...askActions(item)} />
+                  : <>
+                    <button type="button" aria-label="再看刚才的回答" className="hover:bg-accent/60 block w-full rounded-xl border border-transparent px-2.5 py-2 text-left" onClick={() => { const r = askRanges.current.get(key); reopen(key); if (r) scrollToRange(r) }}><AskGlance item={item} /></button>
+                    <Button size="icon-xs" variant="ghost" aria-label="不留这一问" title="不留这一问" className="text-muted-foreground absolute top-1.5 right-1.5 opacity-0 group-hover/ask:opacity-100 focus-visible:opacity-100" onClick={() => { stopQuick(docId, key); dropAsk(docId, key); setHovered(null) }}><X /></Button>
+                  </>}
+              </div>
+            )
+          })}
           {draft && <div key={DRAFT} data-side-card={DRAFT} className="yi-side-card"><div role="dialog" aria-label="评论" data-thread="" className="bg-popover rounded-xl border p-2.5 shadow-md">{first}</div></div>}
         </div>, column)}
       {!cards && <Bubbles scroller={scroller} list={bubbles} active={open?.id} onOpen={(id) => { if (id.startsWith(ASKED)) return reopen(id.slice(ASKED.length)); const was = open; close(); setOpen(was?.id === id && was.bubble ? null : { id, focus: false, bubble: true }) }} />}

@@ -1,33 +1,42 @@
 /** 笔记里的右键菜单，和预览页一个样：指针下是图、表格、公式还是文字，就给哪几项。 */
-import { useRef, useState, type ReactElement, type ReactNode, type RefObject } from 'react'
+import { useRef, useState, type ReactElement, type RefObject } from 'react'
 import type { EditorView } from '@codemirror/view'
-import { ArrowDownToLine, ArrowLeftToLine, ArrowRightToLine, ArrowUpToLine, Bold, ClipboardPaste, Code, Copy, FolderSearch, Grid3x3, Image, ImageUpscale, Scissors, Sigma, Table, TableCellsMerge, TableCellsSplit, Trash2, ZoomIn } from 'lucide-react'
+import { Blocks, ClipboardPaste, Code, Copy, ExternalLink, FolderSearch, Image, Minus, Plus, Scissors, Sigma, SquareCode, Table, Trash2, WandSparkles, ZoomIn } from 'lucide-react'
 import { toast } from 'sonner'
-import { imageWidth, isImage, setImageWidth } from '@shared/columns'
-import { insertColumn, insertRow, mergeAt, mergeCells, pipeGrid, removeColumn, removeRow, setLooks, shownLayout, splitCell } from '@shared/table-layout'
+import { isImage } from '@shared/columns'
+import { widgetOf } from '@shared/widget'
+import type { ArrangeActions } from '@/components/arrange-layer'
 import { blockAt } from '@/components/note-block'
-import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuSeparator, ContextMenuTrigger } from '@/components/ui/context-menu'
+import { MenuGroups, type MenuItem as Item } from '@/components/menu-groups'
+import { ContextMenu, ContextMenuContent, ContextMenuTrigger } from '@/components/ui/context-menu'
 import { assetPath, copyTable } from '@/components/text-menu'
 import { copyText, pasted } from '@/lib/copy'
-import { insertMath, insertTable, pickImages, takePaste } from '@/lib/note-insert'
+import { toMenu } from '@/lib/layout-items'
+import { insertCode, insertMath, insertRule, insertTable, pickImages, pickWidget, takePaste } from '@/lib/note-insert'
+import { tableItems } from '@/lib/table-items'
 import { cellIndex } from '@/lib/tables'
 
-type Item = { label: string; icon: ReactNode; run(): unknown; danger?: boolean }
-
-export const insertItems = (view: () => EditorView | null, docId: string): Item[] => {
+const insertItems = (view: () => EditorView | null, docId: string): Item[] => {
   const on = (run: (view: EditorView, docId: string) => void) => () => { const v = view(); if (v) run(v, docId) }
   return [
-    { label: '图片…', icon: <Image />, run: on(pickImages) },
-    { label: '表格', icon: <Table />, run: on(insertTable) },
-    { label: '公式', icon: <Sigma />, run: on(insertMath) }
+    { label: '插入图片…', icon: <Image />, run: on(pickImages) },
+    { label: '插入表格', icon: <Table />, run: on(insertTable) },
+    { label: '插入公式', icon: <Sigma />, run: on(insertMath) },
+    { label: '插入其他', icon: <Plus />, items: [[
+      { label: '代码块', icon: <SquareCode />, run: on(insertCode) },
+      { label: '分隔线', icon: <Minus />, run: on(insertRule) },
+      { label: '组件文件…', icon: <Blocks />, run: on(pickWidget) }
+    ]] }
   ]
 }
 
-export function NoteMenu({ docId, view, onView, children }: { docId: string; view: RefObject<EditorView | null>; onView(src: string): void; children: ReactElement }) {
+export function NoteMenu({ docId, view, layout, onView, onAsk, children }: { /** 就这一块让 AI 改 */ onAsk(text: string, from: number): void; docId: string; view: RefObject<EditorView | null>; /** 排版那几项：并排、题注、栏宽 */ layout: RefObject<ArrangeActions | null>; onView(src: string): void; children: ReactElement }) {
   const [groups, setGroups] = useState<Item[][]>([])
   const chosen = useRef<Item | null>(null)
   /** 右键时正在改的那一格 */
   const cell = useRef<{ el: HTMLElement; range: Range | null } | null>(null)
+  /** 点在文字下面的空白处：当作末尾 */
+  const below = useRef(false)
   const copy = (text: string) => copyText(docId, text).catch(() => void toast.error('复制失败'))
 
   const paste = async () => {
@@ -46,7 +55,9 @@ export function NoteMenu({ docId, view, onView, children }: { docId: string; vie
       }
       text = pasted(docId, text.replace(/\r\n?/g, '\n'))
       if (cell.current?.el.isConnected) document.execCommand('insertText', false, text)
-      else if (!takePaste(v, docId, { text, html, files }) && text) { v.dispatch(v.state.replaceSelection(text), { scrollIntoView: true, userEvent: 'input.paste' }); v.focus() }
+      else if (below.current && !files.length && v.contentDOM.lastElementChild && blockAt(v.contentDOM.lastElementChild)) blockAt(v.contentDOM.lastElementChild)!.api.leave(1) // 末尾是表格、图片：另起一段
+      if (cell.current?.el.isConnected) return
+      if (!takePaste(v, docId, { text, html, files }) && text) { v.dispatch(v.state.replaceSelection(text), { scrollIntoView: true, userEvent: 'input.paste' }); v.focus() }
     } catch { toast.error('无法读取剪贴板') }
   }
   const command = (name: 'copy' | 'cut') => () => { if (!document.execCommand(name)) toast.error('复制失败') }
@@ -65,17 +76,32 @@ export function NoteMenu({ docId, view, onView, children }: { docId: string; vie
       { label: '复制图片', icon: <Copy />, run: () => window.yi.images.copyAt(x, y).catch(() => void toast.error('复制失败')) },
       ...(path ? [{ label: '在访达中显示图片', icon: <FolderSearch />, run: () => window.yi.images.reveal(docId, path).catch(() => void toast.error('找不到这张图片')) }] : [])
     ])
+    const arrange = (list: Parameters<typeof toMenu>[0]) => toMenu(list, (next) => layout.current?.apply(next))
     const block = blockAt(el)
     if (!block) {
       if (!img) out.push(v.state.selection.main.empty ? [pasteItem] : picked)
-      out.push(insertItems(() => view.current, docId).map((x) => ({ ...x, label: '插入' + x.label })))
+      const native = window.getSelection()
+      if (!v.state.selection.main.empty && native?.rangeCount) out.push(arrange(layout.current?.selected(native.getRangeAt(0)) ?? []))
+      out.push(arrange(layout.current?.at(el) ?? []))
+      out.push(insertItems(() => view.current, docId))
       return out
     }
-    const { api, dom } = block
+    // 并排里的一张图、一张表：只管它自己，不动整组
+    const inner = el.closest('.yi-columns') ? layout.current?.pick(el) ?? null : null
+    const dom = inner?.el ?? block.dom
+    const api = inner ?? block.api
     const { text } = api
-    /** 改完的样子；改不了的不列 */
-    const edit = (label: string, icon: ReactNode, next: string | null, danger?: boolean): Item[] => (next === null || next === text ? [] : [{ label, icon, danger, run: () => { if (!api.replace(next)) toast.info('这里刚被改过，请重试') } }])
-    if (isImage(text) && imageWidth(text) !== null) out.push(edit('恢复原来的大小', <ImageUpscale />, setImageWidth(text, null)))
+    const put = (next: string) => { if (inner) inner.replace(next); else if (!block.api.replace(next)) toast.info('这里刚被改过，请重试') }
+    const widget = widgetOf(text)
+    if (widget) {
+      const open = (how: 'browser' | 'folder') => () => window.yi.notes.openWidget(docId, widget.path, how).catch(() => void toast.error('找不到这个组件的文件'))
+      out.push([
+        { label: '让 AI 改…', icon: <WandSparkles />, run: () => onAsk(text, Math.max(0, v.state.doc.toString().indexOf(text))) },
+        { label: '在浏览器中打开', icon: <ExternalLink />, run: open('browser') },
+        { label: '在访达中显示', icon: <FolderSearch />, run: open('folder') }
+      ])
+    }
+    out.push(arrange(layout.current?.at(el) ?? []))
     const tex = !img && el.closest('.katex')?.querySelector('annotation[encoding="application/x-tex"]')?.textContent
     if (tex) out.push([{ label: '复制 LaTeX', icon: <Sigma />, run: () => copy(tex) }])
     const table = el.closest<HTMLTableElement>('table')
@@ -86,31 +112,11 @@ export function NoteMenu({ docId, view, onView, children }: { docId: string; vie
         { label: '复制为 Markdown 表格', icon: <Copy />, run: () => copy(text) }
       ])
       const td = el.closest<HTMLElement>('[data-cell]')
-      const grid = pipeGrid(text)
       const at = td && cellIndex(dom, td)
-      if (grid && at && at.count === grid.length * grid[0].length) {
-        const [r, c] = [Math.floor(at.n / grid[0].length), at.n % grid[0].length]
-        const look = shownLayout(text)
-        const own = mergeAt(look, r, c)
-        out.push([
-          ...edit('在上方加一行', <ArrowUpToLine />, insertRow(text, r)),
-          ...edit('在下方加一行', <ArrowDownToLine />, insertRow(text, r + own.rows)),
-          ...edit('在左边加一列', <ArrowLeftToLine />, insertColumn(text, c)),
-          ...edit('在右边加一列', <ArrowRightToLine />, insertColumn(text, c + own.cols))
-        ], [
-          ...edit('与右边的格子合并', <TableCellsMerge />, mergeCells(text, r, c, 0, 1)),
-          ...edit('与下面的格子合并', <TableCellsMerge />, mergeCells(text, r, c, 1, 0)),
-          ...(own.rows * own.cols > 1 ? edit('拆分单元格', <TableCellsSplit />, splitCell(text, r, c)) : []),
-          ...edit(look?.lines ? '改成三线表' : '显示网格线', <Grid3x3 />, setLooks(text, look?.lines ? { lines: null, rules: [] } : { lines: 'grid' })),
-          ...(td!.tagName === 'TH' ? edit(look?.bold ? '表头不加粗' : '表头加粗', <Bold />, setLooks(text, { bold: !look?.bold })) : [])
-        ], [
-          ...edit('删除这一行', <Trash2 />, removeRow(text, r), true),
-          ...edit('删除这一列', <Trash2 />, removeColumn(text, c), true)
-        ])
-      }
+      if (at) out.push(...tableItems(text, at.n, at.count, td.tagName === 'TH', put))
     }
-    const kind = table ? '表格' : img ? '图片' : tex ? '公式' : '这一块'
-    out.push([{ label: '编辑源码', icon: <Code />, run: () => api.source() }, { label: `删除${kind}`, icon: <Trash2 />, run: () => api.remove(), danger: true }])
+    const kind = widget ? '组件' : table ? '表格' : img && isImage(text) ? '图片' : tex ? '公式' : inner ? '这一段' : '这一块'
+    out.push([{ label: '编辑源码', icon: <Code />, run: () => block.api.source(inner?.el) }, { label: `删除${kind}`, icon: <Trash2 />, run: () => api.remove(), danger: true }])
     return out
   }
 
@@ -119,11 +125,13 @@ export function NoteMenu({ docId, view, onView, children }: { docId: string; vie
       <ContextMenuTrigger asChild onContextMenu={(e: React.MouseEvent) => {
         const el = e.target as Element
         const v = view.current
-        if (!v?.dom.contains(el)) return e.preventDefault()
+        if (!v) return e.preventDefault()
+        below.current = !v.dom.contains(el)
+        if (below.current) v.dispatch({ selection: { anchor: v.state.doc.length } })
         const box = el.closest<HTMLElement>('.yi-cell')
         const native = window.getSelection()
         cell.current = box ? { el: box, range: native?.rangeCount && box.contains(native.anchorNode) ? native.getRangeAt(0).cloneRange() : null } : null
-        if (!box && !blockAt(el)) {
+        if (!below.current && !box && !blockAt(el)) {
           // macOS 会顺手选中指针下的词：没点在选区里就只把光标放过去
           const { from, to } = v.state.selection.main
           const at = v.posAtCoords({ x: e.clientX, y: e.clientY })
@@ -143,12 +151,9 @@ export function NoteMenu({ docId, view, onView, children }: { docId: string; vie
           held.el.focus({ preventScroll: true })
           if (held.range?.startContainer.isConnected) { const s = window.getSelection(); s?.removeAllRanges(); s?.addRange(held.range) }
         } else if (item) view.current?.contentDOM.focus({ preventScroll: true })
-        void item?.run()
+        void item?.run?.()
       }}>
-        {groups.map((group, g) => [
-          g > 0 && <ContextMenuSeparator key={`line-${g}`} />,
-          ...group.map((item) => <ContextMenuItem key={item.label} variant={item.danger ? 'destructive' : 'default'} onSelect={() => { chosen.current = item }}>{item.icon} {item.label}</ContextMenuItem>)
-        ])}
+        <MenuGroups groups={groups} onPick={(item) => { chosen.current = item }} />
       </ContextMenuContent>
     </ContextMenu>
   )

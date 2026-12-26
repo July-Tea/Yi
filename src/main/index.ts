@@ -1,12 +1,14 @@
 import { cancelLocationOcr, ocrStatus, readOcrPages, recognizePages, saveOcrPages } from './location-ocr'
 import { app, BrowserWindow, dialog, ipcMain, nativeTheme, net, protocol, shell } from 'electron'
-import { readFile, readdir } from 'node:fs/promises'
+import { access, readFile, readdir } from 'node:fs/promises'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import type { ScribeEvent } from '@shared/scribe'
 import type { ModelCheck, ChatEvent, ChatMode, ChatRequest, ConvertEvent, ExportKind, LastPage, LibraryState, MarkEvent, MarkerEvent, QuickRequest, Settings, StoredChatMessage, TranslateEvent } from '@shared/types'
 import * as convert from './convert'
 import * as translator from './translator'
+import { addWidget, serveWidget, widgetFile } from './widgets'
+import { citePages } from './cite-pages'
 import { addNoteImage, changeMarks, listMarks, noteVersions, readNotes, writeNotes } from './marks'
 import type { MarkOp } from '@shared/marks'
 import { refigure } from './refigure'
@@ -32,7 +34,7 @@ const log = logger('app')
 /** 窗口还没建好就先把文档列表读出来，页面第一次来要时直接给 */
 let firstList: Promise<LibraryState | null> | null = listDocs(() => false).catch(() => null)
 const ipcLog = logger('ipc')
-protocol.registerSchemesAsPrivileged([{ scheme: 'yi-asset', privileges: { standard: true, secure: true, supportFetchAPI: true } }])
+protocol.registerSchemesAsPrivileged([{ scheme: 'yi-asset', privileges: { standard: true, secure: true, supportFetchAPI: true } }, { scheme: 'yi-widget', privileges: { standard: true, secure: true } }])
 
 /** 用户看得见的主窗口。复核时另有渲染 PDF 的隐藏窗口，不能拿窗口总数来判断。 */
 let mainWindow: BrowserWindow | null = null
@@ -43,6 +45,19 @@ if (hidden) app.setActivationPolicy?.('accessory')
 /** 关窗口时看着的那一页、窗口的位置。只在内存里：退出应用后从头开始 */
 let lastPage: LastPage | null = null
 let lastBounds: Electron.Rectangle | null = null
+
+/** 设置改了没保存：关窗口、退出前先到界面上问。leaving 是问完要接着做的 */
+let held = false
+let leaving: 'close' | 'quit' = 'close'
+/** 拦下来了返回 true；窗口出了问题问不了就不拦 */
+function askFirst(e: Electron.Event, what: typeof leaving): boolean {
+  if (!held || !mainWindow || mainWindow.webContents.isCrashed()) return false
+  e.preventDefault()
+  leaving = what
+  if (!hidden) mainWindow.show()
+  mainWindow.webContents.send('app:ask-leave')
+  return true
+}
 
 function createWindow() {
   const win = new BrowserWindow({
@@ -58,15 +73,16 @@ function createWindow() {
     ...(hidden ? { show: false, opacity: 0 } : {}),
     webPreferences: { preload: join(__dirname, '../preload/index.js'), sandbox: true, contextIsolation: true, additionalArguments: lastPage ? [`--yi-page=${encodeURIComponent(JSON.stringify(lastPage))}`] : [] }
   })
-  win.on('close', () => { lastBounds = win.getNormalBounds() })
+  win.on('close', (e) => { if (askFirst(e, 'close')) return; lastBounds = win.getNormalBounds() })
   mainWindow = win
   if (hidden) {
     win.setIgnoreMouseEvents(true)
     win.showInactive()
   }
-  win.on('closed', () => (mainWindow = null))
+  win.on('closed', () => { mainWindow = null; held = false })
   const wc = win.webContents
   // 上限锁在 1 时，系统的捏合手势传不到页面。放开后由页面拦下，只放大阅读区，窗口本身不缩放
+  wc.on('did-navigate', () => { held = false })
   wc.on('did-finish-load', () => void wc.setVisualZoomLevelLimits(1, 3).catch(() => {}))
   wc.on('input-event', (_e, input) => {
     if (input.type === 'gesturePinchBegin') log.debug('捏合手势：系统已送达')
@@ -101,6 +117,8 @@ function createWindow() {
     openOutside(url)
   }
   wc.on('will-navigate', guard)
+  // 笔记里的组件只能待在自己那一页
+  wc.on('will-frame-navigate', (e) => { if (!e.isMainFrame && !e.url.startsWith('yi-widget:')) e.preventDefault() })
   wc.on('will-redirect', guard)
   if (process.env.ELECTRON_RENDERER_URL) void win.loadURL(process.env.ELECTRON_RENDERER_URL)
   else void win.loadFile(join(__dirname, '../renderer/index.html'))
@@ -186,6 +204,13 @@ function registerIpc() {
     translator.saveRow(id, file, i, text)
   )
   ipcMain.on('app:page', (e, page: LastPage | null) => { if (e.sender === mainWindow?.webContents) lastPage = page })
+  ipcMain.on('app:hold', (e, on: boolean) => { if (e.sender === mainWindow?.webContents) held = on })
+  ipcMain.on('app:leave', (e) => {
+    if (e.sender !== mainWindow?.webContents) return
+    held = false
+    if (leaving === 'quit') app.quit()
+    else mainWindow.close()
+  })
   handle('app:info', async () => ({
     name: 'Yi',
     version: await appVersion(),
@@ -221,6 +246,14 @@ function registerIpc() {
   handle('notes:read', (_e, id: string) => readNotes(id))
   handle('notes:write', (_e, id: string, text: string, fresh?: boolean) => writeNotes(id, text, !!fresh))
   handle('notes:addImage', (_e, id: string, data: Uint8Array) => addNoteImage(id, data))
+  handle('notes:addWidget', (_e, id: string, title: string, html: string) => addWidget(id, title, html))
+  handle('notes:openWidget', async (_e, id: string, path: string, how: 'browser' | 'folder') => {
+    const file = await widgetFile(id, path)
+    await access(file)
+    if (how === 'folder') shell.showItemInFolder(file)
+    else await shell.openExternal(pathToFileURL(file).toString())
+  })
+  handle('notes:pages', (_e, id: string, texts: string[]) => citePages(id, texts))
   handle('notes:versions', (_e, id: string) => noteVersions(id))
   handle('images:edit', async (_e, id: string, file: string, op: unknown) => applyImage(await docPath(id), file, op, imageEngine))
   handle('images:restore', async (_e, id: string, backup: string) => restoreImage(await docPath(id), backup, imageEngine))
@@ -351,7 +384,8 @@ function registerIpc() {
 }
 
 process.on('exit', (code) => log.info(`进程退出 code=${code}`))
-app.on('before-quit', () => {
+app.on('before-quit', (e) => {
+  if (askFirst(e, 'quit')) return
   log.info('应用即将退出')
   scribe?.stopAll()
   killMarker() // 退出时不留下还在跑的 Marker
@@ -369,6 +403,7 @@ app.whenReady().then(() => {
       return new Response('Not found', { status: 404 })
     }
   })
+  protocol.handle('yi-widget', (request) => serveWidget(request.url))
   // 打包版用 Info.plist 里的 icns；开发模式跑的是 Electron.app，需手动替换 Dock 图标
   if (!app.isPackaged && !hidden) app.dock?.setIcon(join(__dirname, '../../build/icon.png'))
   registerIpc()

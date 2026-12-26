@@ -1,7 +1,8 @@
 /** 原文/译文按段落配对与译文校验（纯函数，不依赖 Electron）。 */
 import { createHash } from 'node:crypto'
 import type { PairRow } from '@shared/types'
-import { copyCaption, stripCaption } from '@shared/captions'
+import { followCaption, stripCaption } from '@shared/captions'
+import { copyNoteMarks } from '@shared/footnotes'
 import { markerOf, stripSize } from '@shared/columns'
 import { copyLayout, stripLayout } from '@shared/table-layout'
 import { splitParagraphs } from './cleaner'
@@ -24,7 +25,8 @@ export interface PairRecord {
 /** 版式注释不算内容：改了合并方式、题注的对齐，译文照样有效。 */
 export const hashOf = (text: string) => createHash('sha256').update(stripCaption(stripLayout(text))).digest('hex').slice(0, 16)
 
-const copyMarks = (from: string, to: string) => copyCaption(from, from.includes('|') ? copyLayout(from, to) : to)
+/** 一段是什么、怎么排，只由原文定：表格的版式、题注、脚注的记号都照原文，模型写走样了也不影响显示和切页时的位置。 */
+export const copyMarks = (from: string, to: string) => copyNoteMarks(from, followCaption(from, from.includes('|') ? copyLayout(from, to) : to))
 
 /** 译文文件与配对记录的文件名：<原文名去掉 _cleaned>_translated.md / .yi.json */
 export function pairFiles(sourceFile: string) {
@@ -44,8 +46,7 @@ export function isVerbatim(block: string): boolean {
  * check 为假时不校验译文（全局查找只要文字，不看状态）。
  */
 export function buildRows(sourceText: string, record: PairRecord | null, check = true): PairRow[] {
-  // 译文的版式、题注的注释总是跟着原文走
-  return pairRows(sourceText, record, check).map((r) => (r.translation && !r.verbatim && (r.source.includes('|') || r.source.includes('<!--') || r.translation.includes('<!--')) ? { ...r, translation: copyMarks(r.source, r.translation) } : r))
+  return pairRows(sourceText, record, check).map((r) => (r.translation && !r.verbatim ? { ...r, translation: copyMarks(r.source, r.translation) } : r))
 }
 
 function pairRows(sourceText: string, record: PairRecord | null, check: boolean): PairRow[] {

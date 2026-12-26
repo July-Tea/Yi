@@ -75,8 +75,9 @@ try {
   await select('logistic rule')
   await bar().getByRole('button', { name: '问 AI' }).click()
   await ask().waitFor(); await placed(ask(), 'logistic rule'); await shot('ask')
+  assert.equal(await ask().getByRole('button').count(), 1, '只有发出')
   script = [{ text: '先快后慢，有上限。见 [Survey weights correct](#quote)。' + '这一段写长一点。'.repeat(12), slow: 15 }]
-  await ask().getByRole('button', { name: '为什么' }).click()
+  await ask().getByRole('textbox').fill('为什么'); await page.keyboard.press('Enter')
   await ask().getByText('先快后慢').waitFor()
   assert.equal(await ask().getByRole('button', { name: '记进笔记' }).count(), 0, '没答完不能留')
   await ask().getByRole('button', { name: '记进笔记' }).waitFor(); await placed(ask(), 'logistic rule'); await shot('answer')
@@ -91,11 +92,11 @@ try {
   // 关掉、从页边再打开
   await page.keyboard.press('Escape'); await ask().waitFor({ state: 'detached' })
   await again().click(); await ask().getByText('第二个回答').waitFor()
-  // 记进笔记：接在附近原文以前记的那一节
+  // 记进笔记：放在末尾
   await ask().getByRole('button', { name: '记进笔记' }).click()
   await until('问答进笔记', () => notes().includes('第二个回答'))
-  assert(notes().indexOf('第二个回答') < notes().indexOf('## 结果') && notes().includes('> logistic rule [原文](#mark-'), notes())
-  await page.getByText('记在了「方法」下').waitFor()
+  assert(notes().indexOf('第二个回答') > notes().indexOf('还没写') && notes().includes('> The growth rate follows a logistic rule fitted to each cohort. [原文](#mark-'), notes())
+  await page.getByText('记进了笔记').waitFor()
   // 留成评论：我问、AI 答各一条，页边图标换成评论
   await again().click(); await ask().getByRole('button', { name: '留成评论' }).click()
   await until('留成评论', () => marks().find((m) => m.quote === 'logistic rule')?.comments.length === 4)
@@ -108,11 +109,35 @@ try {
   assert.equal(await again().count(), 0)
   await select('Survey weights'); await bar().getByRole('button', { name: '问 AI' }).click()
   script = [{ text: '慢慢说。'.repeat(80), slow: 60 }]
-  await ask().getByRole('button', { name: '讲明白些' }).click(); await ask().getByText('慢慢说').first().waitFor()
+  await ask().getByRole('textbox').fill('讲讲'); await page.keyboard.press('Enter'); await ask().getByText('慢慢说').first().waitFor()
   await ask().getByRole('button', { name: '停止' }).click(); await ask().getByText('已停止').waitFor()
   script = [{ fail: true }, { text: '重试成功。' }]
   await ask().getByRole('textbox').fill('再来'); await page.keyboard.press('Enter')
   await ask().getByRole('button', { name: '重试' }).click(); await ask().getByText('重试成功').waitFor()
+
+  // ── 评论常驻在右侧：问过的也排成一张卡，点了就地展开 ──
+  await page.keyboard.press('Escape'); await ask().waitFor({ state: 'detached' })
+  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1500, 850))
+  const stack = page.locator('[data-side-cards]')
+  await stack.getByText('重试成功').waitFor(); await wait(400); await shot('beside')
+  const apart = async () => { const r = (await stack.locator('[data-side-card]').evaluateAll((l) => l.map((e) => { const r = e.getBoundingClientRect(); return [r.top, r.bottom, r.left] }))).sort((a, b) => a[0] - b[0]); assert(r.length === 2 && r[0][1] <= r[1][0] && r[0][2] === r[1][2], '两张不叠：' + JSON.stringify(r)) }
+  await apart()
+  await again().click(); await stack.locator('[data-ask]').waitFor(); assert.equal(await ask().count(), 1); await wait(300); await apart()
+  await stack.getByText('重试成功').hover(); await wait(200); assert.equal(await page.locator('[data-grip]').count(), 0, '卡片里的回答不是正文，没有抓手'); await shot('beside-open')
+  script = [{ text: '在右侧接着答。' + '再长一点。'.repeat(20) }]
+  await ask().getByRole('textbox').fill('还有呢'); await page.keyboard.press('Enter'); await stack.getByText('在右侧接着答').waitFor(); await wait(400); await apart()
+  // 点旁边的评论：换那张展开；点别处收起，卡片还在
+  await stack.getByRole('button', { name: '4 条评论' }).click(); await stack.getByRole('dialog', { name: '评论' }).waitFor(); assert.equal(await ask().count(), 0)
+  await again().click(); await ask().waitFor(); assert.equal(await stack.getByRole('dialog', { name: '评论' }).count(), 0)
+  await page.locator('.reading-column .reading h1').click(); await ask().waitFor({ state: 'detached' }); assert.equal(await again().count(), 1)
+  // 收起评论：回到小图标；再摊开又是卡片
+  const toggle = page.getByRole('button', { name: '在右侧显示评论' })
+  await toggle.click(); await page.locator('[data-bubble^="asked:"]').waitFor(); await toggle.click(); await stack.getByText('在右侧接着答').waitFor(); await wait(400)
+  // 不想留的可以去掉
+  await select('Older cohorts'); await bar().getByRole('button', { name: '问 AI' }).click(); await ask().getByRole('textbox').fill('这句不留'); await page.keyboard.press('Enter'); await ask().getByRole('button', { name: '留成评论' }).waitFor(); await page.keyboard.press('Escape')
+  const extra = stack.locator('[data-side-card]', { hasText: '这句不留' }); await extra.hover(); await extra.getByRole('button', { name: '不留这一问' }).click(); await extra.waitFor({ state: 'detached' })
+  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1280, 820)); await wait(500)
+  await again().click()
 
   // ── 到侧栏接着聊：看得到，Agent 也知道 ──
   await ask().getByRole('button', { name: '到侧栏接着聊' }).click()
@@ -133,15 +158,18 @@ try {
   await select('uneven sampling')
   await bar().getByRole('button', { name: '记笔记' }).click()
   await slip().waitFor(); await placed(slip(), 'uneven sampling')
+  assert.deepEqual(await slip().getByRole('button').allInnerTexts(), ['只要选中的', '放在笔记末尾', '取消', '记下'])
+  // 选了放哪、再点回纸条别处：只收菜单，纸条还在（没写字也一样）
+  for (const at of [20, 90]) {
+    await slip().getByRole('button', { name: '放在哪' }).click(); await page.getByRole('menuitem', { name: '方法' }).click(); await page.getByRole('menu').waitFor({ state: 'detached' })
+    await slip().getByRole('button', { name: '放在哪' }).click(); await page.getByRole('menu').waitFor()
+    const b = await slip().boundingBox(); await page.mouse.click(b.x + b.width - 40, b.y + at); await page.getByRole('menu').waitFor({ state: 'detached' }); await wait(100)
+    assert.equal(await slip().count(), 1, '点纸条自己不收')
+  }
+  await slip().getByText('放在「方法」下').waitFor()
   await slip().getByRole('textbox').fill('我先写的'); await shot('slip')
-  script = [{ text: '加权是为了补上抽样不均。', slow: 15 }]
-  await slip().getByRole('button', { name: '替我概括' }).click()
-  await until('拟好', async () => (await slip().getByRole('textbox').inputValue()) === '加权是为了补上抽样不均。' && await slip().getByRole('button', { name: '换个说法' }).count() === 1)
-  assert(prompt().includes('我先写的') && prompt().includes('先前记的')); await shot('drafted')
-  await slip().getByRole('button', { name: '用回我写的' }).click()
-  assert.equal(await slip().getByRole('textbox').inputValue(), '我先写的')
   // 点到别处不收，Esc 收起；写的还在
-  await page.mouse.click(700, 120); assert.equal(await slip().count(), 1)
+  await page.locator('.reading-column .reading h1').click(); assert.equal(await slip().count(), 1)
   await page.keyboard.press('Escape'); await slip().waitFor({ state: 'detached' })
   await select('uneven sampling'); await bar().getByRole('button', { name: '记笔记' }).click()
   assert.equal(await slip().getByRole('textbox').inputValue(), '我先写的')
@@ -149,12 +177,12 @@ try {
   await page.keyboard.press('Escape'); await wait(150); assert.equal(await slip().count(), 1, 'Esc 先收菜单')
   await slip().getByRole('button', { name: '放在哪' }).click(); await page.getByRole('menuitem', { name: '结果' }).click()
   await slip().getByRole('textbox').press('Enter')
-  await until('记下', () => notes().includes('我先写的\n\n> uneven sampling [原文](#mark-'))
+  await until('记下', () => /我先写的 \[原文\]\(#mark-[\w-]+ "Survey weights correct for uneven sampling across regions\."\)/.test(notes()))
   assert(notes().indexOf('我先写的') > notes().indexOf('还没写'), '放在选的那一节')
   await page.getByText('记在了「结果」下').waitFor()
   assert.equal(await page.locator('[data-note-page]').count(), 0, '不打开笔记页')
   assert(notes().startsWith('# 我的笔记\n\n## 方法\n\n先前记的'), '原来的没动')
-  await page.getByRole('button', { name: '打开', exact: true }).click(); await page.locator('[data-note-page] .yi-note-quote').first().waitFor(); await wait(1000); await shot('noted')
+  await page.getByRole('button', { name: '打开', exact: true }).click(); await page.locator('[data-note-page] .yi-cite-from').first().waitFor(); await wait(1000); await shot('noted')
   const icon = await page.evaluate(() => [document.querySelector('[data-bubble]').getBoundingClientRect().left, document.querySelector('.reading-column > .reading').getBoundingClientRect().right])
   assert(icon[0] >= icon[1], '页边图标不压正文：' + icon)
   // 窄窗口、几栏都开着：纸条跟着变窄，不出界

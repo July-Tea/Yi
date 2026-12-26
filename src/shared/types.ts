@@ -275,16 +275,13 @@ export interface ReviewQuestion {
 }
 
 /** 落盘的对话记录（界面状态的精简版：提议只留状态，不留整篇稿子） */
-/** ask 就地问；brief 替用户概括成一句笔记；link 和之前的笔记连起来 */
+/** 划一处就地问 */
 export interface QuickRequest {
   key: string
-  kind: 'ask' | 'brief' | 'link'
   anchor: Pick<Mark, 'quote' | 'prefix' | 'suffix' | 'pos'>
   /** 已经问过的 */
   turns?: { q: string; a: string }[]
   message?: string
-  /** 用户自己已经写的，或上一稿 */
-  mine?: string
   text: string
   translated?: string
 }
@@ -423,6 +420,11 @@ export interface YiApi {
     /** 关窗口前看着的那一页；应用刚启动时没有 */
     lastPage: LastPage | null
     keepPage(page: LastPage | null): void
+    /** 有没保存的设置：关窗口、退出前先来问 */
+    hold(on: boolean): void
+    onAskLeave(listener: () => void): () => void
+    /** 问过了，接着关窗口或退出 */
+    leave(): void
     reveal(what: 'log' | 'config'): Promise<void>
     /** 触控板双指轻点两下。 */
     onSmartZoom(listener: () => void): () => void
@@ -475,7 +477,12 @@ export interface YiApi {
     /** fresh：整篇换掉（恢复旧版本），单独记一版 */
     write(id: string, text: string, fresh?: boolean): Promise<void>
     versions(id: string): Promise<NoteVersion[]>
+    /** 这几段原文各在 PDF 第几页；不知道的为 null */
+    pages(id: string, texts: string[]): Promise<(number | null)[]>
     /** 存成 assets/ 下的新图片，返回相对路径 */
+    /** 一个 HTML 文件放进 widgets/，返回笔记里写的路径 */
+    addWidget(id: string, title: string, html: string): Promise<string>
+    openWidget(id: string, path: string, how: 'browser' | 'folder'): Promise<void>
     addImage(id: string, data: Uint8Array): Promise<string>
     /** 弹出保存框，连同用到的图片写出去；取消返回 null */
     export(id: string, text: string): Promise<ExportResult | null>

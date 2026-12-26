@@ -11,6 +11,7 @@ import { toParse5 } from 'hast-util-to-parse5'
 import { serializeOuter } from 'parse5'
 import type { Root } from 'hast'
 import type { Root as MarkdownRoot } from 'mdast'
+import { halfColons } from '@shared/footnotes'
 import { stripLayout } from '@shared/table-layout'
 import { rehypeMath } from '@/lib/math-cache'
 import { markCaptions, rehypeCaptions } from '@/lib/captions'
@@ -41,8 +42,8 @@ const schema: Schema = {
     sup: [...(defaultSchema.attributes?.sup ?? []), 'dataFootnote'],
     table: [...(defaultSchema.attributes?.table ?? []), 'dataLayout'],
     div: [...(defaultSchema.attributes?.div ?? []), 'dataColumns', 'dataColumn'],
-    img: [...(defaultSchema.attributes?.img ?? []), 'dataWidth'],
-    '*': [...(defaultSchema.attributes?.['*'] ?? []), 'align', 'dataCaption', 'dataNear']
+    img: [...(defaultSchema.attributes?.img ?? []), 'dataWidth', 'dataSide'],
+    '*': [...(defaultSchema.attributes?.['*'] ?? []), 'align', 'dataCaption', 'dataNear', 'dataAlign']
   }
 }
 
@@ -104,7 +105,7 @@ const plain = parser().use(rehypeSanitize, schema).use(rehypeLines).use(rehypeCo
 const rich = parser().use(rehypeRaw).use(rehypeSvgImages).use(rehypeSanitize, schema).use(rehypeLines).use(rehypeColumns).use(rehypeCaptions).use(rehypeTables).use(rehypeMath).freeze()
 
 /** 并排、图片大小与题注的注释由 remarkColumns、markCaptions 收走，不必为它们绕经 HTML 解析器 */
-const OWN = /<!--[ \t]*(?:columns:[\d. \t]*|column|\/columns|image:[ \t]*width[ \t]*=[ \t]*\d+%|(?:caption|note)(?:[ \t]*:[^\n<>]*?)?)[ \t]*-->/gi
+const OWN = /<!--[ \t]*(?:columns:[\d. \t]*(?:valign=\w+[ \t]*)?|column|\/columns|image:[^\n<>]*?|(?:caption|note|text)(?:[ \t]*:[^\n<>]*?)?)[ \t]*-->/gi
 
 /**
  * 单独成段的 $$…$$ 是独立公式。remark-math 只认 $$ 各占一行的写法，写在一行里的当成行内公式：不居中，带 \tag 编号的还会报错露出源码。
@@ -122,12 +123,53 @@ function displayMath(node: MarkdownRoot | MarkdownRoot['children'][number], text
   }) as typeof node.children
 }
 
-export function parseTree(text: string): Root {
+/**
+ * 脚注显示稿子里写的号。解析器按「第几个出现」另排了一遍：前面有一条 [^*] 致谢，或中间缺了几号，后面就和编辑页、和 PDF 都对不上。
+ */
+function labelNotes(tree: Root, text: string) {
+  const written = new Map([...text.matchAll(/\[\^([^\]\s]+)\]/g)].map((m) => [m[1].toLowerCase(), m[1].replace(/\\(?=[^\w\s])/g, '')]))
+  const labelOf = (link: unknown, prefix: string) => {
+    if (typeof link !== 'string' || !link.startsWith(prefix)) return undefined
+    try { return written.get(decodeURIComponent(link.slice(prefix.length))) } catch { return undefined }
+  }
+  const walk = (node: Root | Root['children'][number]) => {
+    if (!('children' in node)) return
+    if (node.type === 'element') {
+      if (node.tagName === 'a' && 'dataFootnoteRef' in node.properties) {
+        const label = labelOf(node.properties.href, '#user-content-fn-')
+        if (label) node.children = [{ type: 'text', value: label }]
+        return
+      }
+      if (node.tagName === 'section' && 'dataFootnotes' in node.properties) {
+        const list = node.children.find((n) => n.type === 'element' && n.tagName === 'ol')
+        if (list?.type !== 'element') return
+        let widest = 0
+        for (const item of list.children) {
+          if (item.type !== 'element') continue
+          const label = labelOf(item.properties.id, 'user-content-fn-')
+          if (!label) continue
+          if (/^\d{1,6}$/.test(label)) item.properties.value = label
+          else item.properties.style = `list-style-type: ${JSON.stringify(label + ' ')}`
+          widest = Math.max(widest, label.length)
+        }
+        if (widest > 3) list.properties.style = `padding-inline-start: ${Math.min(widest, 16) + 2}ch` // 长的号也放得下
+        return
+      }
+    }
+    node.children.forEach(walk)
+  }
+  walk(tree)
+}
+
+export function parseTree(raw: string): Root {
+  const text = halfColons(raw)
   const hasHtml = stripLayout(text).replace(OWN, '').includes('<') || /^[ \t]*(?:`{3,}|~{3,})[ \t]*html?\b/im.test(text)
   const processor = hasHtml ? rich : plain
   const source = hasHtml ? protectSvgBlankLines(text) : text
   const tree = processor.parse(source)
   if (source.includes('$$')) displayMath(tree, source)
   markCaptions(tree, source)
-  return processor.runSync(tree)
+  const out = processor.runSync(tree)
+  if (source.includes('[^')) labelNotes(out, source)
+  return out
 }

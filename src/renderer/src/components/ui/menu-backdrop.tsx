@@ -3,5 +3,5 @@
  * 点外面只该关掉菜单、不落到下面的内容上，由这层透明垫片吸收。
  */
 export const MenuBackdrop = () => (
-  <div className="fixed inset-0 z-40" onMouseDown={(e) => e.preventDefault()} onContextMenu={(e) => { e.preventDefault(); e.stopPropagation() }} />
+  <div data-menu-backdrop="" className="fixed inset-0 z-40" onMouseDown={(e) => e.preventDefault()} onContextMenu={(e) => { e.preventDefault(); e.stopPropagation() }} />
 )

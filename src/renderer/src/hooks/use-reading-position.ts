@@ -6,7 +6,7 @@ const LIMIT = 200
 const ANCHORS = '[data-pos], [data-src], [data-line], [data-page]'
 type Position = { i: number; d: number }
 /** 稿子读到哪了：各视图共用，按段记。 */
-type Saved = { row: number; d: number; y: number }
+type Saved = { row: number; d: number; y: number; tail?: boolean }
 
 const readAll = (): Record<string, Position> => {
   try { return JSON.parse(localStorage.getItem(KEY) ?? '{}') } catch { return {} }
@@ -14,9 +14,9 @@ const readAll = (): Record<string, Position> => {
 
 export function savedPlace(id: string): Saved | null {
   const p = readAll()[id] as unknown as Saved | undefined
-  return p && [p.row, p.d, p.y].every(Number.isFinite) ? { row: p.row, d: p.d, y: p.y } : null
+  return p && [p.row, p.d, p.y].every(Number.isFinite) ? { row: p.row, d: p.d, y: p.y, ...(p.tail && { tail: true }) } : null
 }
-export const savePlace = (id: string, p: Saved | null) => save(id, p && ({ row: p.row, d: p.d, y: p.y } as unknown as Position))
+export const savePlace = (id: string, p: Saved | null) => save(id, p && ({ row: p.row, d: p.d, y: p.y, ...(p.tail && { tail: true }) } as unknown as Position))
 
 function save(key: string, value: Position | null) {
   const all = readAll()

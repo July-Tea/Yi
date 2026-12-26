@@ -11,7 +11,7 @@ import { renderedCaretY, renderedOffset } from '@/lib/caret'
 /** off 是这一段源码里的偏移；没有就只到段。 */
 export type Caret = { row: number; off?: number }
 /** cursor 为假时按 d（露出到这一段的几分之几）对齐，不放光标；带着 off 的（查找结果）对准那个字。y 从滚动容器顶上量起。head：停在最开头，换过去也在最开头（各视图顶上的留白不一样）。 */
-export type Place = Caret & { d: number; y: number; cursor: boolean; head?: boolean }
+export type Place = Caret & { d: number; y: number; cursor: boolean; head?: boolean; /** 正看着文末的那一条注释，不是正文里它所在的地方 */ tail?: boolean }
 /** 一次切换。rest 记下各栏对齐后停在哪：回头没动过，就沿用原来的位置，来回切换不漂移。 */
 export type Arrival = { place: Place; rest: Map<HTMLElement, number>; text: string }
 
@@ -49,6 +49,8 @@ export function rowsOf(scroller: HTMLElement, kind: Kind): HTMLElement[] {
 }
 
 const lineOf = (el: Element) => Number(el.getAttribute('data-line'))
+/** 预览里排在文末的各条注释：先后和源码里不一样，不能和正文混在一起二分 */
+const notesOf = (scroller: HTMLElement) => [...scroller.querySelectorAll<HTMLElement>(':scope .reading-column > .reading > .footnotes li[data-line]')]
 export const rowAtLine = (starts: number[], line: number) => Math.max(0, lastIndex(starts.length, (i) => starts[i] <= line))
 
 function elementOf(scroller: HTMLElement, row: number, starts: number[]): HTMLElement | null {
@@ -56,6 +58,8 @@ function elementOf(scroller: HTMLElement, row: number, starts: number[]): HTMLEl
   const list = rowsOf(scroller, kind)
   if (kind !== 'line') return list.find((el) => el.getAttribute(ATTR[kind]) === String(row)) ?? null
   const line = starts[row]
+  const note = notesOf(scroller).find((el) => lineOf(el) >= line && (row + 1 >= starts.length || lineOf(el) < starts[row + 1]))
+  if (note) return note
   // 这一段的第一个元素；注释之类挪到文末的，落在它前面那一段
   const i = lastIndex(list.length, (n) => lineOf(list[n]) < line) + 1
   const found = list[i] && (row + 1 >= starts.length || lineOf(list[i]) < starts[row + 1]) ? list[i] : list[i - 1]
@@ -82,7 +86,9 @@ export function topPlace(scroller: HTMLElement, starts: number[]): Place | null 
   if (!list.length) return null
   const top = scroller.getBoundingClientRect().top
   const i = Math.min(list.length - 1, lastIndex(list.length, (n) => list[n].getBoundingClientRect().bottom <= top + 1) + 1)
-  const at = kind === 'line' && list[i].classList.contains('yi-columns') ? visibleIn(list[i], top) : list[i]
+  // 正文都滚过去了，看的是文末的注释
+  const note = kind === 'line' && i === list.length - 1 && list[i].getBoundingClientRect().bottom <= top + 1 ? notesOf(scroller).find((el) => el.getBoundingClientRect().bottom > top + 1) : undefined
+  const at = note ?? (kind === 'line' && list[i].classList.contains('yi-columns') ? visibleIn(list[i], top) : list[i])
   const box = at.getBoundingClientRect()
   const row = kind === 'line' ? rowAtLine(starts, lineOf(at)) : Number(at.getAttribute(ATTR[kind]))
   const y = box.top - top

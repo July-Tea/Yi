@@ -1,10 +1,10 @@
 /**
- * 预览里排版面：指到一段，左侧出现把手；拖到别的段落左右并排，拖到上下换位置；拖两栏之间的缝调宽度，拖图片边缘改大小。
+ * 预览和笔记里排版面：指到一段，左侧出现把手；拖到别的段落左右并排，拖到上下换位置；拖两栏之间的缝调宽度，拖图片边缘改大小。
  * 拖动途中只改样式和提示线，松手才改稿子；React 只在换了一段时重渲染这一小层。
  */
 import { useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, type RefObject } from 'react'
 import { GripVertical } from 'lucide-react'
-import { groupAt, isImage, place, resize, setImageWidth, unitOf, wholeOf, type Drop } from '@shared/columns'
+import { endOf, groupAt, imageLook, isImage, markerOf, moveTo, place, removeRows, resize, sectionOf, setImageWidth, unitOf, wholeOf, type Drop } from '@shared/columns'
 import { PIECE, pieceRow } from '@/lib/place'
 import { template } from '@/lib/columns'
 import { layoutItems, rowItem, type LayoutItem } from '@/lib/layout-items'
@@ -15,8 +15,45 @@ export interface ArrangeActions {
   at(el: Element): LayoutItem[]
   /** 选中的几段能做的 */
   selected(range: Range): LayoutItem[]
+  /** 指针下那一段本身：并排里的一张图、一张表也只算它自己 */
+  pick(el: Element): { el: HTMLElement; text: string; replace(next: string): void; remove(): void } | null
+  /** 把标题 row 管着的一整节挪到 before 那一段前面；null 是末尾 */
+  section(row: number, before: number | null): void
   apply(next: string[]): void
 }
+
+/** 段落在界面上怎么找。预览按源码行号认，笔记问编辑器。 */
+export interface Surface {
+  /** 指针下的那一段；标记、空白处没有 */
+  piece(target: Element | null | undefined): HTMLElement | null
+  row(el: Element): number
+  /** 界面上的每一块，按先后；一段可以有几块 */
+  all(): HTMLElement[]
+  /** 只到最外一层，并排的一组算一个（.yi-columns） */
+  tops(): HTMLElement[]
+  /** 正文占的那一栏 */
+  page(): DOMRect
+  /** 图片自己带着调大小的边，不用这里画 */
+  ownsImage?(el: Element): boolean
+  /** 选中的几段：拖其中一段的把手，一起走 */
+  picked?(): number[]
+  /** 笔记：标题带着整节走（按住 ⌥ 只挪标题），也能放进并排的栏里 */
+  notes?: boolean
+}
+const previewSurface = (scroller: RefObject<HTMLElement | null>, starts: () => number[]): Surface => ({
+  // 右侧卡片里的回答也是排好的段落，不算正文
+  piece: (target) => (target?.closest('[data-side-cards]') ? null : target?.closest<HTMLElement>(PIECE) ?? null),
+  row: (el) => pieceRow(el, starts()),
+  all: () => [...(scroller.current?.querySelectorAll<HTMLElement>(PIECE) ?? [])].filter((el) => !el.closest('[data-side-cards]')),
+  tops: () => [...scroller.current!.querySelectorAll<HTMLElement>('.reading-column > .reading > [data-line]:not(.footnotes)')],
+  page: () => scroller.current!.querySelector('.reading-column > .reading')!.getBoundingClientRect(),
+  picked() {
+    const s = window.getSelection()
+    if (!s?.rangeCount || s.isCollapsed || !scroller.current?.contains(s.anchorNode)) return []
+    const range = s.getRangeAt(0)
+    return [...new Set(this.all().filter((el) => range.intersectsNode(el)).map((el) => pieceRow(el, starts())))]
+  }
+})
 
 type Box = { left: number; top: number; width: number; height: number }
 interface Hover { row: number; handle: { x: number; y: number }; image: Box | null; gaps: { x: number; top: number; height: number }[] }
@@ -26,12 +63,14 @@ const HANDLE = 20
 const NARROWEST = 0.12
 const MIN_IMAGE = 0.1
 
-export function ArrangeLayer({ scroller, blocks, starts, disabled, actions, onChange }: {
+export function ArrangeLayer({ scroller, blocks, starts, surface, disabled, actions, onChange }: {
   scroller: RefObject<HTMLElement | null>
   /** 稿子的各段 */
   blocks: string[]
   /** 眼前这份文字里每段从第几行开始 */
-  starts(): number[]
+  starts?(): number[]
+  /** 不是预览页时，段落怎么找 */
+  surface?: Surface
   disabled: boolean
   actions: RefObject<ArrangeActions | null>
   onChange(next: string[]): void
@@ -40,28 +79,30 @@ export function ArrangeLayer({ scroller, blocks, starts, disabled, actions, onCh
   const line = useRef<HTMLDivElement>(null)
   const ghost = useRef<HTMLDivElement>(null)
   const [hover, setHover] = useState<Hover | null>(null)
-  const latest = useRef({ blocks, starts, onChange, hover })
-  latest.current = { blocks, starts, onChange, hover }
+  const latest = useRef({ hover })
+  latest.current = { hover }
   const lines = useRef<{ blocks: string[]; starts: number[] } | null>(null)
-  const linesNow = () => (lines.current?.blocks === blocks ? lines.current : (lines.current = { blocks, starts: starts() })).starts
+  const linesNow = () => (lines.current?.blocks === blocks ? lines.current : (lines.current = { blocks, starts: starts!() })).starts
+  const on = surface ?? previewSurface(scroller, linesNow)
   const busy = useRef(false)
   const stopDrag = useRef<(() => void) | null>(null)
   // 稿子变了，量好的位置都作废
   useLayoutEffect(() => { lines.current = null; setHover(null); return () => stopDrag.current?.() }, [blocks, disabled])
 
-  const piecesOf = (row: number) => [...(scroller.current?.querySelectorAll<HTMLElement>(PIECE) ?? [])].filter((el) => pieceRow(el, linesNow()) === row)
+  const piecesOf = (row: number) => on.all().filter((el) => on.row(el) === row)
 
   /** 量一段：把手、图片边、栏缝放在哪（相对这一层）。 */
   const measure = (el: HTMLElement): Hover | null => {
     const box = layer.current?.getBoundingClientRect()
     if (!box) return null
-    const row = pieceRow(el, linesNow())
+    const row = on.row(el)
     const home = el.closest<HTMLElement>('.yi-column, .reading')!.getBoundingClientRect()
     const own = el.getBoundingClientRect()
     const wide = el.classList.contains('yi-table') ? Math.min(home.left, own.left) : home.left
-    const media = el.querySelector('img, table')
-    const leading = parseFloat(getComputedStyle(el).lineHeight) || 24
-    const img = isImage(blocks[row] ?? '') ? el.querySelector('img') : null
+    const media = el.classList.contains('cm-line') ? null : el.querySelector('img, table')
+    const style = getComputedStyle(el)
+    const leading = (parseFloat(style.lineHeight) || 24) + 2 * (parseFloat(style.paddingTop) || 0)
+    const img = isImage(blocks[row] ?? '') && !on.ownsImage?.(el) ? el.querySelector('img') : null
     const pic = img?.getBoundingClientRect()
     const group = el.closest<HTMLElement>('.yi-columns')
     const columns = group ? [...group.children].map((c) => c.getBoundingClientRect()) : []
@@ -84,9 +125,9 @@ export function ArrangeLayer({ scroller, blocks, starts, disabled, actions, onCh
       if (busy.current || isSliding()) return
       const { x, y, target } = at
       if (target && layer.current?.contains(target)) return // 停在把手上
-      let el = target?.closest<HTMLElement>(PIECE) ?? null
+      let el = on.piece(target)
       // 在左侧留白、栏缝里：看它右边那一段，去够把手的路上不会消失
-      if (!el) el = document.elementFromPoint(x + HANDLE + 14, y)?.closest<HTMLElement>(PIECE) ?? null
+      if (!el) el = on.piece(document.elementFromPoint(x + HANDLE + 14, y))
       if (!el && target?.closest('.yi-columns')) return
       const next = el && root.contains(el) ? measure(el) : null
       const now = latest.current.hover
@@ -156,28 +197,28 @@ export function ArrangeLayer({ scroller, blocks, starts, disabled, actions, onCh
     const root = scroller.current!
     const view = root.getBoundingClientRect()
     if (x < view.left - 40 || x > view.right + 40) return null
-    const tops = [...root.querySelectorAll<HTMLElement>('.reading-column > .reading > [data-line]:not(.footnotes)')]
+    const tops = on.tops()
     const i = tops.findIndex((el) => el.getBoundingClientRect().bottom + 6 >= y)
     const top = tops[i < 0 ? tops.length - 1 : i]
     if (!top) return null
-    const page = top.parentElement!.getBoundingClientRect()
+    const page = on.page()
     const flat = (r: DOMRect, after: boolean, over: { left: number; width: number }): Box => ({ left: over.left, top: (after ? r.bottom + 5 : r.top - 7), width: over.width, height: 2 })
     const upright = (at: number, r: { top: number; height: number }): Box => ({ left: at - 1, top: r.top, width: 2, height: r.height })
     /** 图和表带着题注，上下落点让开它们 */
     const edge = (row: number, after: boolean) => { const u = wholeOf(blocks, row); return after ? u.at(-1)! : u[0] }
-    const rectOf = (row: number) => { const list = piecesOf(row).map((el) => (isImage(blocks[row]) ? el.querySelector('img') ?? el : el).getBoundingClientRect()); const [a, b] = [list[0], list.at(-1)!]; return new DOMRect(a.left, a.top, a.width, b.bottom - a.top) }
+    const rectOf = (row: number) => { const list = piecesOf(row).map((el) => (isImage(blocks[row]) ? el.querySelector('img') ?? el : el).getBoundingClientRect()); if (!list.length) return top.getBoundingClientRect(); const [a, b] = [list[0], list.at(-1)!]; return new DOMRect(a.left, a.top, a.width, b.bottom - a.top) }
 
     if (top.classList.contains('yi-columns')) {
       const g = top.getBoundingClientRect()
       const cells = [...top.children].map((c) => ({ el: c as HTMLElement, r: c.getBoundingClientRect() }))
-      const firstRow = pieceRow(cells[0].el.querySelector(':scope > [data-line]')!, linesNow())
+      const firstRow = on.row(cells[0].el.querySelector(':scope > [data-line]')!)
       // 整组的上面、下面
       if (y < g.top + 8 || y > g.bottom - 4 || x < g.left - 4) { const after = y > g.top + g.height / 2; return { drop: { at: firstRow, side: after ? 'after' : 'before', whole: true }, bar: flat(g, after, page) } }
       const k = cells.reduce((best, c, n) => { const off = (r: DOMRect) => Math.max(r.left - x, x - r.right, 0); return off(c.r) < off(cells[best].r) ? n : best }, 0)
       const { el, r } = cells[k]
       const inside = [...el.querySelectorAll<HTMLElement>(':scope > [data-line]')]
       const near = inside.find((p) => p.getBoundingClientRect().bottom + 4 >= y) ?? inside.at(-1)!
-      const row = pieceRow(near, linesNow())
+      const row = on.row(near)
       const zone = Math.min(56, r.width * 0.25)
       if (x < r.left + zone || x > r.right - zone) {
         const right = x > r.left + r.width / 2
@@ -189,11 +230,11 @@ export function ArrangeLayer({ scroller, blocks, starts, disabled, actions, onCh
       const at = edge(row, after)
       return { drop: { at, side: after ? 'after' : 'before' }, bar: flat(rectOf(at), after, r) }
     }
-    const row = pieceRow(top, linesNow())
+    const row = on.row(top)
     const r = rectOf(row)
     const zone = Math.min(150, page.width * 0.25)
     // 贴着左边往上下拖是换位置：左侧的并排区从正文里面一点开始
-    const beside = y >= r.top - 4 && !/^#{1,6}\s/.test(blocks[row]) && !moving.some((m) => /^#{1,6}\s/.test(blocks[m]))
+    const beside = y >= r.top - 4 && (on.notes ? moving.length === 1 || !moving.some((m) => /^#{1,6}\s/.test(blocks[m])) /* 一整节只能上下挪 */ : (!/^#{1,6}\s/.test(blocks[row]) && !moving.some((m) => /^#{1,6}\s/.test(blocks[m]))))
     if (beside && ((x > page.left + 24 && x < page.left + zone) || x > page.right - zone)) {
       const right = x > page.left + page.width / 2
       const u = wholeOf(blocks, row)
@@ -209,7 +250,9 @@ export function ArrangeLayer({ scroller, blocks, starts, disabled, actions, onCh
     const root = scroller.current
     const el = hover && piecesOf(hover.row)[0]
     if (!root || !el || !hover) return
-    const moving = unitOf(blocks, hover.row)
+    const picked = on.picked?.().filter((i) => blocks[i] !== undefined && !markerOf(blocks[i])) ?? []
+    const section = on.notes && !e.altKey ? sectionOf(blocks, hover.row) : [hover.row]
+    const moving = picked.length > 1 && picked.includes(hover.row) ? [...new Set(picked.flatMap((i) => unitOf(blocks, i)))].sort((a, b) => a - b) : section.length > 1 ? section : unitOf(blocks, hover.row)
     const lifted = moving.flatMap(piecesOf)
     const press = { x: e.clientX, y: e.clientY }
     let next: string[] | null = null
@@ -234,6 +277,7 @@ export function ArrangeLayer({ scroller, blocks, starts, disabled, actions, onCh
         ghost.current!.hidden = false
         const img = el.querySelector('img')
         ghost.current!.replaceChildren(img ? Object.assign(new Image(), { src: img.currentSrc || img.src, alt: '' }) : document.createTextNode((el.textContent ?? '').trim().slice(0, 60) || '这一段'))
+        if (moving.length > 1 && !img) ghost.current!.append(Object.assign(document.createElement('span'), { className: 'text-muted-foreground ml-2', textContent: `共 ${moving.length} 段` }))
         lifted.forEach((p) => p.setAttribute('data-lifted', ''))
       }
       const v = root.getBoundingClientRect()
@@ -295,10 +339,11 @@ export function ArrangeLayer({ scroller, blocks, starts, disabled, actions, onCh
     const start = img.getBoundingClientRect().width
     const was = { css: img.style.cssText, name: img.className }
     const x0 = e.clientX
+    // 居中的图两边一起动；靠边的只动拖的那一边
+    const both = imageLook(blocks[row]).align === 'center' ? 2 : 1
     let width = 0
     drag(e, 'ew-resize', (x) => {
-      // 图是居中的，两边一起动
-      width = Math.min(1, Math.max(MIN_IMAGE, (start + (x - x0) * side * 2) / room))
+      width = Math.min(1, Math.max(MIN_IMAGE, (start + (x - x0) * side * both) / room))
       if (width > 0.985) width = 1
       img.classList.add('yi-sized')
       img.style.width = `${width * 100}%`
@@ -316,13 +361,24 @@ export function ArrangeLayer({ scroller, blocks, starts, disabled, actions, onCh
 
   useImperativeHandle(actions, () => ({
     at(el) {
-      const piece = disabled ? null : el.closest<HTMLElement>(PIECE)
-      return piece && scroller.current?.contains(piece) ? layoutItems(blocks, pieceRow(piece, linesNow())) : []
+      const piece = disabled ? null : on.piece(el)
+      return piece && scroller.current?.contains(piece) ? layoutItems(blocks, on.row(piece), on.notes) : []
     },
     selected(range) {
       if (disabled || !scroller.current) return []
-      const rows = [...scroller.current.querySelectorAll<HTMLElement>(PIECE)].filter((el) => range.intersectsNode(el)).map((el) => pieceRow(el, linesNow()))
-      return rows.length > 24 ? [] : rowItem(blocks, [...new Set(rows)])
+      const rows = on.all().filter((el) => range.intersectsNode(el)).map((el) => on.row(el))
+      return rows.length > 24 ? [] : rowItem(blocks, [...new Set(rows)], on.notes)
+    },
+    pick(el) {
+      const piece = disabled ? null : on.piece(el)
+      const row = piece ? on.row(piece) : -1
+      if (!piece || blocks[row] === undefined) return null
+      return { el: piece, text: blocks[row], replace: (next) => onChange(blocks.map((b, i) => (i === row ? next : b))), remove: () => onChange(removeRows(blocks, [row])) }
+    },
+    section(row, before) {
+      const rows = sectionOf(blocks, row)
+      if (disabled || (before !== null && rows.includes(before))) return
+      commit(before === null ? moveTo(blocks, rows, endOf(blocks), 'after') : moveTo(blocks, rows, before, 'before'))
     },
     apply: (next) => onChange(next)
   }))

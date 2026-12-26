@@ -624,7 +624,7 @@ await test('翻译页：编辑译文时 ⌘A 只选输入框', async () => {
 const menu = async () => { await page.locator('[role=menu]').waitFor(); return (await page.getByRole('menuitem').allInnerTexts()).map((s) => s.trim()) }
 const choose = async (name) => { await page.getByRole('menuitem', { name, exact: true }).click(); await page.locator('[role=menu]').waitFor({ state: 'detached' }); await wait(200) }
 const rightAt = async (p, options = {}) => { await page.mouse.move(p.x, p.y); await page.mouse.down({ button: 'right', ...options }); await page.mouse.up({ button: 'right', ...options }) }
-const ROW_ITEMS = ['编辑此段', '复制此段 Markdown', '引用到 Agent 对话', '在上方插入段落', '在下方插入段落', '与上一段合并', '删除此段']
+const ROW_ITEMS = ['编辑此段', '复制此段 Markdown', '引用到 Agent 对话', '文字对齐', '移动', '在上方插入段落', '在下方插入段落', '与上一段合并', '删除此段']
 
 await test('右键跨段选区：菜单开关都不丢选区，剪切粘贴可用（clipboard）', async () => {
   await open('编辑'); await makeSpan()

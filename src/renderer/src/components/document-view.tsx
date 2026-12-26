@@ -7,7 +7,7 @@ import { createPortal, flushSync } from 'react-dom'
 import { Check, FileCode2, List, Loader2, MessageSquareText, PencilLine } from 'lucide-react'
 import { toast } from 'sonner'
 import { documentOwnsKeys, isSelectAll, pickedText } from '@/lib/keys'
-import { footnotesLast } from '@shared/footnotes'
+import { footnotesLast, isFootnoteBlock } from '@shared/footnotes'
 import { splitParagraphs } from '@shared/paragraphs'
 import { markerOf } from '@shared/columns'
 import { FindBar, TOAST, type Change, type FindRequest, type Undo, type Unit } from '@/components/find-bar'
@@ -42,6 +42,8 @@ import { useCopyPaths } from '@/lib/copy'
 import { MarkLayer, type MarkActions, type MarkTarget } from '@/components/mark-layer'
 import { haystack, locateMark, type Mark } from '@shared/marks'
 import { quoteNote } from '@shared/notes'
+import { findQuote } from '@shared/cite'
+import { citePicked, useCiteSource } from '@/lib/cites'
 import { putInNotes } from '@/lib/notes'
 import { openNotes } from '@/lib/note-page'
 import type { NotePageProps } from '@/components/note-page'
@@ -208,15 +210,15 @@ export function DocumentView({ doc, notes, chat, chatSlot, onOpenChat, onLocatio
     if (mark.side === 'translated' && !hasTranslation) { toast.info('这条批注划在译文上，现在没有译文'); return }
     showInPreview({ mark: mark.id, quiet }, mark.side === 'translated')
   }
-  const takeNote = (m: Mark) => { openNotes(); void putInNotes(doc.id, quoteNote(m.quote, m.id)) }
+  const takeNote = (m: Mark) => { openNotes(); const { whole, label } = citePicked(doc.id, m); void putInNotes(doc.id, quoteNote(whole ?? m.quote, m.id, label)) }
   /** 到原文里的这句话。能改稿子的页面留在原地，别处在预览里看。 */
   const openSource = (q: string) => {
-    const has = (draft: string) => !!draft && !!locateMark(haystack(draft), { quote: q, prefix: '', suffix: '', pos: 0 })
+    const has = (draft: string) => !!draft && !!findQuote(haystack(draft), q)
     const editing = mode === 'source' || mode === 'edit'
     // 先在眼前这一种文字里找，没有再看另一种：AI 引的可能是译文，也可能是原文
     const inTranslation = !editing && showTranslated ? has(translated) || !has(text ?? '') : !has(text ?? '') && has(translation())
     if (!editing || inTranslation) { showInPreview({ quote: q }, inTranslation); return }
-    const hit = locateMark(haystack(text ?? ''), { quote: q, prefix: '', suffix: '', pos: 0 })
+    const hit = findQuote(haystack(text ?? ''), q)
     if (!hit) { notFound(); return }
     const row = lineRow(sourceBlocks, text ?? '', hit.start)
     showText({ row, screenY: window.innerHeight * 0.35 })
@@ -225,7 +227,8 @@ export function DocumentView({ doc, notes, chat, chatSlot, onOpenChat, onLocatio
   /** 对话、笔记里的链接：#quote 原话、#page-3 页码、#mark-… 批注 */
   const followLink = (link: HTMLAnchorElement) => {
     const href = link.getAttribute('href') ?? ''
-    if (href === '#quote') return openSource(link.textContent ?? '')
+    const said = link.title || link.textContent || '' // 原话写在标题里的，方括号里是页码
+    if (href === '#quote') return openSource(said)
     const page = Number(/^#page-(\d+)$/.exec(href)?.[1])
     if (page) {
       if (!doc.hasPdf) return void toast.info('这篇没有 PDF 原文')
@@ -235,8 +238,8 @@ export function DocumentView({ doc, notes, chat, chatSlot, onOpenChat, onLocatio
     }
     const id = /^#mark-(.+)$/.exec(href)?.[1]
     // 模型偶尔会把 #quote 写成 #method 之类：照原话去找
-    if (!id && href.startsWith('#')) return openSource(link.textContent ?? '')
-    if (id) void window.yi.marks.list(doc.id).then((all) => { const mark = all.find((m) => m.id === id); if (mark) openMark(mark); else toast.info('这条批注已经删掉了') })
+    if (!id && href.startsWith('#')) return openSource(said)
+    if (id) void window.yi.marks.list(doc.id).then((all) => { const mark = all.find((m) => m.id === id); if (mark) openMark(mark); else if (said && said !== '原文') openSource(said); else toast.info('这条批注已经删掉了') })
   }
   useLocationNotice(doc.id, location, mode === 'source' && clickLocation, ocrReady, onLocationSettings)
   useEffect(zoom.reset, [mode, zoom.reset]) // 换页从原大小看起
@@ -250,6 +253,7 @@ export function DocumentView({ doc, notes, chat, chatSlot, onOpenChat, onLocatio
     [showTranslated, pairs.rows]
   )
   const translation = () => translated || (hasTranslation ? pairs.rows!.map((r) => (r.status !== 'pending' && r.translation) || r.source).join('\n\n') : '')
+  useCiteSource(doc.id, text, useMemo(translation, [translated, hasTranslation, pairs.rows]))
   /** 眼前正显示译文：问 AI 时给它译文，引用的话才对得上 */
   const reading = mode === 'preview' && showTranslated ? translated : undefined
   const draftOf = (side: Mark['side']) => ({ text: text ?? '', translated: (side === 'translated' && translation()) || undefined })
@@ -440,6 +444,15 @@ export function DocumentView({ doc, notes, chat, chatSlot, onOpenChat, onLocatio
   const leftSource = useRef<Place | null>(null)
   const shownPieces = () => (showTranslated ? pairs.rows!.map((r) => (r.status !== 'pending' && r.translation) || r.source) : sourceBlocks)
   const starts = () => (mode === 'preview' ? lineStarts(shownPieces(), showTranslated ? translated : (text ?? '')) : [])
+  /** 编辑页的注释留在原处，别的页都排到文末 */
+  const notesLast = mode !== 'edit' && !rawSource
+  /** 顺着正文读到一条注释：换到注释排在文末的页，停在它前面那段正文，不跟着跳到文末 */
+  const inText = (place: Place): Place => {
+    if (!notesLast || place.tail || place.cursor || place.off !== undefined || !isFootnoteBlock(sourceBlocks[place.row] ?? '')) return place
+    let row = place.row
+    while (row > 0 && (isFootnoteBlock(sourceBlocks[row]) || markerOf(sourceBlocks[row]))) row--
+    return { ...place, row, d: 1 }
+  }
   /** 现在的位置。没动过就还是来时的那个，来回切换才不会漂移。 */
   const take = (): Place | null => {
     const root = content.current
@@ -458,7 +471,8 @@ export function DocumentView({ doc, notes, chat, chatSlot, onOpenChat, onLocatio
     const seen = at && y !== null && inView(scrollers[0], y) ? at : null
     if (still(seen, scrollers)) return arrival!.place
     if (seen) return { ...seen, d: 0, y: y! - scrollers[0].getBoundingClientRect().top, cursor: true }
-    return topPlace(scrollers.find((s) => s === lastScrolled.current) ?? scrollers[0], lines)
+    const place = topPlace(scrollers.find((s) => s === lastScrolled.current) ?? scrollers[0], lines)
+    return place && notesLast && isFootnoteBlock(sourceBlocks[place.row] ?? '') ? { ...place, tail: true } : place
   }
   /** 版面要变（换视图、换语言、切联动）之前调用。 */
   const stay = (jump = false): Place | null => {
@@ -501,7 +515,8 @@ export function DocumentView({ doc, notes, chat, chatSlot, onOpenChat, onLocatio
   useLayoutEffect(() => {
     const root = content.current
     if (!arrival || !ready || !root || rawSource) return // 纯源码由编辑器自己对齐
-    const { place, rest } = arrival
+    const { rest } = arrival
+    const place = inText(arrival.place)
     const lines = starts()
     const blocks = mode === 'preview' && !showTranslated ? sourceBlocks : shownPieces()
     const scrollers = [...root.querySelectorAll<HTMLElement>('[data-place]')]

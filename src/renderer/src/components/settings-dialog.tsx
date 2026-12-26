@@ -9,6 +9,7 @@ import { PreferenceSettings } from '@/components/preference-settings'
 import { ModelSource } from '@/components/claude-settings'
 import { ModelTest } from '@/components/model-test'
 import { Group, Row } from '@/components/settings-row'
+import { SettingsLeave, settingsChanges } from '@/components/settings-leave'
 import logo from '../../../../logo/logo.svg'
 import { useClaude, useCodex } from '@/lib/claude'
 import { cn } from '@/lib/utils'
@@ -115,6 +116,27 @@ export function SettingsDialog({ open, onOpenChange, locationRequest, onOcrReady
     void window.yi.settings.get().then((s) => { setValue(s); setInitial(JSON.stringify(s)) })
     void window.yi.app.info().then(setInfo)
   }, [open])
+  const dirty = useMemo(() => value !== null && JSON.stringify(value) !== initial, [value, initial])
+  /** 没保存就要走：settings 只关设置，window 是关窗口或退出 */
+  const [leaving, setLeaving] = useState<'settings' | 'window' | null>(null)
+  const [saving, setSaving] = useState(false)
+  const leave = useRef(() => {})
+  leave.current = () => {
+    if (leaving) return stay() // 已经在问了：再按一次是收回
+    if (dirty) setLeaving('settings')
+    else onOpenChange(false)
+  }
+  const stay = () => setLeaving(null)
+  // 关窗口、⌘Q：主进程先拦下来，到这里问
+  const holding = open && dirty
+  useEffect(() => { window.yi.app.hold(holding); return () => window.yi.app.hold(false) }, [holding])
+  useEffect(() => window.yi.app.onAskLeave(() => setLeaving('window')), [])
+  const gone = () => {
+    const where = leaving
+    setLeaving(null)
+    onOpenChange(false)
+    if (where === 'window') window.yi.app.leave()
+  }
   // ⌘W 和 Esc 一样只关设置；页面拦下了，菜单里的「关闭窗口」就不会再执行
   useEffect(() => {
     if (!open) return
@@ -122,12 +144,11 @@ export function SettingsDialog({ open, onOpenChange, locationRequest, onOcrReady
       if (!e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.code !== 'KeyW') return
       e.preventDefault()
       e.stopPropagation()
-      onOpenChange(false)
+      leave.current()
     }
     window.addEventListener('keydown', key, true)
     return () => window.removeEventListener('keydown', key, true)
   }, [open, onOpenChange])
-  const dirty = useMemo(() => value !== null && JSON.stringify(value) !== initial, [value, initial])
   if (!value) return null
 
   /** Agent 用的是本机的程序，没有接口地址可沿用 */
@@ -149,7 +170,10 @@ export function SettingsDialog({ open, onOpenChange, locationRequest, onOcrReady
     const busy = changed ? await window.yi.settings.busy().catch(() => 0) : 0
     await window.yi.settings.set(value)
     toast.success('设置已保存', busy ? { description: `正在处理的 ${busy} 篇仍用原来的模型做完，之后开始的用新模型。` } : undefined)
-    onOpenChange(false)
+  }
+  const saveAndLeave = async () => {
+    setSaving(true)
+    try { await save(); gone() } catch { toast.error('设置没有保存成功') } finally { setSaving(false) }
   }
 
   const nav = (id: Section, label: string, Icon: typeof Info) => (
@@ -163,7 +187,7 @@ export function SettingsDialog({ open, onOpenChange, locationRequest, onOcrReady
   )
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <Dialog open={open} onOpenChange={(next) => { if (next) onOpenChange(true); else leave.current() }}>
       <DialogContent
         showCloseButton={false}
         // 正在改一条偏好时，Esc 只撤回这次修改，不关整个设置
@@ -283,13 +307,14 @@ export function SettingsDialog({ open, onOpenChange, locationRequest, onOcrReady
               <footer className="flex h-14 shrink-0 items-center justify-between gap-2 border-t px-8">
                 <span className="text-muted-foreground text-xs">{dirty ? '有未保存的更改' : ''}</span>
                 <div className="flex gap-2">
-                  <Button variant="ghost" size="sm" onClick={() => onOpenChange(false)}>取消</Button>
-                  <Button size="sm" disabled={!dirty} onClick={() => void save()}>保存</Button>
+                  <Button variant="ghost" size="sm" onClick={() => leave.current()}>取消</Button>
+                  <Button size="sm" disabled={!dirty || saving} onClick={() => void saveAndLeave()}>保存</Button>
                 </div>
               </footer>
             )}
           </div>
         </Tabs>
+        <SettingsLeave open={!!leaving} changes={dirty ? settingsChanges(JSON.parse(initial) as Settings, value) : []} saving={saving} onStay={stay} onDrop={gone} onSave={() => void saveAndLeave()} />
       </DialogContent>
     </Dialog>
   )

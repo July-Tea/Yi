@@ -21,6 +21,8 @@ export interface TableLayout {
   bold?: boolean
   /** 正文里哪几行下面另有一条贯穿的横线（`rules=5,9-11`，行号与 merge 相同）；表头下面和表尾的线本来就有，不用写 */
   rules?: number[]
+  /** 各列占多宽，百分比（`widths=40,30,30`）；不写就按内容排。列数对不上时不算数 */
+  widths?: number[]
 }
 
 const LINE = /\n?[ \t]*<!--[ \t]*table:[ \t]*([^\n]*?)[ \t]*-->[ \t]*(?=\n|$)/
@@ -41,7 +43,8 @@ export function parseLayout(body: string): TableLayout {
   const header = Number(/\bheader\s*=\s*(\d{1,2})/i.exec(body)?.[1] ?? 1)
   const lines = /\blines\s*=\s*(grid|cols)\b/i.exec(body)?.[1].toLowerCase() as Lines | undefined
   const rules = parseRules(/\brules\s*=\s*(\d[\d,-]*)/i.exec(body)?.[1] ?? '')
-  return { header: Math.max(1, header), merges, ...(lines && { lines }), ...(/\bhead\s*=\s*bold\b/i.test(body) && { bold: true }), ...(rules.length && { rules }) }
+  const widths = (/\bwidths\s*=\s*(\d[\d.,]*)/i.exec(body)?.[1] ?? '').split(',').map(Number).filter((n) => n > 0)
+  return { header: Math.max(1, header), merges, ...(widths.length && { widths }), ...(lines && { lines }), ...(/\bhead\s*=\s*bold\b/i.test(body) && { bold: true }), ...(rules.length && { rules }) }
 }
 
 /** 「5,9-11」→ [5, 9, 10, 11] */
@@ -57,13 +60,14 @@ function rulesText(rules: number[]): string {
   return runs.map((r) => (r.length > 2 ? `${r[0]}-${r.at(-1)}` : r.join(','))).join(',')
 }
 
-export const layoutComment = ({ header, merges, lines, bold, rules }: TableLayout): string => {
+export const layoutComment = ({ header, merges, lines, bold, rules, widths }: TableLayout): string => {
   const parts = [
     ...(header > 1 ? [`header=${header}`] : []),
     ...(merges.length ? ['merge=' + [...merges].sort((a, b) => a.r - b.r || a.c - b.c).map((m) => `${columnName(m.c)}${m.r + 1}:${columnName(m.c + m.cols - 1)}${m.r + m.rows}`).join(',')] : []),
     ...(lines ? [`lines=${lines}`] : []),
     ...(bold ? ['head=bold'] : []),
-    ...(rules?.length ? ['rules=' + rulesText(rules)] : [])
+    ...(rules?.length ? ['rules=' + rulesText(rules)] : []),
+    ...(widths?.length ? ['widths=' + widths.map((w) => Math.max(1, Math.round(w))).join(',')] : [])
   ]
   return parts.length ? `<!-- table: ${parts.join(' ')} -->` : ''
 }
@@ -281,7 +285,7 @@ export function mergeCells(block: string, r: number, c: number, dr: 0 | 1 | numb
 }
 
 /** 换画线的方式（null 为三线表）、表头加不加粗、正文里的横线；没提到的照旧。 */
-export function setLooks(block: string, looks: { lines?: Lines | null; bold?: boolean; rules?: number[] }): string {
+export function setLooks(block: string, looks: { lines?: Lines | null; bold?: boolean; rules?: number[]; widths?: number[] }): string {
   const now = shownLayout(block) ?? { header: 1, merges: [] }
   return setLayout(block, { ...now, ...looks, lines: looks.lines === undefined ? now.lines : (looks.lines ?? undefined) })
 }
@@ -340,13 +344,84 @@ const eachRow = (block: string, width: number, change: (cells: string[], delimit
   return lines.join('\n')
 }
 /** 在第 at 列前面加一列空的；等于列数就是加在最右边。 */
+/** 加一列时别的列让出平均的一份；删一列时别的按比例补上 */
+const widthsWith = (l: TableLayout, change: (w: number[]) => number[]): Pick<TableLayout, 'widths'> => {
+  if (!l.widths) return {}
+  const next = change([...l.widths])
+  const total = next.reduce((a, b) => a + b, 0)
+  return { widths: next.map((w) => (w / total) * 100) }
+}
 export function insertColumn(block: string, at: number): string | null {
   const width = pipeGrid(block)?.[0].length
   if (!width || at < 0 || at > width) return null
-  return relaid(block, eachRow(block, width, (cells, delimiter) => cells.splice(at, 0, delimiter ? '---' : '')), (l) => ({ ...l, merges: l.merges.map((m) => { const [c, cols] = grown(m.c, m.cols, at); return { ...m, c, cols } }) }))
+  return relaid(block, eachRow(block, width, (cells, delimiter) => cells.splice(at, 0, delimiter ? '---' : '')), (l) => ({ ...l, ...widthsWith(l, (w) => { w.splice(at, 0, 100 / width); return w }), merges: l.merges.map((m) => { const [c, cols] = grown(m.c, m.cols, at); return { ...m, c, cols } }) }))
 }
 export function removeColumn(block: string, c: number): string | null {
   const width = pipeGrid(block)?.[0].length
   if (!width || width < 2 || c < 0 || c >= width) return null
-  return relaid(block, eachRow(block, width, (cells) => cells.splice(c, 1)), (l) => ({ ...l, merges: l.merges.map((m) => { const [at, cols] = shrunk(m.c, m.cols, c); return { ...m, c: at, cols } }) }))
+  return relaid(block, eachRow(block, width, (cells) => cells.splice(c, 1)), (l) => ({ ...l, ...widthsWith(l, (w) => { w.splice(c, 1); return w }), merges: l.merges.map((m) => { const [at, cols] = shrunk(m.c, m.cols, c); return { ...m, c: at, cols } }) }))
+}
+
+// ── 对齐、换序、排序 ──
+export type CellAlign = 'left' | 'center' | 'right'
+/** 各列在 `---` 那一行里写的对齐；没写的为 null */
+export function columnAligns(block: string): (CellAlign | null)[] {
+  const lines = block.split('\n')
+  const at = rowsAt(lines)[0]
+  return rowCells(lines[at + 1] ?? '').map((s) => (/^:-*:$/.test(s) ? 'center' : /-:$/.test(s) ? 'right' : /^:-/.test(s) ? 'left' : null))
+}
+export function alignColumn(block: string, c: number, align: CellAlign | null): string | null {
+  const width = pipeGrid(block)?.[0].length
+  if (!width || c < 0 || c >= width) return null
+  const lines = block.split('\n')
+  const i = rowsAt(lines)[0] + 1
+  const cells = rowCells(lines[i])
+  while (cells.length < width) cells.push('---')
+  cells[c] = align === 'center' ? ':---:' : align === 'right' ? '---:' : align === 'left' ? ':---' : '---'
+  lines[i] = '| ' + cells.join(' | ') + ' |'
+  return lines.join('\n')
+}
+/** 第 r 行和隔壁换位置。表头、跨行合并的地方不动。 */
+export function moveRow(block: string, r: number, step: -1 | 1): string | null {
+  const grid = pipeGrid(block)
+  const layout = shownLayout(block)
+  const to = r + step
+  const head = layout?.header ?? 1
+  if (!grid || r < head || to < head || to >= grid.length || layout?.merges.some((m) => m.rows > 1 && [r, to].some((x) => x >= m.r && x < m.r + m.rows))) return null
+  const lines = block.split('\n')
+  const rows = rowsAt(lines)
+  ;[lines[rows[r]], lines[rows[to]]] = [lines[rows[to]], lines[rows[r]]]
+  return relaid(block, lines.join('\n'), (l) => ({ ...l, merges: l.merges.map((m) => (m.r === r ? { ...m, r: to } : m.r === to ? { ...m, r } : m)) }))
+}
+/** 第 c 列和隔壁换位置；跨列合并的地方不动。 */
+export function moveColumn(block: string, c: number, step: -1 | 1): string | null {
+  const width = pipeGrid(block)?.[0].length
+  const to = c + step
+  if (!width || c < 0 || to < 0 || c >= width || to >= width || shownLayout(block)?.merges.some((m) => m.cols > 1 && [c, to].some((x) => x >= m.c && x < m.c + m.cols))) return null
+  const swap = <T>(list: T[]) => { [list[c], list[to]] = [list[to], list[c]] }
+  return relaid(block, eachRow(block, width, swap), (l) => ({ ...l, ...widthsWith(l, (w) => { swap(w); return w }), merges: l.merges.map((m) => (m.c === c ? { ...m, c: to } : m.c === to ? { ...m, c } : m)) }))
+}
+export function duplicateRow(block: string, r: number): string | null {
+  const more = r >= (shownLayout(block)?.header ?? 1) ? insertRow(block, r + 1) : null
+  if (!more) return null
+  const lines = more.split('\n')
+  const rows = rowsAt(lines)
+  lines[rows[r + 1]] = lines[rows[r]]
+  return lines.join('\n')
+}
+const worth = (s: string) => { const n = Number(s.replace(/[\s,$€£¥%％*_\\()（）]/g, '').replace(/[−–]/g, '-')); return s.trim() && Number.isFinite(n) ? n : null }
+/** 按第 c 列给正文各行排序：都是数字就比大小，不然比文字；空的排最后。有合并、分组横线的表顺序有讲究，不排。 */
+export function sortRows(block: string, c: number, dir: 1 | -1): string | null {
+  const grid = pipeGrid(block)
+  const layout = shownLayout(block)
+  const head = layout?.header ?? 1
+  if (!grid || grid.length - head < 2 || layout?.rules?.length || layout?.merges.some((m) => m.r + m.rows > head)) return null
+  const body = grid.slice(head).map((row, i) => ({ i: i + head, s: row[c] ?? '' }))
+  const numeric = body.every(({ s }) => !s.trim() || worth(s) !== null)
+  const sorted = [...body].sort((a, b) => (!a.s.trim() || !b.s.trim() ? Number(!a.s.trim()) - Number(!b.s.trim()) : dir * (numeric ? worth(a.s)! - worth(b.s)! : a.s.localeCompare(b.s, 'zh'))) || a.i - b.i)
+  const lines = block.split('\n')
+  const rows = rowsAt(lines)
+  const next = [...lines]
+  sorted.forEach(({ i }, k) => { next[rows[k + head]] = lines[rows[i]] })
+  return next.join('\n')
 }

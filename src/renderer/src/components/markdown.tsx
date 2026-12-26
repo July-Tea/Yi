@@ -5,6 +5,10 @@ import { toJsxRuntime } from 'hast-util-to-jsx-runtime'
 import type { Element as HastElement, Root } from 'hast'
 import { isFootnoteBlock, renderableFragment } from '@shared/footnotes'
 import { parseTree, SVG_IMAGE } from '@/lib/markdown-tree'
+import { isWidgetPath } from '@shared/widget'
+import { Widget } from '@/components/widget'
+import { MarkdownCite } from '@/components/markdown-cite'
+import { isPlace, saidAll } from '@shared/cite'
 import { cn } from '@/lib/utils'
 import { assetUrl, assetVersion, useAssetVersion } from '@/lib/asset-version'
 
@@ -16,23 +20,53 @@ let cachedSize = 0
 const MAX_CACHE_SIZE = 3_000_000
 const MAX_CACHE_ENTRIES = 4_000
 
+/** 单独成段的一个链接，指着 widgets/ 下的文件：就地显示成组件 */
+function widgetIn(node: Root['children'][number], docId: string): Root['children'][number] {
+  if (node.type !== 'element' || node.tagName !== 'p' || node.children.length !== 1) return node
+  const [a] = node.children
+  if (a.type !== 'element' || a.tagName !== 'a' || typeof a.properties.href !== 'string') return node
+  let path = a.properties.href.replace(/^\.\//, '')
+  try { path = decodeURIComponent(path) } catch { /* 照原样 */ }
+  if (!isWidgetPath(path)) return node
+  const title = a.children.map((c) => (c.type === 'text' ? c.value : '')).join('')
+  return { ...node, tagName: 'yi-widget', properties: { doc: docId, path, title, ...(node.properties.dataLine !== undefined && { dataLine: node.properties.dataLine }) }, children: [] }
+}
+
+const wordsOf = (n: Root | Root['children'][number]): string => (n.type === 'text' ? n.value : 'children' in n && !(n.type === 'element' && n.tagName === 'yi-cite') ? n.children.map(wordsOf).join('') : '')
+/** 指着原话的链接：规则和 shared/cite.ts 的 citesIn 一样，在笔记里显示成小出处 */
+function citeInto(parent: HastElement, quoted: boolean) {
+  parent.children.forEach((a, i) => {
+    if (a.type !== 'element' || a.tagName !== 'a' || typeof a.properties.href !== 'string' || !/^#(?:quote$|mark-)/.test(a.properties.href)) return
+    const { href, title } = a.properties as { href: string; title?: string }
+    const label = wordsOf(a)
+    const before = parent.children.slice(0, i).map(wordsOf).join('')
+    const last = !parent.children.slice(i + 1).map(wordsOf).join('').trim()
+    const kind = quoted && before.trim() && last && (title || isPlace(label)) ? 'quote' : title || (href !== '#quote' && (label === '原文' || /^p\.\d+$/.test(label))) || (href === '#quote' && !isPlace(label) && saidAll(before)) ? 'chip' : null
+    if (!kind) return
+    const old = kind === 'chip' && !title && href === '#quote'
+    parent.children[i] = { ...a, tagName: 'yi-cite', properties: { kind, href, title, quote: title ?? (kind === 'quote' ? before.trim() : old ? label : ''), label: old ? '原文' : label } }
+  })
+}
+
 function toTree(text: string, docId: string, parsed?: Root): Root {
   const tree = parsed ?? parseTree(text)
-  const resolveUrls = (node: Root | Root['children'][number]) => {
+  const cites = text.includes('](#') || !!parsed
+  const resolveUrls = (node: Root | Root['children'][number], parent?: Root | Root['children'][number]) => {
     if (node.type === 'element') {
+      if (cites && /^(?:p|td|th|li|figcaption)$/.test(node.tagName)) citeInto(node, node.tagName === 'p' && parent?.type === 'element' && parent.tagName === 'blockquote')
       if (typeof node.properties.href === 'string') node.properties.href = defaultUrlTransform(node.properties.href)
       const src = node.properties.src
       if (typeof src === 'string' && !(node.tagName === 'img' && src.startsWith(SVG_IMAGE))) {
         node.properties.src = src && isRelative(src) ? assetUrl(docId, src) : defaultUrlTransform(src)
       }
     }
-    if ('children' in node) node.children.forEach(resolveUrls)
+    if ('children' in node) { node.children = node.children.map((n) => widgetIn(n, docId)) as typeof node.children; node.children.forEach((n) => resolveUrls(n, node)) }
   }
   resolveUrls(tree)
   return tree
 }
 const toElement = (tree: Root, components?: object): ReactElement =>
-  toJsxRuntime(tree, { Fragment, jsx, jsxs, passKeys: true, ignoreInvalidStyle: true, components })
+  toJsxRuntime(tree, { Fragment, jsx, jsxs, passKeys: true, ignoreInvalidStyle: true, components: { 'yi-widget': Widget, 'yi-cite': MarkdownCite, ...components } as object })
 
 /** 表格里第 n 格换成输入框，其余照常渲染。输入框从上下文里取，打字时不用重新渲染整张表。 */
 const SlotContent = createContext<ReactNode>(null)

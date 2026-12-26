@@ -2,7 +2,7 @@
  * 对话 Agent 的会话管理（依赖 Electron：文档库路径、设置、PDF 页面）。
  * 日志只记轮数、工具次数、耗时与状态，不记对话和稿子的内容。
  */
-import type { NoteDraft } from '@shared/notes'
+import type { NoteDraft, NoteEdit } from '@shared/notes'
 import { reasonOf } from '../reason'
 import { randomUUID } from 'node:crypto'
 import { copyFile, mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises'
@@ -21,12 +21,16 @@ import { agentOf } from '../models'
 import { getSettings } from '../settings'
 import { PdfPages } from '../pdfpages'
 import { rememberTool } from './chat-tools'
-import { applyNote, changeMarks, listMarks, readNotes } from '../marks'
+import { citeFinder } from '../cite-pages'
+import { settleCites } from '@shared/cite'
+import { applyNote, changeNote, changeMarks, listMarks, readNotes } from '../marks'
 import { captureFrom, dropUnused } from '../capture'
 import { PageFinder } from '../figures'
 import { captureTools, describeMarks, studyTools } from './study-tools'
+import { noteTools } from './note-tools'
+import { addWidget, readWidget } from '../widgets'
 import { dropStore } from './durable'
-import { ASK_SYSTEM, CHAT_SYSTEM, LEARN_SYSTEM, NOTE_SYSTEM, OTHER, QUICK_SYSTEM, REPLY_SYSTEM, chatStore, createChatAgent, learnPrompt, resumeNote, runTurn, type ChatAgent } from './chat-core'
+import { ASK_SYSTEM, CHAT_SYSTEM, LEARN_SYSTEM, OTHER, QUICK_SYSTEM, REPLY_SYSTEM, chatStore, createChatAgent, learnPrompt, resumeNote, runTurn, type ChatAgent } from './chat-core'
 import { runAgent } from './run'
 import { pageTools, type PageSource } from './review'
 import { imageTools } from './image-tools'
@@ -106,6 +110,12 @@ async function open(id: string, deps: ChatDeps, mode: ChatMode): Promise<Session
     undo: (file) => undoImage(folder, file, imageEngine),
     onEdited: (edit) => tell(deps, { id, mode, type: 'image', edit })
   })
+  /** 写进笔记的引文补成整句、收成带页码的出处 */
+  const cited = async (edit: NoteEdit): Promise<NoteEdit> => {
+    if (edit.type === 'layout' || !edit.text.includes('](#quote)')) return edit
+    const docs = await Promise.all(['doc.md', OTHER[mode]].map((f) => readFile(join(dir, f), 'utf8').catch(() => '')))
+    return { ...edit, text: await settleCites(edit.text, citeFinder(id, docs)).catch(() => edit.text) }
+  }
   const study = studyTools({
     id: randomUUID,
     doc: () => readFile(join(dir, 'doc.md'), 'utf8'),
@@ -117,13 +127,31 @@ async function open(id: string, deps: ChatDeps, mode: ChatMode): Promise<Session
       tell(deps, { id, mode, type: 'wrote', what: 'mark', text: mark.quote.slice(0, 200), ref: mark.id })
     },
     notes: () => readNotes(id),
-    editNotes: async (edit) => {
+    editNotes: async (raw) => {
+      const edit = await cited(raw)
       const r = await applyNote(id, edit)
       deps.emitMark({ id, type: 'notes', edit, ...r })
       tell(deps, { id, mode, type: 'wrote', what: 'note', text: edit.text.slice(0, 200) })
     }
   })
-  const base = mode === 'edit' ? [remember, ...images, ...study] : [...images.filter((t) => t.name === 'list_images' || t.name === 'view_image'), ...study]
+  const pages = noteTools({
+    notes: () => readNotes(id),
+    editNotes: async (raw) => {
+      const edit = await cited(raw)
+      const r = await applyNote(id, edit)
+      deps.emitMark({ id, type: 'notes', edit, ...r })
+      tell(deps, { id, mode, type: 'wrote', what: 'note', text: edit.text.slice(0, 200) })
+    },
+    changeNotes: async (change) => {
+      const r = await changeNote(id, change)
+      if (r.before === r.after) return
+      deps.emitMark({ id, type: 'notes', edit: { type: 'layout', from: r.before, text: r.after }, ...r })
+      tell(deps, { id, mode, type: 'wrote', what: 'note', text: '调整了排版' })
+    },
+    addWidget: (title, html) => addWidget(id, title, html),
+    readWidget: (path) => readWidget(id, path)
+  })
+  const base = mode === 'edit' ? [remember, ...images, ...study] : [...images.filter((t) => t.name === 'list_images' || t.name === 'view_image'), ...study, ...pages]
   const session: Session = { conf, chat: createChatAgent(conf, dir, prefs, base, mode === 'edit' ? CHAT_SYSTEM : ASK_SYSTEM), prefs, resume: resume || undefined, busy: false }
   sessions.set(keyOf(id, mode), session)
   return session
@@ -560,10 +588,10 @@ export async function reply(id: string, markId: string, text: string, deps: Chat
   deps.emitMark({ id, type: 'marks', op })
 }
 
-/** 划一处就地问、代拟笔记：不落盘，留不留由用户定。 */
+/** 划一处就地问：不落盘，留不留由用户定。 */
 export const quick = (id: string, req: QuickRequest, deps: ChatDeps): Promise<string> =>
-  aside(id, req.key, req.kind === 'ask' ? '就地问答' : '代拟笔记', deps, { text: req.text, translated: req.translated }, async () => ({
-    system: req.kind === 'ask' ? QUICK_SYSTEM : NOTE_SYSTEM, message: quickPrompt(req, req.kind === 'ask' ? '' : await readNotes(id))
+  aside(id, req.key, '就地问答', deps, { text: req.text, translated: req.translated }, async () => ({
+    system: QUICK_SYSTEM, message: quickPrompt(req)
   }))
 
 /** 用户采纳了 Agent 的改动：这不算用户的手改，基线跟着变。 */

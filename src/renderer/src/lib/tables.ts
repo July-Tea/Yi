@@ -158,6 +158,11 @@ function layoutTable(table: Element, first: number): number {
   if (width > 7) addClass(table, 'yi-wide')
   if (width > 9) addClass(table, 'yi-dense') // 列很多时像论文里那样再小一号，少横滚
   const others = table.children.filter((x) => isEl(x, 'caption', 'colgroup'))
+  if (looks?.widths?.length === width) {
+    const total = looks.widths.reduce((a, b) => a + b, 0)
+    others.push(el('colgroup', looks.widths.map((w) => el('col', [], { style: `width: ${Math.round((w / total) * 1000) / 10}%` }))))
+    addClass(table, 'yi-fixed')
+  }
   table.children = [...others, ...(top.length ? [el('thead', top)] : []), el('tbody', rows.slice(header))]
   return n - first
 }

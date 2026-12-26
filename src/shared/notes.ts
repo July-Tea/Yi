@@ -1,5 +1,6 @@
+import { citeBlock, citeLink } from './cite'
 /** 笔记：每篇文档一份 Markdown，用户和 AI 都能写。AI 改哪里由一段原样写出的文字认：换掉它，或插在它所在那一段的后面、前面；都不给就追加到末尾。 */
-export type NoteEdit = { type: 'append'; text: string } | { type: 'replace' | 'after' | 'before'; find: string; text: string }
+export type NoteEdit = { type: 'append'; text: string } | /** 排版：整份从 from 变成 text */ { type: 'layout'; from: string; text: string } | { type: 'replace' | 'after' | 'before'; find: string; text: string }
 /** AI 正在写的一段，和要写到哪里 */
 export type NoteDraft = NoteEdit
 /** 用户在笔记页说话时眼前的笔记；from、to 是选区，相等就是光标，没点进去过就没有 */
@@ -82,20 +83,6 @@ export function insertUnder(note: string, add: string, title: string, nth = 0): 
   const tail = note.slice(hit.end).trim()
   return { text: start + add.trim() + '\n' + (tail ? '\n' + tail + '\n' : ''), end: start.length + add.trim().length }
 }
-/** 该放在哪一节：附近的原文以前记在哪，就接在哪；没有就不猜。pos 是在文中的位置（0–1）。 */
-export function sectionNear(note: string, marks: { id: string; pos: number }[], pos: number): number {
-  const at = new Map(marks.map((m) => [m.id, m.pos]))
-  let best = -1
-  let far = Infinity
-  noteSections(note).forEach((s, i) => {
-    for (const m of note.slice(s.from, s.end).matchAll(/#mark-([^)\s]+)/g)) {
-      const d = Math.abs((at.get(m[1]) ?? Infinity) - pos)
-      if (d < far) { far = d; best = i }
-    }
-  })
-  return best
-}
-
 const CURSOR = '⟦光标⟧'
 const OPEN = '⟦选中⟧'
 const CLOSE = '⟦/选中⟧'
@@ -148,6 +135,20 @@ function blockAt(note: string, from: number, to: number) {
 
 /** 一处改动落在笔记的哪里。改不成（找不到那段文字，或不止一处）时返回原因。 */
 export function placeEdit(note: string, edit: NoteEdit): { from: number; to: number; insert: string } | { error: string } {
+  if (edit.type === 'layout') {
+    const { from: was, text } = edit
+    let from = 0
+    while (from < was.length && from < text.length && was[from] === text[from]) from++
+    let end = 0
+    while (end < was.length - from && end < text.length - from && was[was.length - 1 - end] === text[text.length - 1 - end]) end++
+    const insert = text.slice(from, text.length - end)
+    if (note === was) return { from, to: was.length - end, insert }
+    // 用户同时改了别处：连着前后几个字去找，恰好一处才动
+    const lead = was.slice(Math.max(0, from - 40), from)
+    const span = lead + was.slice(from, was.length - end) + was.slice(was.length - end, was.length - end + 40)
+    const at = span ? note.indexOf(span) : -1
+    return at < 0 || note.indexOf(span, at + 1) >= 0 ? { error: '这里刚被改过' } : { from: at + lead.length, to: at + lead.length + (was.length - end - from), insert }
+  }
   const add = unmarked(edit.text).trim()
   if (edit.type !== 'replace' && !add) return { error: '要写的内容是空的' }
   if (edit.type === 'append') { const end = note.trimEnd().length; return { from: end, to: note.length, insert: (end ? '\n\n' : '') + add + '\n' } }
@@ -179,11 +180,15 @@ export function noteEditOf(args: { text?: unknown; find?: unknown; after?: unkno
 
 /** 笔记里指回原文的链接：`[原文](#mark-<批注 id>)`，在别的软件里只是个普通锚点。 */
 export const markLink = (id: string) => `#mark-${id}`
-export const quoteNote = (quote: string, id: string) => `> ${quote.trim().replace(/\s*\n\s*/g, ' ')} [原文](${markLink(id)})`
-/** 自己的话在前，原文跟在后面；没写就只有原文。 */
-export const noteWith = (mine: string, quote: string, id: string) => (mine.trim() ? mine.trim() + '\n\n' : '') + quoteNote(quote, id)
+export const quoteNote = (quote: string, id: string, label = '原文') => citeBlock(label, markLink(id), quote)
+/** 自己的话在前，原文收成末尾的出处；没写就只有原文。最后一行接不了字的（表格、公式、标题），原文另起一段。 */
+export const noteWith = (mine: string, quote: string, id: string, label = '原文') => {
+  const said = mine.trim()
+  if (!said) return quoteNote(quote, id, label)
+  return /^\s*(?:\||```|~~~|\$\$|<|#{1,6}\s)/.test(said.slice(said.lastIndexOf('\n') + 1)) ? `${said}\n\n${quoteNote(quote, id, label)}` : `${said} ${citeLink(label, markLink(id), quote)}`
+}
 /** 就地问过的，整理成笔记 */
-export const noteOfTurns = (turns: { q: string; a: string }[], quote: string, id: string) => [quoteNote(quote, id), ...turns.map((t) => `**${t.q.trim().replace(/\s*\n\s*/g, ' ')}**\n\n${t.a.trim()}`)].join('\n\n')
+export const noteOfTurns = (turns: { q: string; a: string }[], quote: string, id: string, label?: string) => [quoteNote(quote, id, label), ...turns.map((t) => `**${t.q.trim().replace(/\s*\n\s*/g, ' ')}**\n\n${t.a.trim()}`)].join('\n\n')
 
 /** 在光标处放进单独的一块（图、表格、公式）：光标在空行就放这一行，在一段里就放这段后面。只动插入的那一处。start、end 是这一块放好后的位置。 */
 export function placeBlock(note: string, add: string, at: number): { from: number; to: number; insert: string; start: number; end: number } {

@@ -42,11 +42,15 @@ function wire() {
   })
 }
 const loading = new Set<string>()
+/** 批注读回来时叫一声：笔记里指着批注的出处才知道原话 */
+export const loaded = new Set<() => void>()
+export const markOf = (id: string, mark: string) => lists.get(id)?.find((m) => m.id === mark)
+export function loadMarks(id: string) { load(id) }
 function load(id: string) {
   wire()
   if (lists.has(id) || loading.has(id)) return
   loading.add(id)
-  void window.yi.marks.list(id).then((list) => { lists.set(id, list); notify() }, () => toast.error('读不出这篇的批注')).finally(() => loading.delete(id))
+  void window.yi.marks.list(id).then((list) => { lists.set(id, list); notify(); loaded.forEach((l) => l()) }, () => toast.error('读不出这篇的批注')).finally(() => loading.delete(id))
 }
 
 export function useMarks(id: string): Mark[] {

@@ -2,6 +2,7 @@
 import type { EditorView } from '@codemirror/view'
 import { toast } from 'sonner'
 import { imageLines, placeBlock } from '@shared/notes'
+import { widgetLink } from '@shared/widget'
 import { openFirstCell } from '@/components/note-block'
 import { errorText } from '@/lib/marks'
 import { hasCursor, putInNotes } from '@/lib/notes'
@@ -21,6 +22,28 @@ function put(view: EditorView, docId: string, block: string, then?: (start: numb
 export const insertTable = (view: EditorView, docId: string) => put(view, docId, TABLE, (start) => { view.contentDOM.blur(); openFirstCell(view, start) })
 export const insertMath = (view: EditorView, docId: string) => put(view, docId, '$$\n\n$$', (start) => { view.dispatch({ selection: { anchor: start + 3 }, scrollIntoView: true }); view.focus() })
 
+export const insertCode = (view: EditorView, docId: string) => put(view, docId, '```\n\n```', (start) => { view.dispatch({ selection: { anchor: start + 4 }, scrollIntoView: true }); view.focus() })
+export const insertRule = (view: EditorView, docId: string) => put(view, docId, '---')
+
+/** 自己写的、别处来的 HTML 文件：抄一份到 widgets/，笔记里放一个链接 */
+export async function insertWidgets(view: EditorView, docId: string, files: File[]) {
+  for (const file of files) {
+    try {
+      const title = file.name.replace(/\.html?$/i, '')
+      const text = widgetLink(title, await window.yi.notes.addWidget(docId, title, await file.text()))
+      if (view.dom.isConnected) put(view, docId, text)
+      else void putInNotes(docId, text, 'end')
+    } catch (e) { toast.error('这个组件没放进来', { description: errorText(e) }) }
+  }
+}
+export function pickWidget(view: EditorView, docId: string) {
+  const input = document.createElement('input')
+  input.type = 'file'
+  input.accept = '.html,.htm,text/html'
+  input.onchange = () => { if (input.files?.length) void insertWidgets(view, docId, [...input.files]) }
+  input.click()
+}
+
 export async function insertImages(view: EditorView, docId: string, files: File[]) {
   const paths: string[] = []
   for (const file of files) {
@@ -39,6 +62,7 @@ export function pickImages(view: EditorView, docId: string) {
   input.onchange = () => { if (input.files?.length) void insertImages(view, docId, [...input.files]) }
   input.click()
 }
+export const widgetsIn = (data: DataTransfer | null) => [...(data?.files ?? [])].filter((f) => f.type === 'text/html')
 export const imagesIn = (data: DataTransfer | null) => [...(data?.files ?? [])].filter((f) => f.type.startsWith('image/'))
 
 /** 贴进来的不是普通文字时接手：图片、从表格软件或预览里复制的表、预览里复制的图。返回 false 就照常贴。 */

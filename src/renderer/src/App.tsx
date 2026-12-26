@@ -292,8 +292,11 @@ export default function App() {
     if (!noteSlot || !viewing || !note) return
     noteSlot.dataset.easing = ''
     if (!noteFull && !isSliding()) { const w = planned().note; noteWidth.current = w; sized.note(w) }
-    const timer = window.setTimeout(() => { delete noteSlot.dataset.easing; if (noteFull) notePanel.current?.collapse() }, 280)
-    return () => { window.clearTimeout(timer); delete noteSlot.dataset.easing }
+    // 面板刚换了限制时，这一下偶尔不作数：下一帧、滑完各看一眼，没让出地方就再来一次
+    const check = () => { if (!noteFull && !isSliding() && !widths().note) sized.note(noteWidth.current) }
+    const raf = requestAnimationFrame(check)
+    const timer = window.setTimeout(() => { delete noteSlot.dataset.easing; if (noteFull) notePanel.current?.collapse(); else check() }, 280)
+    return () => { cancelAnimationFrame(raf); window.clearTimeout(timer); delete noteSlot.dataset.easing }
   }, [noteFull, note, noteSlot, viewing])
   // 窗口变窄变宽、哪一栏开合之后：重新分一次。拖分隔条时不管，以手上的为准
   const fit = useRef(() => {})

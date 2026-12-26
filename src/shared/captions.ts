@@ -8,12 +8,13 @@
  *   <!-- note -->
  *
  * 对齐由模型照原页写，不写就是靠左。不认识这行注释的软件照常显示一段文字。
+ * 正文、标题要居中、靠右，也写在下一行：<!-- text: align=center -->。
  * 没写注释的（以前的稿子，多半是 > 引用，也有普通段落）按开头的编号认；认错了写 <!-- caption: off -->，就当它是正文。
  */
 export type Align = 'left' | 'center' | 'right'
 export interface Caption { kind: 'caption' | 'note'; align: Align; /** 稿子里写明了，不是按开头认的 */ written: boolean }
 
-const COMMENT = /\n[ \t]*<!--[ \t]*(caption|note)[ \t]*(?::[ \t]*([^\n]*?))?[ \t]*-->[ \t]*$/i
+const COMMENT = /\n[ \t]*<!--[ \t]*(caption|note|text)[ \t]*(?::[ \t]*([^\n]*?))?[ \t]*-->[ \t]*$/i
 /** 单独一行注释：前面空了一行，不知道说的是哪一段 */
 export const isLooseMark = (block: string): boolean => /^\s*<!--/.test(block) && COMMENT.test('\n' + block.trim())
 export const stripCaption = (block: string): string => (block.includes('<!--') ? block.replace(COMMENT, '') : block)
@@ -49,7 +50,7 @@ export function captionOf(block: string): Caption | null {
   const m = block.includes('<!--') ? COMMENT.exec(block) : null
   if (!m) { const kind = guess(block); return kind && { kind, align: 'left', written: false } }
   const body = m[2] ?? ''
-  if (/^off\b/i.test(body)) return null
+  if (/^off\b/i.test(body) || m[1].toLowerCase() === 'text') return null
   const align = /\balign\s*=\s*(left|center|right)\b/i.exec(body)?.[1].toLowerCase() as Align | undefined
   return { kind: m[1].toLowerCase() as Caption['kind'], align: align ?? 'left', written: true }
 }
@@ -60,8 +61,24 @@ export function setCaption(block: string, to: { kind: Caption['kind']; align?: A
   if (!to) return guess(bare) ? `${bare}\n<!-- caption: off -->` : bare
   return `${bare}\n<!-- ${to.kind}${to.align && to.align !== 'left' ? `: align=${to.align}` : ''} -->`
 }
+/** 正文、标题的对齐；没写就是靠左。 */
+export function textAlign(block: string): Align {
+  const m = block.includes('<!--') ? COMMENT.exec(block) : null
+  return (m?.[1].toLowerCase() === 'text' && (/\balign\s*=\s*(center|right)\b/i.exec(m[2] ?? '')?.[1].toLowerCase() as Align)) || 'left'
+}
+export function setTextAlign(block: string, align: Align): string {
+  const bare = stripCaption(block).trimEnd()
+  return align === 'left' ? (guess(bare) ? `${bare}\n<!-- caption: off -->` : bare) : `${bare}\n<!-- text: align=${align} -->`
+}
 /** 注释跟着原文走：译文、合并后的段落用它。 */
 export const copyCaption = (from: string, to: string): string => stripCaption(to) + (from.includes('<!--') ? COMMENT.exec(from)?.[0].trimEnd() ?? '' : '')
+
+/** 译文是不是题注也由原文定：原文认得出、译文换了说法（「*注*。」「来源：」）认不出的，替它写明。 */
+export function followCaption(from: string, to: string): string {
+  const out = copyCaption(from, to)
+  const kind = captionOf(from)
+  return kind && !kind.written && captionOf(out)?.kind !== kind.kind ? setCaption(out, kind) : out
+}
 
 const TABLE_LABEL = /^(?:(?:Supplementary|Supplemental|Appendix|Online Appendix|Extended Data)\s+)?(?:Table|附?表)/i
 /** 题注说的是表还是图；没有编号、或 Box、Exhibit 这类两可的为 null */

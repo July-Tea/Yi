@@ -257,10 +257,23 @@
 .reading .yi-column > p:last-child > img:only-child { margin-bottom: 0; }
 .reading .yi-columns .yi-table > table { font-size: .86em; }
 .reading .yi-columns .yi-table :is(td, th) { padding-inline: .4rem; }
+[data-toc-item][data-drop]::after { content: ''; position: absolute; inset-inline: .5rem; height: 2px; border-radius: 1px; background: var(--signal); }
+[data-toc-item][data-drop='before']::after { top: -1px; }
+[data-toc-item][data-drop='after']::after { bottom: -1px; }
+/* 笔记里的组件：没有外框，和正文一样宽 */
+.reading .yi-widget { margin: 1.1em 0; cursor: default; }
+.reading .yi-widget > iframe { display: block; width: 100%; border: 0; margin: 0; background: transparent; color-scheme: light; transition: height 120ms ease-out; }
+.dark .reading .yi-widget > iframe { color-scheme: dark; }
+.reading .yi-widget-error { margin: .4em 0 0; font-size: .82em; color: var(--destructive); }
+:root[data-arranging] .yi-widget > iframe { pointer-events: none; }
 [data-lifted] { opacity: .35; }
 /* 拖的时候只留正在用的那个把手 */
 :root[data-arranging] [data-grip], :root[data-arranging]:not([data-arranging="ew-resize"]) [data-image-edge], :root[data-arranging]:not([data-arranging="col-resize"]) [data-gap] { visibility: hidden; }
 :root[data-arranging], :root[data-arranging] * { user-select: none; cursor: inherit !important; }
+.reading .yi-columns.yi-middle { align-items: center; }
+.reading .yi-columns.yi-bottom { align-items: end; }
+.reading img.yi-at-left { margin-left: 0; margin-right: auto; }
+.reading img.yi-at-right { margin-left: auto; margin-right: 0; }
 .reading img.yi-sized { max-height: none; height: auto; }
 
 /* 三线表：上下两条粗线、表头下一条细线，行与行之间不画线，和论文里一样 */
@@ -276,6 +289,8 @@
 /* 单独一条：写在一起会被压缩成 Chromium 不认的简写 */
 .reading .yi-table[data-scrolls=""] { animation-timeline: scroll(self inline); }
 .reading .yi-table > table { line-height: 1.5; font-variant-numeric: tabular-nums lining-nums; border-block: 1.5px solid color-mix(in oklch, var(--foreground) 78%, transparent); }
+.reading .yi-table > table.yi-fixed { table-layout: fixed; width: 100%; }
+.reading .yi-table > .yi-fixed .yi-name { min-width: 0; }
 .reading .yi-table tr { border: 0; }
 /* 正文里分组的横线（rules=…） */
 .reading .yi-table .yi-rule { border-bottom: 1px solid color-mix(in oklch, var(--foreground) 55%, transparent); }
@@ -443,7 +458,21 @@
 .yi-note-li { padding-left: calc((var(--d) + 1) * 1.4em) !important; text-indent: -1.4em; }
 .yi-note-bullet { display: inline-block; width: 1.4em; text-indent: 0; padding-left: .3em; color: var(--muted-foreground); }
 .yi-note-code { background: var(--muted); font-family: var(--font-mono, monospace); font-size: .88em; padding-inline: .7em !important; }
+.yi-cite { display: inline-block; margin: 0 .15em; padding: 0 .45em; border-radius: .35em; background: color-mix(in oklch, var(--signal) 13%, transparent); color: color-mix(in oklch, var(--signal) 82%, var(--foreground)); font: 500 .76em/1.55 var(--font-sans, system-ui); font-variant-numeric: tabular-nums; text-indent: 0; vertical-align: .08em; white-space: nowrap; cursor: pointer; }
+.yi-cite:hover { background: color-mix(in oklch, var(--signal) 26%, transparent); }
+.yi-cite-from::before { content: "\A"; white-space: pre; }
+.yi-cite-from { font: .82em/1.7 var(--font-sans, system-ui); color: var(--muted-foreground); cursor: pointer; }
+.yi-cite-from:hover { color: var(--signal); }
+.yi-cite-text { font-family: var(--reading-font-zh); font-size: .9375rem; line-height: 1.75; overflow-wrap: anywhere; text-autospace: normal; }
+.yi-cite-text:lang(en) { font-family: var(--reading-font-en); }
+.yi-cite-line { border-radius: 2px; cursor: pointer; color: var(--muted-foreground); box-decoration-break: clone; -webkit-box-decoration-break: clone; }
+.yi-cite-line:hover { background: var(--muted); }
+.yi-cite-on { color: var(--foreground); background: color-mix(in oklch, var(--signal) 14%, transparent); }
+.yi-cite-line.yi-cite-on:hover { background: color-mix(in oklch, var(--signal) 22%, transparent); }
 .yi-note-link, .yi-note-link * { color: var(--signal); cursor: pointer; }
+.yi-note-fn { font-size: .72em; vertical-align: super; line-height: 0; padding-inline: .1em; color: var(--signal); cursor: pointer; }
+.yi-note-fn-def { font-size: .85em; vertical-align: baseline; margin-right: .6em; padding: 0; font-variant-numeric: tabular-nums; }
+.yi-note-foot { font-size: .88em; color: var(--muted-foreground); }
 .yi-note-link:hover { text-decoration: underline; text-underline-offset: 3px; }
 /* 批注：标色画在文字底下，不改文字颜色，长时间读也不刺眼 */
 :root { --mark-yellow: oklch(0.88 0.13 95); --mark-green: oklch(0.86 0.1 150); --mark-blue: oklch(0.85 0.075 235); --mark-pink: oklch(0.85 0.085 5); }

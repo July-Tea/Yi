@@ -18,7 +18,7 @@ export type RefIndex = {
   figures: Map<string, string>
 }
 
-const NOTE = /^(?:\[\^([^\]\s]+)\]:|<sup>(\d{1,3})<\/sup>(?=[ \t]))[ \t]*/
+const NOTE = /^(?:\[\^([^\]\s]+)\][:：]|<sup>(\d{1,3})<\/sup>(?=[ \t]))[ \t]*/
 const REFERENCES = /^#{1,6}\s*(?:\d+\.?\s*)?(?:references?|bibliography|works cited|literature cited|参考文献|参考资料)/i
 const ENTRY = /^\s*(?:[-*+]\s+)?(?:\\?\[(\d{1,4})\\?\]|<sup>(\d{1,4})<\/sup>|(\d{1,4})[.)](?=\s))\s*(.*)$/
 /* 题注：块首（允许引用符、加粗）的编号，后面必须是分隔符或换行——「Table 1 displays …」是正文 */
@@ -37,7 +37,7 @@ export function buildIndex(blocks: string[]): RefIndex {
 
   for (const block of blocks) {
     // 一个块里可能连着几条 [^N]:
-    for (const part of block.trimStart().split(/\n(?=\[\^[^\]\s]+\]:)/)) {
+    for (const part of block.trimStart().split(/\n(?=\[\^[^\]\s]+\][:：])/)) {
       const note = NOTE.exec(part)
       if (!note) continue
       const label = (note[1] ?? note[2]).toLowerCase()
