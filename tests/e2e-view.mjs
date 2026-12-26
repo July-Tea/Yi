@@ -169,7 +169,7 @@ try {
 
   // ── 复制：图片写成完整路径 ──
   await page.evaluate(() => { navigator.clipboard.writeText = async (t) => { window.copied = t } })
-  await notes.getByRole('button', { name: '复制笔记' }).click()
+  await notes.getByRole('button', { name: '导出笔记' }).click(); await page.getByRole('menuitem', { name: '复制 Markdown' }).click()
   await until('复制了', () => page.evaluate(() => !!window.copied))
   assert((await page.evaluate(() => window.copied)).includes(`![图](<${folder}/assets/a.svg>)`), await page.evaluate(() => window.copied.slice(-200)))
   assert.deepEqual(errors, [])

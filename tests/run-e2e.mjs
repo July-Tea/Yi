@@ -15,6 +15,7 @@ const jobs = [
   ['view', 'tests/e2e-view.mjs'],
   ['layout', 'tests/e2e-layout.mjs'],
   ['quick', 'tests/e2e-quick.mjs'],
+  ['note-edit', 'tests/e2e-note-edit.mjs'],
   ...['1', '2'].map((n) => [`arrange-${n}`, 'tests/e2e-arrange.mjs', { PART: n }]),
   ['abreast', 'tests/e2e-abreast.mjs'],
   ['tables', 'tests/e2e-tables.mjs'],

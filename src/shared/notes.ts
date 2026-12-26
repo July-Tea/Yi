@@ -184,3 +184,41 @@ export const quoteNote = (quote: string, id: string) => `> ${quote.trim().replac
 export const noteWith = (mine: string, quote: string, id: string) => (mine.trim() ? mine.trim() + '\n\n' : '') + quoteNote(quote, id)
 /** 就地问过的，整理成笔记 */
 export const noteOfTurns = (turns: { q: string; a: string }[], quote: string, id: string) => [quoteNote(quote, id), ...turns.map((t) => `**${t.q.trim().replace(/\s*\n\s*/g, ' ')}**\n\n${t.a.trim()}`)].join('\n\n')
+
+/** 在光标处放进单独的一块（图、表格、公式）：光标在空行就放这一行，在一段里就放这段后面。只动插入的那一处。start、end 是这一块放好后的位置。 */
+export function placeBlock(note: string, add: string, at: number): { from: number; to: number; insert: string; start: number; end: number } {
+  const lineEnd = (i: number) => { const n = note.indexOf('\n', i); return n < 0 ? note.length : n }
+  let from = note.lastIndexOf('\n', at - 1) + 1
+  if (at === 0) from = 0
+  let to = lineEnd(from)
+  if (note.slice(from, to).trim()) {
+    while (to < note.length && note.slice(to + 1, lineEnd(to + 1)).trim()) to = lineEnd(to + 1)
+    from = to
+  }
+  const lead = note.slice(0, from).trim() ? '\n'.repeat(Math.max(0, 2 - /\n*$/.exec(note.slice(0, from))![0].length)) : ''
+  const tail = note.slice(to).trim() ? '\n'.repeat(Math.max(0, 2 - /^\n*/.exec(note.slice(to))![0].length)) : to === note.length ? '\n' : ''
+  const start = from + lead.length
+  return { from, to, insert: lead + add.trim() + tail, start, end: start + add.trim().length }
+}
+
+/** 独占几行的公式：$$ 自己一行开头、自己一行结尾。代码块里的不算，没写完（没有结尾）的也不算。 */
+export function mathBlocks(note: string): { from: number; to: number }[] {
+  if (!note.includes('$$')) return []
+  const out: { from: number; to: number }[] = []
+  let fence = ''
+  let open = -1
+  let at = 0
+  for (const line of note.split('\n')) {
+    const mark = open < 0 && /^\s*(`{3,}|~{3,})/.exec(line)?.[1]
+    if (mark) { if (!fence) fence = mark; else if (mark[0] === fence[0] && mark.length >= fence.length) fence = '' }
+    else if (!fence) {
+      if (open >= 0) { if (/^ {0,3}\$\$\s*$/.test(line)) { out.push({ from: open, to: at + line.length }); open = -1 } }
+      else if (/^ {0,3}\$\$[^$]*$/.test(line)) open = at
+    }
+    at += line.length + 1
+  }
+  return out
+}
+
+/** 贴进来的是单独一行图片路径：写成图片。 */
+export const imageLines = (text: string): string => text.replace(/^[ \t]*<?(assets\/[^\n<>()]+\.(?:png|jpe?g|webp|gif|bmp|svg))>?[ \t]*$/gim, (_all, path: string) => `![](${path.trim().replace(/ /g, '%20')})`)

@@ -14,6 +14,16 @@ export async function copyMarkdown(doc: DocRecord, kind: ExportKind) {
   } catch (e) { fail('没有复制成', e) }
 }
 
+export async function exportNote(id: string, text: string) {
+  try {
+    const done = await window.yi.notes.export(id, text)
+    if (!done) return
+    const options = { description: done.lost ? `${done.lost} 张图片没找到` : undefined, action: { label: '在访达中显示', onClick: () => void window.yi.export.reveal() } }
+    if (done.lost) toast.warning('已导出笔记', options)
+    else toast.success('已导出笔记', options)
+  } catch (e) { fail('没有导出成', e) }
+}
+
 /** 一篇时选文件名，多篇时选文件夹。 */
 export async function exportFiles(docs: DocRecord[], kind: ExportKind) {
   try {

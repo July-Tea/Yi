@@ -66,7 +66,9 @@ const api: YiApi = {
   notes: {
     read: (id) => invoke('notes:read', id),
     write: (id, text, fresh) => invoke('notes:write', id, text, fresh),
-    versions: (id) => invoke('notes:versions', id)
+    versions: (id) => invoke('notes:versions', id),
+    addImage: (id, data) => invoke('notes:addImage', id, data),
+    export: (id, text) => invoke('notes:export', id, text)
   },
   images: {
     edit: (id, file, op) => invoke('images:edit', id, file, op),

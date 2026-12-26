@@ -26,14 +26,14 @@ type Held = { focus: HTMLElement | null; range: Range | null }
 
 
 /** 贴进 Excel、Word 时用 HTML（保留合并单元格），贴进纯文本处按制表符分列。 */
-const copyTable = async (table: HTMLTableElement) => {
+export const copyTable = async (table: HTMLTableElement) => {
   const blob = (type: string, text: string) => new Blob([text], { type })
   try {
     await navigator.clipboard.write([new ClipboardItem({ 'text/html': blob('text/html', tableHtml(table)), 'text/plain': blob('text/plain', tableText(tableGrid(table))) })])
   } catch { toast.error('复制失败') }
 }
 /** 当前文档 assets/ 下的图片路径；图内 SVG、网络图片返回 null。 */
-const assetPath = (img: HTMLImageElement, docId: string): string | null => {
+export const assetPath = (img: HTMLImageElement, docId: string): string | null => {
   try {
     const url = new URL(img.currentSrc || img.src)
     const [, id, ...rest] = url.pathname.split('/').map(decodeURIComponent)

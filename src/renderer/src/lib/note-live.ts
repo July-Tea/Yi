@@ -1,62 +1,42 @@
 /**
  * 笔记编辑器的「排好版直接写」：标题、粗体、引用、列表照样式显示，Markdown 记号平时藏着，
- * 光标走到哪里才露出哪里的。表格、公式、图片显示成渲染结果，点一下回到源码。
+ * 光标走到哪里才露出哪里的。表格、公式、图片显示成渲染结果，就地改（note-block.tsx）；Markdown 本身不换写法。
  */
-import { createElement } from 'react'
-import { createRoot, type Root } from 'react-dom/client'
 import katex from 'katex'
 import { ensureSyntaxTree, syntaxTree } from '@codemirror/language'
 import { EditorState, RangeSet, StateEffect, StateField, type Range } from '@codemirror/state'
-import { Decoration, EditorView, WidgetType, type DecorationSet } from '@codemirror/view'
+import { Decoration, EditorView, WidgetType, showTooltip, type DecorationSet, type Tooltip } from '@codemirror/view'
 import type { SyntaxNode } from '@lezer/common'
-import { Markdown } from '@/components/markdown'
+import { isLooseMark } from '@shared/captions'
+import { imageSizeOf, markerOf } from '@shared/columns'
+import { mathBlocks } from '@shared/notes'
+import { mountBlock, unmountBlock, updateBlock, type NoteHost } from '@/components/note-block'
+import { assetUrl } from '@/lib/asset-version'
 
-const roots = new WeakMap<HTMLElement, { root: Root; size: ResizeObserver }>()
-function mount(view: EditorView, className: string, docId: string, text: string) {
-  const dom = document.createElement('div')
-  dom.className = className
-  const root = createRoot(dom)
-  // 渲染完才有高度：告诉编辑器重新量
-  const size = new ResizeObserver(() => view.requestMeasure())
-  size.observe(dom)
-  roots.set(dom, { root, size })
-  root.render(createElement(Markdown, { docId, children: text, className: 'yi-note' }))
-  return dom
-}
-function unmount(dom: HTMLElement) {
-  const held = roots.get(dom)
-  held?.size.disconnect()
-  if (held) queueMicrotask(() => held.root.unmount())
-}
-
-/** 渲染好的一块：表格、独立公式、图片。 */
+/** 渲染好的一块：表格、独立公式、图片。换内容时留着原来的元素，正在改的那一格才不会丢焦点。 */
 class Block extends WidgetType {
-  constructor(readonly text: string, readonly docId: string) { super() }
-  eq(o: Block) { return o.text === this.text && o.docId === this.docId }
-  toDOM(view: EditorView) {
-    const dom = mount(view, 'yi-note-block', this.docId, this.text)
-    dom.addEventListener('mousedown', (e) => {
-      if (e.button || (e.target as Element).closest('a')) return
-      e.preventDefault()
-      view.dispatch({ selection: { anchor: view.posAtDOM(dom) } })
-      view.focus()
-    })
-    return dom
-  }
+  constructor(readonly text: string, readonly host: NoteHost) { super() }
+  eq(o: Block) { return o.text === this.text && o.host === this.host }
+  toDOM(view: EditorView) { return mountBlock(view, this.host, this.text, 'yi-note-block', true) }
+  updateDOM(dom: HTMLElement) { return updateBlock(dom, this.text, true) }
   ignoreEvent() { return true }
-  destroy(dom: HTMLElement) { unmount(dom) }
+  destroy(dom: HTMLElement) { unmountBlock(dom) }
+}
+/** 正在改源码的公式、图片：底下照样显示排好的样子，跟着变。 */
+class Peek extends WidgetType {
+  constructor(readonly text: string, readonly host: NoteHost) { super() }
+  eq(o: Peek) { return o.text === this.text }
+  toDOM(view: EditorView) { return mountBlock(view, this.host, this.text, 'yi-note-peek') }
+  updateDOM(dom: HTMLElement) { return updateBlock(dom, this.text) }
+  destroy(dom: HTMLElement) { unmountBlock(dom) }
 }
 /** AI 正在写的内容，跟着变长。 */
 class Draft extends WidgetType {
-  constructor(readonly text: string, readonly docId: string) { super() }
+  constructor(readonly text: string, readonly host: NoteHost) { super() }
   eq(o: Draft) { return o.text === this.text }
-  toDOM(view: EditorView) { const dom = mount(view, 'yi-note-draft', this.docId, this.text); dom.dataset.noteDraft = ''; return dom }
-  updateDOM(dom: HTMLElement) {
-    const held = roots.get(dom)
-    held?.root.render(createElement(Markdown, { docId: this.docId, children: this.text, className: 'yi-note' }))
-    return !!held
-  }
-  destroy(dom: HTMLElement) { unmount(dom) }
+  toDOM(view: EditorView) { const dom = mountBlock(view, this.host, this.text, 'yi-note-draft'); dom.dataset.noteDraft = ''; return dom }
+  updateDOM(dom: HTMLElement) { return updateBlock(dom, this.text) }
+  destroy(dom: HTMLElement) { unmountBlock(dom) }
 }
 class Tex extends WidgetType {
   constructor(readonly tex: string) { super() }
@@ -67,6 +47,28 @@ class Tex extends WidgetType {
     return el
   }
   ignoreEvent() { return false }
+}
+/** 夹在文字里的图 */
+class Picture extends WidgetType {
+  constructor(readonly src: string, readonly alt: string, readonly host: NoteHost) { super() }
+  eq(o: Picture) { return o.src === this.src && o.alt === this.alt }
+  toDOM(view: EditorView) {
+    const img = document.createElement('img')
+    img.className = 'yi-note-pic'
+    img.alt = this.alt
+    img.src = this.src
+    img.onload = img.onerror = () => view.requestMeasure()
+    img.onclick = () => { if (img.naturalWidth) this.host.onView(img.src) }
+    return img
+  }
+  ignoreEvent(e: Event) { return e.type === 'mousedown' }
+}
+/** 只认本篇的相对路径、网络图片和内嵌图片，和预览一致 */
+const pictureUrl = (docId: string, url: string): string | null => {
+  const path = url.replace(/^<|>$/g, '')
+  if (/^(?:https?:|data:image\/)/i.test(path)) return path
+  if (/^[a-z][a-z0-9+.-]*:|^[/#]/i.test(path)) return null
+  try { return assetUrl(docId, decodeURIComponent(path)) } catch { return assetUrl(docId, path) }
 }
 class Bullet extends WidgetType {
   eq() { return true }
@@ -80,7 +82,10 @@ const line = (cls: string, style?: string) => Decoration.line({ class: cls, ...(
 const setFocus = StateEffect.define<boolean>()
 const focused = StateField.define<boolean>({ create: () => false, update: (v, tr) => tr.effects.reduce((x, e) => (e.is(setFocus) ? e.value : x), v) })
 
-function build(state: EditorState, docId: string): DecorationSet {
+const ONLY_IMAGES = /^(?:!\[[^\]\n]*\]\([^)\n]+\)\s*)+$/
+const HTML = /^\s*<(?:table|img|svg|figure|div|p|center|details)\b/i
+
+function build(state: EditorState, host: NoteHost): DecorationSet {
   const out: Range<Decoration>[] = []
   const { doc } = state
   const on = state.field(focused, false)
@@ -89,18 +94,26 @@ function build(state: EditorState, docId: string): DecorationSet {
   const cover = (from: number, to: number) => { if (to > from) out.push(hide.range(from, to)) }
   const tree = ensureSyntaxTree(state, doc.length, 80) ?? syntaxTree(state)
   let done = 0 // 前面的块（连同表格下面的版式注释）已经排到这里
-  /** 整块换成渲染结果；光标在里面时显示源码 */
-  const block = (from: number, to: number) => {
+  /** 整块换成渲染结果；光标在里面时显示源码，peek 是源码底下再放一份排好的 */
+  const block = (from: number, to: number, peek = false) => {
     const a = doc.lineAt(from).from
     const b = doc.lineAt(to).to
     done = b
-    if (nearLines(a, b)) return
-    out.push(Decoration.replace({ widget: new Block(doc.sliceString(a, b), docId), block: true }).range(a, b))
+    const text = doc.sliceString(a, b)
+    if (/^\s*\$\$\s*\$\$\s*$/.test(text)) return // 公式还空着：没有可显示的
+    if (!nearLines(a, b)) out.push(Decoration.replace({ widget: new Block(text, host), block: true }).range(a, b))
+    else if (peek) out.push(Decoration.widget({ widget: new Peek(text, host), block: true, side: 1 }).range(b))
   }
+  /** 下一行是不是跟着这一段的注释 */
+  const after = (to: number, is: (line: string) => boolean) => { const n = doc.lineAt(to).number + 1; return n <= doc.lines && is(doc.line(n).text) ? doc.line(n).to : null }
+  const maths = mathBlocks(doc.toString())
+  for (const m of maths) block(m.from, m.to, true)
+  done = 0
   tree.iterate({
     enter(ref) {
       const { name, from, to } = ref
       if (name !== 'Document' && to <= done) return false
+      if (maths.length && name !== 'Document' && maths.some((m) => from >= m.from && from <= m.to)) return false
       const node: SyntaxNode = ref.node
       const heading = /^(?:ATX|Setext)Heading(\d)$/.exec(name)
       if (heading) {
@@ -112,18 +125,37 @@ function build(state: EditorState, docId: string): DecorationSet {
       switch (name) {
         case 'Table': {
           // 合并单元格的注释写在表格下一行，跟着表格走
-          const next = doc.lineAt(to).number + 1
-          const layout = next <= doc.lines && /^\s*<!--\s*table:/.test(doc.line(next).text)
-          block(from, layout ? doc.line(next).to : to)
+          block(from, after(to, (l) => /^\s*<!--\s*table:/.test(l)) ?? to)
           return false
         }
         case 'HorizontalRule': block(from, to); return false
         case 'Paragraph': {
           const text = doc.sliceString(from, to).trim()
-          if (/^\$\$[^]+\$\$$/.test(text) || /^!\[[^\]]*\]\([^)]+\)$/.test(text)) { block(from, to); return false }
+          if (/^\$\$[^]+\$\$$/.test(text)) { block(from, to, true); return false }
+          if (ONLY_IMAGES.test(text)) { block(from, after(to, (l) => imageSizeOf(l) !== null) ?? to, true); return false }
+          const caption = after(to, isLooseMark)
+          if (caption !== null) { block(from, caption); return false }
           return
         }
+        case 'CommentBlock': {
+          // 并排的一组：从开头的标记到结尾的标记
+          if (markerOf(doc.sliceString(from, to)) !== 'open') return false
+          for (let n = doc.lineAt(to).number + 1; n <= doc.lines; n++) {
+            const kind = markerOf(doc.line(n).text)
+            if (kind === 'open') break
+            if (kind === 'close') { block(from, doc.line(n).to); break }
+          }
+          return false
+        }
+        case 'HTMLBlock': if (HTML.test(doc.sliceString(from, to))) block(from, to); return false
+        case 'Image': {
+          const url = node.getChild('URL')
+          const src = url && pictureUrl(host.docId, doc.sliceString(url.from, url.to))
+          if (src && !near(from, to)) out.push(Decoration.replace({ widget: new Picture(src, /^!\[([^\]]*)/.exec(doc.sliceString(from, to))?.[1] ?? '', host) }).range(from, to))
+          return false
+        }
         case 'FencedCode': {
+          if (/^\s*(?:`{3,}|~{3,})\s*(?:svg|html?)\s*$/i.test(doc.lineAt(from).text)) { block(from, to); return false }
           for (let n = doc.lineAt(from).number; n <= doc.lineAt(to).number; n++) out.push(line('yi-note-code').range(doc.line(n).from))
           return false
         }
@@ -193,14 +225,14 @@ const fresh = StateField.define<DecorationSet>({
 })
 
 export const setDraft = StateEffect.define<{ text: string; from: number; to: number; /** 插在这一行上面 */ above?: boolean } | null>()
-const draftField = (docId: string) => StateField.define<DecorationSet>({
+const draftField = (host: NoteHost) => StateField.define<DecorationSet>({
   create: () => Decoration.none,
   update(set, tr) {
     let next = set.map(tr.changes)
     for (const e of tr.effects) if (e.is(setDraft)) {
       next = !e.value ? Decoration.none : RangeSet.of([
         ...(e.value.to > e.value.from ? [Decoration.mark({ class: 'yi-note-replaced' }).range(e.value.from, e.value.to)] : []),
-        Decoration.widget({ widget: new Draft(e.value.text, docId), block: true, side: e.value.above ? -1 : 1 }).range(e.value.above ? tr.state.doc.lineAt(e.value.to).from : tr.state.doc.lineAt(e.value.to).to)
+        Decoration.widget({ widget: new Draft(e.value.text, host), block: true, side: e.value.above ? -1 : 1 }).range(e.value.above ? tr.state.doc.lineAt(e.value.to).from : tr.state.doc.lineAt(e.value.to).to)
       ], true)
     }
     return next
@@ -208,11 +240,31 @@ const draftField = (docId: string) => StateField.define<DecorationSet>({
   provide: (f) => EditorView.decorations.from(f)
 })
 
-export function livePreview(docId: string) {
+/** 光标在行内公式里：上方浮出排好的样子，边写边看。 */
+const mathTip = StateField.define<Tooltip | null>({
+  create: () => null,
+  update(tip, tr) {
+    if (!tr.docChanged && !tr.selection && !tr.effects.some((e) => e.is(setFocus))) return tip
+    const { state } = tr
+    if (!state.field(focused)) return null
+    const { head } = state.selection.main
+    for (const side of [-1, 1] as const) {
+      for (let node: SyntaxNode | null = syntaxTree(state).resolveInner(head, side); node; node = node.parent) {
+        if (node.name !== 'InlineMath') continue
+        const tex = state.sliceDoc(node.from, node.to).replace(/^\$\$?|\$\$?$/g, '')
+        return { pos: node.from, above: true, create: () => { const dom = document.createElement('div'); dom.className = 'yi-note-tip'; katex.render(tex, dom, { throwOnError: false }); return { dom } } }
+      }
+    }
+    return null
+  },
+  provide: (f) => showTooltip.from(f)
+})
+
+export function livePreview(host: NoteHost) {
   const field = StateField.define<DecorationSet>({
-    create: (state) => build(state, docId),
-    update: (set, tr) => (tr.docChanged || tr.selection || tr.effects.some((e) => e.is(setFocus)) || syntaxTree(tr.state) !== syntaxTree(tr.startState) ? build(tr.state, docId) : set),
+    create: (state) => build(state, host),
+    update: (set, tr) => (tr.docChanged || tr.selection || tr.effects.some((e) => e.is(setFocus)) || syntaxTree(tr.state) !== syntaxTree(tr.startState) ? build(tr.state, host) : set),
     provide: (f) => EditorView.decorations.from(f)
   })
-  return [focused, EditorView.focusChangeEffect.of((_s, focusing) => setFocus.of(focusing)), field, fresh, draftField(docId)]
+  return [focused, EditorView.focusChangeEffect.of((_s, focusing) => setFocus.of(focusing)), field, mathTip, fresh, draftField(host)]
 }

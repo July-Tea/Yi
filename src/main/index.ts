@@ -7,12 +7,12 @@ import type { ScribeEvent } from '@shared/scribe'
 import type { ModelCheck, ChatEvent, ChatMode, ChatRequest, ConvertEvent, ExportKind, LastPage, LibraryState, MarkEvent, MarkerEvent, QuickRequest, Settings, StoredChatMessage, TranslateEvent } from '@shared/types'
 import * as convert from './convert'
 import * as translator from './translator'
-import { changeMarks, listMarks, noteVersions, readNotes, writeNotes } from './marks'
+import { addNoteImage, changeMarks, listMarks, noteVersions, readNotes, writeNotes } from './marks'
 import type { MarkOp } from '@shared/marks'
 import { refigure } from './refigure'
 import { searchLibrary, warmSearch } from './search'
 import type { LibraryQuery } from '@shared/library-search'
-import { defaultName, exportAll, exportText, exportTo } from './export'
+import { defaultName, exportAll, exportText, exportTo, exportNote, noteName } from './export'
 import { absolutePaths } from '@shared/export'
 import { atomicWrite, createFolder, docPath, importMarkdownFile, libraryDir, listDocs, moveDoc, moveFolder, removeFolder, renameDoc, renameFolder, trashDoc } from './library'
 import { claudeStatus } from './claude/cli'
@@ -220,6 +220,7 @@ function registerIpc() {
   handle('marks:stop', (_e, id: string, mark: string) => chat?.stopReply(id, mark))
   handle('notes:read', (_e, id: string) => readNotes(id))
   handle('notes:write', (_e, id: string, text: string, fresh?: boolean) => writeNotes(id, text, !!fresh))
+  handle('notes:addImage', (_e, id: string, data: Uint8Array) => addNoteImage(id, data))
   handle('notes:versions', (_e, id: string) => noteVersions(id))
   handle('images:edit', async (_e, id: string, file: string, op: unknown) => applyImage(await docPath(id), file, op, imageEngine))
   handle('images:restore', async (_e, id: string, backup: string) => restoreImage(await docPath(id), backup, imageEngine))
@@ -259,6 +260,12 @@ function registerIpc() {
     const done = await exportAll(r.filePaths[0], docs, kind)
     exported = done[0]?.path ?? ''
     return done
+  })
+  handle('notes:export', async (_e, id: string, text: string) => {
+    const r = await dialog.showSaveDialog({ defaultPath: await noteName(id), filters: [{ name: 'Markdown', extensions: ['md'] }] })
+    if (r.canceled || !r.filePath) return null
+    exported = r.filePath
+    return exportNote(r.filePath, id, text)
   })
   handle('export:reveal', () => { if (exported) shell.showItemInFolder(exported) })
 

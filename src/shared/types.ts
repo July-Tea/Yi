@@ -475,6 +475,10 @@ export interface YiApi {
     /** fresh：整篇换掉（恢复旧版本），单独记一版 */
     write(id: string, text: string, fresh?: boolean): Promise<void>
     versions(id: string): Promise<NoteVersion[]>
+    /** 存成 assets/ 下的新图片，返回相对路径 */
+    addImage(id: string, data: Uint8Array): Promise<string>
+    /** 弹出保存框，连同用到的图片写出去；取消返回 null */
+    export(id: string, text: string): Promise<ExportResult | null>
   }
   images: {
     /** op 见 main/images.ts 的 ImageOp：crop、trim、rotate、flip、resize */

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { describeNote, editNote, insertBlock, nextVersions, noteEditOf, thinVersions, type NoteVersion } from '@shared/notes'
+import { describeNote, editNote, imageLines, insertBlock, mathBlocks, placeBlock, nextVersions, noteEditOf, thinVersions, type NoteVersion } from '@shared/notes'
 
 const T = Date.parse('2026-01-01T00:00:00Z')
 const v = (by: NoteVersion['by'], text: string, at = T): NoteVersion => ({ by, text, at: new Date(at).toISOString() })
@@ -83,4 +83,25 @@ describe('AI 改笔记的某一处', () => {
     expect(seen.length).toBeLessThan(12300)
     expect(seen).toMatch(/## 结尾[\s\S]*⟦光标⟧/)
   })
+})
+
+describe('放进单独的一块', () => {
+  const put = (note: string, at: number) => { const r = placeBlock(note, '![](a.png)', at); const text = note.slice(0, r.from) + r.insert + note.slice(r.to); expect(text.slice(r.start, r.end)).toBe('![](a.png)'); return text }
+  it('空笔记、空行、段落中间、末尾', () => {
+    expect(put('', 0)).toBe('![](a.png)\n')
+    expect(put('甲\n\n\n\n乙', 3)).toBe('甲\n\n![](a.png)\n\n乙')
+    expect(put('甲\n\n乙', 2)).toBe('甲\n\n![](a.png)\n\n乙')
+    expect(put('甲一\n甲二\n\n乙', 1)).toBe('甲一\n甲二\n\n![](a.png)\n\n乙')
+    expect(put('甲', 1)).toBe('甲\n\n![](a.png)\n')
+    expect(put('甲\n', 2)).toBe('甲\n\n![](a.png)\n')
+  })
+  it('别处一个字不动', () => { const note = '甲  \n\n\n\n乙 \n\n\n'; for (let i = 0; i <= note.length; i++) expect(put(note, i).replace('![](a.png)', '').replace(/\n+/g, '\n').trimStart()).toBe(note.replace(/\n+/g, '\n')) })
+})
+describe('独占几行的公式', () => {
+  const found = (t: string) => mathBlocks(t).map((r) => t.slice(r.from, r.to))
+  it('里面像列表、标题、空行都不拆开', () => expect(found('文字\n$$\na\n+ b\n\n= c\n$$\n后面')).toEqual(['$$\na\n+ b\n\n= c\n$$']))
+  it('代码块里的、没写完的不算', () => { expect(found('```\n$$\na\n$$\n```\n\n$$\nb')).toEqual([]); expect(found('$$x$$')).toEqual([]) })
+})
+it('单独一行的图片路径写成图片，写好的不动', () => {
+  expect(imageLines('前\nassets/a b.png\n![](assets/c.png)\n见 assets/d.png')).toBe('前\n![](assets/a%20b.png)\n![](assets/c.png)\n见 assets/d.png')
 })

@@ -406,13 +406,21 @@
 :root[data-slide-note] #note-resize { opacity: 0; }
 :root[data-slide-note] [data-note-box] { box-shadow: -1px 0 0 var(--border); }
 .yi-note-sheet { max-width: 44rem; margin-inline: auto; padding: 1.75rem clamp(1rem, 100% - 16rem, 2rem) 3rem; }
-.yi-note-block > .reading > :first-child, .yi-note-draft > .reading > :first-child { margin-top: 0; }
-.yi-note-block > .reading > :last-child, .yi-note-draft > .reading > :last-child { margin-bottom: 0; }
-.yi-note-block { padding-block: .6em; cursor: text; }
+:is(.yi-note-block > div, .yi-note-peek, .yi-note-draft) > .reading > :first-child { margin-top: 0; }
+:is(.yi-note-block > div, .yi-note-peek, .yi-note-draft) > .reading > :last-child { margin-bottom: 0; }
+:is(.yi-note-block > div, .yi-note-peek) > .reading > :is(p, .yi-table) { content-visibility: visible; } /* 高度要一次量准，编辑器靠它排后面的行 */
+.yi-note-block, .yi-note-peek { padding-block: .6em; cursor: text; }
+/* 空格子也要看得见、点得到 */
+.yi-note-block :is(td, th):empty::before { content: "\200b"; }
+.yi-note-block img { cursor: zoom-in; }
+.yi-note-block img:first-child:last-child { margin-block: 0; }
+.yi-note-peek { opacity: .75; }
+.yi-note-pic { cursor: zoom-in; }
+.yi-note-editor .cm-tooltip:has(> .yi-note-tip), .yi-note-editor .cm-tooltip.yi-note-tip { border: 1px solid var(--border); border-radius: .5rem; background: var(--popover); box-shadow: 0 4px 12px rgb(0 0 0 / .1); padding: .3em .7em; margin-bottom: 4px; }
 .yi-note-draft { padding-top: .8em; }
 .yi-said { font-size: .875rem; line-height: 1.6; }
 .yi-said > :first-child { margin-top: 0; } .yi-said > :last-child { margin-bottom: 0; }
-:is(.yi-note-block, .yi-note-draft) > .reading { white-space: normal; } /* 编辑器里换行会照样显示，成了多余的空行 */
+:is(.yi-note-block > div, .yi-note-peek, .yi-note-draft) > .reading { white-space: normal; } /* 编辑器里换行会照样显示，成了多余的空行 */
 .yi-note-draft .reading > * { margin-block: .45em; }
 .yi-note-gap { line-height: .8; font-size: .9em; }
 :is(.yi-note-block, .yi-note-draft) a { color: var(--signal); font-weight: inherit; text-decoration: none; }

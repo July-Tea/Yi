@@ -290,3 +290,63 @@ export function splitCell(block: string, r: number, c: number): string {
   const layout = shownLayout(block)
   return layout ? setLayout(block, { ...layout, merges: layout.merges.filter((m) => mergeAt(layout, r, c) !== m) }) : block
 }
+
+// ── 增删行列：行列号从 0 数起，第 0 行是表头那一行；合并和横线跟着挪 ──
+/** 一段 [from, from+size) 在第 at 处插进一格、去掉一格之后 */
+const grown = (from: number, size: number, at: number): [number, number] => (at <= from ? [from + 1, size] : at < from + size ? [from, size + 1] : [from, size])
+const shrunk = (from: number, size: number, at: number): [number, number] => (at < from ? [from - 1, size] : at < from + size ? [from, size - 1] : [from, size])
+const relaid = (block: string, next: string, change: (l: TableLayout) => TableLayout): string => {
+  const layout = layoutOf(block)
+  if (!layout) return next
+  const to = change(layout)
+  return setLayout(next, { ...to, merges: to.merges.filter((m) => m.rows > 0 && m.cols > 0 && m.rows * m.cols > 1) })
+}
+const rowsAt = (lines: string[]) => lines.flatMap((l, i) => (l.includes('|') && !DELIMITER.test(l) ? [i] : []))
+
+/** 在第 at 行前面加一行空的；等于行数就是加在最后。表头前面加不了。 */
+export function insertRow(block: string, at: number): string | null {
+  const grid = pipeGrid(block)
+  if (!grid || at < 1 || at > grid.length) return null
+  const lines = block.split('\n')
+  const rows = rowsAt(lines)
+  lines.splice(at < grid.length ? rows[at] : at === 1 ? rows[0] + 2 : rows[at - 1] + 1, 0, '|' + '  |'.repeat(grid[0].length))
+  return relaid(block, lines.join('\n'), (l) => ({
+    ...l, header: at < l.header ? l.header + 1 : l.header,
+    merges: l.merges.map((m) => { const [r, rows] = grown(m.r, m.rows, at); return { ...m, r, rows } }),
+    rules: l.rules?.map((n) => (n > at ? n + 1 : n))
+  }))
+}
+/** 删掉一行；表头那一行不能删。 */
+export function removeRow(block: string, r: number): string | null {
+  const grid = pipeGrid(block)
+  if (!grid || r < 1 || r >= grid.length) return null
+  const lines = block.split('\n')
+  lines.splice(rowsAt(lines)[r], 1)
+  return relaid(block, lines.join('\n'), (l) => ({
+    ...l, header: r < l.header ? Math.max(1, l.header - 1) : l.header,
+    merges: l.merges.map((m) => { const [at, rows] = shrunk(m.r, m.rows, r); return { ...m, r: at, rows } }),
+    rules: l.rules?.map((n) => (n > r ? n - 1 : n)).filter((n) => n > 0 && n < grid.length - 1)
+  }))
+}
+const eachRow = (block: string, width: number, change: (cells: string[], delimiter: boolean) => void) => {
+  const lines = block.split('\n')
+  const rows = rowsAt(lines)
+  for (const i of [...rows, rows[0] + 1]) {
+    const cells = rowCells(lines[i]).slice(0, width)
+    while (cells.length < width) cells.push('')
+    change(cells, i === rows[0] + 1)
+    lines[i] = '| ' + cells.join(' | ') + ' |'
+  }
+  return lines.join('\n')
+}
+/** 在第 at 列前面加一列空的；等于列数就是加在最右边。 */
+export function insertColumn(block: string, at: number): string | null {
+  const width = pipeGrid(block)?.[0].length
+  if (!width || at < 0 || at > width) return null
+  return relaid(block, eachRow(block, width, (cells, delimiter) => cells.splice(at, 0, delimiter ? '---' : '')), (l) => ({ ...l, merges: l.merges.map((m) => { const [c, cols] = grown(m.c, m.cols, at); return { ...m, c, cols } }) }))
+}
+export function removeColumn(block: string, c: number): string | null {
+  const width = pipeGrid(block)?.[0].length
+  if (!width || width < 2 || c < 0 || c >= width) return null
+  return relaid(block, eachRow(block, width, (cells) => cells.splice(c, 1)), (l) => ({ ...l, merges: l.merges.map((m) => { const [at, cols] = shrunk(m.c, m.cols, c); return { ...m, c: at, cols } }) }))
+}

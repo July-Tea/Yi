@@ -1,5 +1,5 @@
 /** 批注（annotations.json）与笔记（yi-notes.md）的存取。内容只留在文档文件夹里，不进日志。 */
-import { readFile, rename, rm } from 'node:fs/promises'
+import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { applyMark, readMarks, type Mark, type MarkOp } from '@shared/marks'
 import { editNote, nextVersions, type NoteEdit, type NoteVersion } from '@shared/notes'
 import { NOTES_FILE, atomicWrite, docPath } from './library'
@@ -69,6 +69,24 @@ export const writeNotes = (id: string, text: string, fresh = false) => inTurn(id
   if (text.trim()) await atomicWrite(await notesFile(id), text)
   else await rm(await notesFile(id), { force: true })
 })
+/** 看文件开头认格式，不信扩展名和剪贴板说的类型 */
+function imageKind(b: Buffer): string | null {
+  const head = b.toString('latin1', 0, 12)
+  return head.startsWith('\x89PNG') ? 'png' : head.startsWith('\xff\xd8\xff') ? 'jpg' : head.startsWith('GIF8') ? 'gif' : head.startsWith('RIFF') && head.endsWith('WEBP') ? 'webp' : head.startsWith('BM') ? 'bmp' : null
+}
+const MAX_IMAGE = 50 * 1024 * 1024
+/** 贴进、拖进笔记的图：存成 assets/ 下的新文件，不覆盖已有的。返回稿子里写的路径。 */
+export async function addNoteImage(id: string, data: Uint8Array): Promise<string> {
+  const bytes = Buffer.from(data)
+  const kind = imageKind(bytes)
+  if (!kind) throw new Error('只支持 PNG、JPEG、WebP、GIF、BMP 图片')
+  if (bytes.length > MAX_IMAGE) throw new Error('图片超过 50 MB')
+  await mkdir(await docPath(id, 'assets'), { recursive: true })
+  for (let n = 1; ; n++) {
+    const file = `assets/note-${n}.${kind}`
+    try { await writeFile(await docPath(id, file), bytes, { flag: 'wx' }); return file } catch (e) { if ((e as NodeJS.ErrnoException).code !== 'EEXIST') throw e }
+  }
+}
 /** AI 改笔记；改不成时抛出原因。返回改前改后的全文。 */
 export const applyNote = (id: string, edit: NoteEdit) => inTurn(id, async () => {
   const before = await loadNotes(id)

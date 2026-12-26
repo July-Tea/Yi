@@ -5,21 +5,14 @@ import { EditorView, keymap, placeholder } from '@codemirror/view'
 import { defaultKeymap, history, historyKeymap } from '@codemirror/commands'
 import { markdown, markdownLanguage } from '@codemirror/lang-markdown'
 import { livePreview, markFresh, setDraft } from '@/lib/note-live'
+import { changed } from '@/lib/changed'
+import { imagesIn, insertImages, takePaste } from '@/lib/note-insert'
 import { inlineMath } from '@/lib/markdown-math'
 import { sourceHighlight } from '@/lib/source-theme'
 import { placeEdit } from '@shared/notes'
 import { rememberCursor, setNotes, type Note } from '@/lib/notes'
 
 const outside = Annotation.define<boolean>()
-
-/** 两份文字变了的那一截。 */
-export function changed(a: string, b: string) {
-  let from = 0
-  while (from < a.length && from < b.length && a[from] === b[from]) from++
-  let end = 0
-  while (end < a.length - from && end < b.length - from && a[a.length - 1 - end] === b[b.length - 1 - end]) end++
-  return { from, to: a.length - end, insert: b.slice(from, b.length - end) }
-}
 
 /** ⌘B、⌘I：给选中的字加上或去掉记号。 */
 const wrap = (mark: string) => (view: EditorView) => {
@@ -33,23 +26,40 @@ const wrap = (mark: string) => (view: EditorView) => {
   return true
 }
 
-export function NoteEditor({ docId, note, scroller, view: handle, onLink, onSelect }: {
+/**
+ * 光标在紧挨着表格、图片的空行上，马上要打字：先空开一行，不然写的字会被 Markdown 算成表格的一行、图片的同一段。
+ * 自己接着写表格（打竖线）的不管。
+ */
+function stepAway(view: EditorView, first: string): boolean {
+  const { state } = view
+  const { head, empty } = state.selection.main
+  const line = state.doc.lineAt(head)
+  if (!empty || line.length || line.number < 2 || first === '|') return false
+  if (!/^\s*(?:\|.*|<!--.*-->|!\[[^\]]*\]\([^)]*\))\s*$/.test(state.doc.line(line.number - 1).text)) return false
+  const more = line.number < state.doc.lines && state.doc.line(line.number + 1).length > 0
+  view.dispatch({ changes: { from: head, insert: more ? '\n\n' : '\n' }, selection: { anchor: head + 1 }, userEvent: 'input.type' })
+  return true
+}
+
+export function NoteEditor({ docId, note, scroller, view: handle, onLink, onView, onSelect }: {
   docId: string
   note: Note
   scroller: RefObject<HTMLElement | null>
   view: RefObject<EditorView | null>
   onLink(href: string, text: string): void
+  onView(src: string): void
   /** 选中了一段（松手以后）；null 是没有选中 */
   onSelect(range: { from: number; to: number } | null): void
 }) {
   const host = useRef<HTMLDivElement>(null)
-  const latest = useRef({ onLink, onSelect })
-  latest.current = { onLink, onSelect }
+  const latest = useRef({ onLink, onView, onSelect })
+  latest.current = { onLink, onView, onSelect }
   const seen = useRef({ ai: note.ai, reveal: note.reveal?.n })
 
   useEffect(() => {
     let pressed = false
     const tell = (v: EditorView) => { const { from, to, empty } = v.state.selection.main; latest.current.onSelect(empty || pressed ? null : { from, to }) }
+    const live = livePreview({ docId, onLink: (href, text) => latest.current.onLink(href, text), onView: (src) => latest.current.onView(src) })
     const view = new EditorView({
       parent: host.current!,
       state: EditorState.create({
@@ -58,9 +68,31 @@ export function NoteEditor({ docId, note, scroller, view: handle, onLink, onSele
           history(),
           markdown({ base: markdownLanguage, extensions: [inlineMath] }),
           keymap.of([{ key: 'Mod-b', run: wrap('**') }, { key: 'Mod-i', run: wrap('*') }, { key: 'Escape', run: (v) => { v.contentDOM.blur(); return true } }, ...defaultKeymap, ...historyKeymap]),
-          EditorView.lineWrapping, sourceHighlight, livePreview(docId), placeholder('开始写'),
+          EditorView.lineWrapping, sourceHighlight, live, placeholder('开始写'),
           EditorView.contentAttributes.of({ 'aria-label': '笔记', spellcheck: 'false' }),
+          EditorView.inputHandler.of((v, _from, _to, text) => {
+            if (v.composing || !stepAway(v, text[0])) return false
+            v.dispatch(v.state.replaceSelection(text), { userEvent: 'input.type' })
+            return true
+          }),
           EditorView.domEventHandlers({
+            // 输入法一开始拼字就不能再动别处了，所以在按键时先挪好
+            keydown: (e, v) => { if (e.keyCode === 229 && !v.composing) stepAway(v, ''); return false },
+            paste: (e, v) => {
+              const data = e.clipboardData
+              if (!data || !takePaste(v, docId, { text: data.getData('text/plain'), html: data.getData('text/html'), files: imagesIn(data) })) return false
+              e.preventDefault()
+              return true
+            },
+            drop: (e, v) => {
+              const files = imagesIn(e.dataTransfer)
+              if (!files.length) return false
+              e.preventDefault()
+              const at = v.posAtCoords({ x: e.clientX, y: e.clientY })
+              if (at !== null) { v.dispatch({ selection: { anchor: at } }); rememberCursor(docId, at) }
+              void insertImages(v, docId, files)
+              return true
+            },
             mousedown: (e) => {
               const link = (e.target as Element).closest<HTMLElement>('.yi-note-link')
               if (!link || e.button || e.altKey) return false

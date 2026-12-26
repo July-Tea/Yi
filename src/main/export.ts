@@ -22,6 +22,14 @@ const exists = (path: string) => stat(path).then(() => true, () => false)
 /** 写出一篇；图片放进同名的「xxx.assets」文件夹，几篇导到一起也不会混。 */
 export async function exportTo(path: string, id: string, file: string, kind: ExportKind): Promise<ExportResult> {
   const { text, missing } = await exportText(id, file, kind)
+  return { ...(await writeOut(path, id, text, kind)), missing }
+}
+
+/** 笔记：界面给的是去掉了站内链接的那一份 */
+export const exportNote = async (path: string, id: string, text: string): Promise<ExportResult> => ({ ...(await writeOut(path, id, text, 'notes')), missing: 0 })
+export const noteName = async (id: string) => exportName((await readMeta(id))?.title ?? id, 'source') + ' 笔记.md'
+
+async function writeOut(path: string, id: string, text: string, kind: string): Promise<{ path: string; lost: number }> {
   const folder = basename(path, extname(path)) + '.assets'
   const linked = relinkImages(text, folder)
   let lost = 0
@@ -40,7 +48,7 @@ export async function exportTo(path: string, id: string, file: string, kind: Exp
   }
   await atomicWrite(path, linked.text)
   log.info(`导出 ${id} ${kind} → ${path}（${linked.text.length} 字符，${linked.images.length - lost} 张图片）`)
-  return { path, missing, lost }
+  return { path, lost }
 }
 
 /** 批量导出到一个文件夹：不覆盖已有文件，重名的加序号。 */
