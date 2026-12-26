@@ -156,8 +156,8 @@ export function TextMenu({ marks, arrange, docId, onViewImage, root, rows, pairs
       const together = (arrange?.current?.selected(range) ?? []).map((x): Item => ({ label: x.label, icon: x.icon, run: () => arrange!.current?.apply(x.next) }))
       return m ? [groups[0], [
         { label: '高亮', icon: <Highlighter />, run: () => void m.highlight() },
-        { label: '评论', icon: <MessageSquareText />, run: () => void m.comment() },
-        { label: '记笔记', icon: <NotebookPen />, run: () => void m.note() }
+        { label: '记笔记', icon: <NotebookPen />, run: () => void m.note() },
+        { label: '评论', icon: <MessageSquareText />, run: () => void m.comment() }
       ], together, ...groups.slice(1)] : groups
     }
 

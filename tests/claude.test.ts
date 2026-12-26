@@ -1,5 +1,5 @@
 // 用 Claude Code 当模型：工具照用、对话接得上、中途插话、额度用完停在原处。这里用假的 claude，不花额度。
-import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
@@ -9,13 +9,15 @@ import type { Settings } from '@shared/types'
 import type { AgentTool } from '../src/main/agent/run'
 import { runDurable, type DurableInput } from '../src/main/agent/durable'
 import { RETRY } from '../src/main/agent/model'
-import { claudeEnv, claudeStatus, noteLimits, onUsage } from '../src/main/claude/cli'
+import { claudeEnv, claudeStatus, noteLimits, signIn } from '../src/main/claude/cli'
+import { onUsage } from '../src/main/quota'
 import { Llm } from '../src/main/llm'
+import { parseEnv } from '../src/main/local-bin'
 import { agentOf, normalizeModels, workerOf } from '../src/main/models'
 import { canRetry, needsUser } from '../src/main/reason'
 
 type Body = { messages: { role: string; content: unknown }[]; tools: { name: string }[]; model: string }
-type Answer = { text?: string; calls?: { name: string; args: object }[]; quota?: boolean; die?: boolean; used?: number }
+type Answer = { text?: string; calls?: { name: string; args: object }[]; quota?: boolean; die?: boolean; used?: number; refuse?: string }
 let dir: string, server: Server, answers: Answer[], asked: Body[]
 const waits = RETRY.chat
 const starts = () => (existsSync(join(dir, 'log')) ? readFileSync(join(dir, 'log'), 'utf8').trim().split('\n').map((l) => JSON.parse(l) as { argv: string[]; env: string[] }) : [])
@@ -30,11 +32,13 @@ beforeEach(async () => {
   vi.stubEnv('FAKE_CLAUDE_URL', `http://127.0.0.1:${(server.address() as AddressInfo).port}`)
   vi.stubEnv('FAKE_CLAUDE_LOG', join(dir, 'log'))
   vi.stubEnv('ANTHROPIC_API_KEY', 'must-not-pass')
+  vi.stubEnv('CLAUDE_CONFIG_DIR', dir) // 不看这台电脑上真的设置
+  await signIn(process.env.YI_CLAUDE_BIN!, true)
   noteLimits({ unifiedWindows: { five_hour: { utilization: 0.1 } } })
 })
 afterEach(() => { RETRY.chat = waits; vi.unstubAllEnvs(); vi.unstubAllGlobals(); server.close(); rmSync(dir, { recursive: true, force: true }) })
 
-const base = { agentBaseUrl: 'https://mock.invalid/v1', agentModel: 'mock', agentKey: 'k', baseUrl: '', model: '', apiKey: '', agentClaude: '', workerClaude: '' } as Settings
+const base = { agentBaseUrl: 'https://mock.invalid/v1', agentModel: 'mock', agentKey: 'k', baseUrl: '', model: '', apiKey: '', agentClaude: '', agentCodex: '', workerClaude: '', workerCodex: '' } as Settings
 const claude = { ...base, agentClaude: 'opus', workerClaude: 'sonnet' }
 const shots: string[] = []
 const card: AgentTool = { name: 'open_card', label: '', description: '打开卡片', parameters: { type: 'object', properties: { id: { type: 'string' } }, required: ['id'] } as never,
@@ -183,4 +187,61 @@ test('接口模型正等着回话时退出，重开后换成 Claude Code：同�
   expect(await runDurable(input({ resume: '' }))).toMatchObject({ reply: '接着答完' })
   expect(shots).toEqual(['a'])
   expect(words(asked[0])).toContain('卡片 a')
+})
+
+/* ── 用自己配的接口 ── */
+
+const bin = () => process.env.YI_CLAUDE_BIN!
+
+test('接了三方接口：读得到用户设置里的地址，钩子关掉；没有额度，也不提醒', async () => {
+  vi.stubEnv('FAKE_CLAUDE_OWN', '1')
+  const heard: unknown[] = []
+  expect(await claudeStatus(true)).toMatchObject({ installed: true, signedIn: true, own: true, limits: [] })
+  onUsage((u) => heard.push(u))
+  answers = [{ calls: [{ name: 'open_card', args: { id: 'a' } }] }, { text: '好了' }]
+  expect((await runDurable(input({ conf: { baseUrl: 'claude-code', model: 'default', apiKey: 'local', remind: true } }))).reply).toBe('好了')
+  const { argv } = starts().at(-1)!
+  expect(argv[argv.indexOf('--setting-sources') + 1]).toBe('user')
+  expect(argv[argv.indexOf('--settings') + 1]).toContain('"disableAllHooks":true')
+  expect(argv[argv.indexOf('--tools') + 1]).toBe('')
+  expect(argv).toContain('--strict-mcp-config')
+  expect(argv).not.toContain('--model') // 默认：用它自己设的模型
+  expect(argv).not.toContain('--safe-mode') // 会把 Yi 的工具也关掉
+  expect(heard).toEqual([])
+  onUsage(() => {})
+})
+
+test('三方接口限流不当成额度用完，等一等接着要；密钥不对就停下', async () => {
+  vi.stubEnv('FAKE_CLAUDE_OWN', '1')
+  await signIn(bin(), true)
+  answers = [{ refuse: 'rate_limit', text: 'busy' }, { text: '好了' }]
+  expect((await runDurable(input())).reply).toBe('好了')
+  answers = [{ refuse: 'authentication_failed', text: 'bad key' }]
+  const run = await runDurable(input({ store: join(dir, 'y.sqlite'), keep: true }))
+  expect(run.stopped).toMatch(/接口不认它的密钥/)
+  expect(run.stopped).not.toMatch(/额度/)
+  expect(needsUser(run.stopped!)).toBe(true)
+})
+
+test('登录着订阅又换了地址：看设置里的地址认出来', async () => {
+  writeFileSync(join(dir, 'settings.json'), JSON.stringify({ env: { ANTHROPIC_BASE_URL: 'https://api.anthropic.com' } }))
+  expect((await signIn(bin(), true)).own).toBe(false)
+  writeFileSync(join(dir, 'settings.json'), JSON.stringify({ env: { ANTHROPIC_BASE_URL: 'https://third.example/anthropic', ANTHROPIC_API_KEY: 'k' } }))
+  const who = await signIn(bin(), true)
+  expect(who.own).toBe(true)
+  expect(JSON.stringify(who.args)).not.toContain('third.example')
+})
+
+test('环境变量里配的：换了地址、用云厂商的才给它；单有 API Key 不顶掉订阅', () => {
+  expect(claudeEnv('/x/claude', { ANTHROPIC_API_KEY: 'k' })).not.toHaveProperty('ANTHROPIC_API_KEY')
+  expect(claudeEnv('/x/claude', { ANTHROPIC_API_KEY: 'k', ANTHROPIC_BASE_URL: 'https://api.anthropic.com' })).not.toHaveProperty('ANTHROPIC_API_KEY')
+  expect(claudeEnv('/x/claude', { ANTHROPIC_AUTH_TOKEN: 'k', ANTHROPIC_BASE_URL: 'https://third.example', CLAUDECODE: '1', CLAUDE_CODE_SESSION_ID: 'x' })).toMatchObject({ ANTHROPIC_AUTH_TOKEN: 'k', ANTHROPIC_BASE_URL: 'https://third.example' })
+  const cloud = claudeEnv('/x/claude', { CLAUDE_CODE_USE_BEDROCK: '1', CLAUDE_CODE_SESSION_ID: 'x' })
+  expect(cloud.CLAUDE_CODE_USE_BEDROCK).toBe('1')
+  expect(cloud).not.toHaveProperty('CLAUDE_CODE_SESSION_ID')
+})
+
+test('从登录 shell 取环境变量：启动脚本打印的东西不混进来，值里可以有换行和等号', () => {
+  expect(parseEnv('欢迎\nA=假的\0--yi-env--A=1\0B=x=y\nz\0')).toEqual({ A: '1', B: 'x=y\nz' })
+  expect(parseEnv('没跑起来')).toEqual({})
 })

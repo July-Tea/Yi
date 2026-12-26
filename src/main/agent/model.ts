@@ -1,8 +1,9 @@
 /** 模型接口：设置里的地址、密钥和模型名，变成 Pi 认得的样子。 */
 import { streamSimple } from '@earendil-works/pi-ai/api/openai-completions'
 import { createAssistantMessageEventStream } from '@earendil-works/pi-ai/utils/event-stream'
-import { ClaudeLine } from '../claude/stream'
-import { isClaude, type ModelConf } from '../llm'
+import { claudeLine } from '../claude/stream'
+import { codexLine } from '../codex/stream'
+import { isCodex, isLocal, type ModelConf } from '../llm'
 
 export const modelOf = (conf: ModelConf) => ({
   id: conf.model,
@@ -66,15 +67,14 @@ export const RETRY = { chat: [2000, 5000, 15_000, 30_000, 60_000], review: [5000
 
 type Options = Parameters<typeof streamSimple>[2]
 type Stream = ((m: unknown, context: Transcript, options?: Options) => ReturnType<typeof streamSimple>) & { close(): void }
-/** 接口模型或 Claude Code，开工时定下，中途不换。用完要 close */
+/** 接口模型、Claude Code 或 Codex，开工时定下，中途不换。用完要 close */
 export const streamFor = (conf: ModelConf, maxRetries = 4, lean = false): Stream => {
-  const line = new ClaudeLine()
+  const line = isLocal(conf) ? (isCodex(conf) ? codexLine() : claudeLine()) : null
   return Object.assign((_model: unknown, context: Transcript, options?: Options): ReturnType<typeof streamSimple> => {
-  const local = isClaude(conf)
   // 接口有时开了头就再没下文，也不断开：太久没动静就自己掐掉，当成一次出错
   const cut = new AbortController()
   const signal = options?.signal ? AbortSignal.any([options.signal, cut.signal]) : cut.signal
-  const source = local ? line.stream(conf, context, { signal, lean: lean ? (c) => shedImages(leanImages(c)) : undefined })
+  const source = line ? line.stream(conf, context, { signal, lean: lean ? (c) => shedImages(leanImages(c)) : undefined })
     : streamSimple(modelOf(conf), shedImages(lean ? leanImages(context) : context), { ...options, apiKey: conf.apiKey, maxRetries, timeoutMs: 240_000, signal })
   const out = createAssistantMessageEventStream()
   let timer = setTimeout(() => cut.abort(), RETRY.stall)
@@ -92,5 +92,5 @@ export const streamFor = (conf: ModelConf, maxRetries = 4, lean = false): Stream
     out.end(await source.result())
   })().finally(() => clearTimeout(timer))
   return out
-  }, { close: () => line.close() })
+  }, { close: () => line?.close() })
 }

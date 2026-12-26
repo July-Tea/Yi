@@ -405,7 +405,7 @@
 [data-note-box][data-full] { width: 100%; }
 :root[data-slide-note] #note-resize { opacity: 0; }
 :root[data-slide-note] [data-note-box] { box-shadow: -1px 0 0 var(--border); }
-.yi-note-sheet { max-width: 44rem; margin-inline: auto; padding: 1.75rem 2rem 3rem; }
+.yi-note-sheet { max-width: 44rem; margin-inline: auto; padding: 1.75rem clamp(1rem, 100% - 16rem, 2rem) 3rem; }
 .yi-note-block > .reading > :first-child, .yi-note-draft > .reading > :first-child { margin-top: 0; }
 .yi-note-block > .reading > :last-child, .yi-note-draft > .reading > :last-child { margin-bottom: 0; }
 .yi-note-block { padding-block: .6em; cursor: text; }
@@ -446,6 +446,7 @@
 ::highlight(yi-mark-pink) { background-color: color-mix(in oklch, var(--mark-pink) var(--mark-ink), transparent); }
 :root { --mark-ink: 55%; }
 .dark { --mark-ink: 36%; }
+::highlight(yi-asked) { text-decoration: underline dotted 2px color-mix(in oklch, var(--signal) 55%, transparent); }
 ::highlight(yi-comment) { text-decoration: underline 2px color-mix(in oklch, var(--signal) 65%, transparent); }
 ::highlight(yi-mark-now) { background-color: color-mix(in oklch, var(--signal) 26%, transparent); }
 [data-mark-color="yellow"] { --mark: var(--mark-yellow); }

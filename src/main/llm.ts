@@ -12,13 +12,20 @@ export interface ModelConf {
   baseUrl: string
   model: string
   apiKey: string
-  /** 清洗、翻译：Claude Code 的额度剩得不多时提醒用户 */
+  /** 清洗、翻译：Claude Code、Codex 的额度剩得不多时提醒用户 */
   remind?: boolean
 }
 
 /** 接口地址写成这个，就是用本机的 Claude Code */
 export const CLAUDE = 'claude-code'
 export const isClaude = (c: ModelConf) => c.baseUrl === CLAUDE
+/** 模型名写成这个：不指定，用 Claude Code 自己设的那个（三方接口的模型名五花八门） */
+export const OWN_MODEL = 'default'
+/** 同样，用本机的 Codex */
+export const CODEX = 'codex'
+export const isCodex = (c: ModelConf) => c.baseUrl === CODEX
+/** 不走接口，由本机的程序来答 */
+export const isLocal = (c: ModelConf) => isClaude(c) || isCodex(c)
 
 export type LlmErrorKind = 'length' | 'empty' | 'timeout' | 'http'
 
@@ -67,12 +74,12 @@ const transient = (e: unknown) => {
 
 export const configured = (c: Partial<ModelConf> | undefined): c is ModelConf => !!(c && c.apiKey && c.baseUrl && c.model)
 
-/** 用 Claude Code 答一次，包成和接口一样的回复 */
-async function viaClaude(conf: ModelConf, input: ChatInput, signal?: AbortSignal, timeoutMs = 300_000): Promise<OpenAI.ChatCompletion> {
-  const { askClaude } = await import('./claude/stream')
+/** 用 Claude Code 或 Codex 答一次，包成和接口一样的回复 */
+export async function viaLocal(conf: ModelConf, input: Pick<ChatInput, 'system' | 'user' | 'images'>, signal?: AbortSignal, timeoutMs = 300_000): Promise<OpenAI.ChatCompletion> {
+  const ask = isClaude(conf) ? (await import('./claude/stream')).askClaude : (await import('./codex/stream')).askCodex
   const timeout = AbortSignal.timeout(timeoutMs)
   try {
-    const r = await askClaude(conf, input, signal ? AbortSignal.any([signal, timeout]) : timeout)
+    const r = await ask(conf, input, signal ? AbortSignal.any([signal, timeout]) : timeout)
     return { choices: [{ index: 0, finish_reason: r.stop, message: { role: 'assistant', content: r.text } }], usage: { prompt_tokens: r.input, completion_tokens: r.output, total_tokens: r.input + r.output } } as unknown as OpenAI.ChatCompletion
   } catch (e) {
     signal?.throwIfAborted()
@@ -161,7 +168,7 @@ export class Llm {
     for (let attempt = 0; ; attempt++) {
       const t = performance.now()
       try {
-        response = isClaude(conf) ? await viaClaude(conf, input, signal, this.opt.timeoutMs) : await this.client(conf).chat.completions.create(build(), { signal })
+        response = isLocal(conf) ? await viaLocal(conf, input, signal, this.opt.timeoutMs) : await this.client(conf).chat.completions.create(build(), { signal })
         log.info(`模型响应 ${ms(t)}ms ${input.tag ?? ''} finish=${response.choices[0]?.finish_reason} tokens=${response.usage?.prompt_tokens ?? '?'}+${response.usage?.completion_tokens ?? '?'} 输入${input.user.length}字符${input.images?.length ? ` 图${input.images.length}` : ''}`)
         break
       } catch (e) {

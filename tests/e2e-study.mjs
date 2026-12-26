@@ -325,19 +325,17 @@ try {
   // ── 划字直接记笔记，笔记里的「原文」点回去 ──
   await select('Older cohorts recover more')
   await bar().getByRole('button', { name: '记笔记' }).click()
+  await page.getByRole('dialog', { name: '记笔记' }).getByRole('textbox').press('Enter') // 空着就只存原文
   await until('引文放进笔记', () => noteFile().includes('> Older cohorts recover more'))
+  await page.getByRole('button', { name: '打开', exact: true }).click()
   await notePage().locator('.yi-note-quote').waitFor(); await wait(500)
   await page.evaluate(() => { document.querySelector('[data-place]').scrollTop = 0 })
   await notePage().locator('.yi-note-link', { hasText: '原文' }).click()
   await card().waitFor()
   await page.keyboard.press('Escape')
-  // 窗口窄：笔记铺满；点出处时让开，看得到论文
-  await resize(1000, 800); await until('窄窗口铺满', async () => (await boxes()).full); await wait(400); await shot('note-narrow')
-  assert.equal(await page.evaluate(() => {
-    const [box, note] = [document.querySelector('[data-note-box]').getBoundingClientRect(), document.querySelector('[data-note-sheet]').parentElement]
-    const inside = (r) => r.left >= box.left && r.right <= box.right + 1
-    return note.scrollHeight > note.clientHeight + 1 ? 0 : [...document.querySelectorAll('.yi-scrollbar')].filter((e) => e.style.display === 'block' && inside(e.getBoundingClientRect())).length
-  }), 0, '盖住的论文不露滚动条')
+  // 窗口窄：笔记和论文照样并排，不盖住论文
+  await resize(1000, 800); await wait(400)
+  at = await boxes(); assert(!at.full && at.doc.right <= at.note.left + 1 && at.doc.width >= 219, '窄窗口也并排：' + JSON.stringify(at)); await shot('note-narrow')
   await resize(...usual); await wait(500)
   if (await notePage().count()) await page.keyboard.press('Meta+Shift+N')
   await wait(600)

@@ -47,6 +47,8 @@ interface Msg {
   finished?: WorkDone
   /** 退出时没答完，还能接着答 */
   cut?: boolean
+  /** 就地问过、转来的，Agent 还没见过 */
+  carried?: boolean
 }
 /** 出了什么错：一行标题，下面是服务商返回的原话，可以选中复制。 */
 function ErrorNote({ text }: { text: string }) {
@@ -81,7 +83,7 @@ const toStored = (msgs: Msg[]): StoredChatMessage[] =>
   msgs
     .filter((m) => !m.live)
     .map((m) => ({
-      role: m.role, text: m.text, quote: m.quote, remembered: m.remembered, images: m.images, captures: m.captures, wrote: m.wrote, error: m.error, activity: m.activity, parts: m.parts, stopped: m.stopped, paused: m.paused, finished: m.finished, cut: m.cut,
+      role: m.role, text: m.text, quote: m.quote, remembered: m.remembered, images: m.images, captures: m.captures, wrote: m.wrote, error: m.error, activity: m.activity, parts: m.parts, stopped: m.stopped, paused: m.paused, finished: m.finished, cut: m.cut, carried: m.carried,
       proposal: m.proposal ? { state: m.proposal.state === 'pending' ? 'expired' : m.proposal.state } : undefined
     }))
 function saveSoon(id: string) {
@@ -148,6 +150,15 @@ export async function askFrom(id: string, file: string, text: string, message: s
   return !read(key).msgs.at(-1)?.error
 }
 
+/** 就地问过的几句转到「研究」里接着聊；正答着别的，就插在那一条前面 */
+export async function carryOver(id: string, quote: string, turns: { q: string; a: string }[]) {
+  const key = chatKey(id, 'ask')
+  await ensureLoaded(key)
+  const add = turns.flatMap((t, i): Msg[] => [{ role: 'user', text: t.q, quote: i ? undefined : quote, carried: true }, { role: 'agent', text: t.a, carried: true }])
+  update(key, (s) => { const at = s.msgs.at(-1)?.live ? s.msgs.length - 2 : s.msgs.length; return { ...s, msgs: [...s.msgs.slice(0, at), ...add, ...s.msgs.slice(at)] } })
+  await window.yi.chat.save(id, toStored(read(key).msgs), 'ask').catch(() => {})
+}
+
 /** 停下时该不该当成出错：等你补充、没有新进展，状态条上已经说了 */
 const errorOf = (r: ChatResult) => r.stopped && r.stopped !== '已停止' && (!r.paused || r.paused === 'error') ? r.stopped : undefined
 
@@ -178,10 +189,12 @@ async function send(id: string, file: string, text: string, message: string, sel
   const last = read(id).msgs.filter((m) => m.paused).at(-1)
   const keep = last?.proposal?.state !== 'discarded'
   if (how === 'resume' && last?.proposal?.state === 'pending') update(id, (s) => ({ ...s, msgs: s.msgs.map((m) => (m === last ? { ...m, proposal: { state: 'expired', merged: true } } : m)) }))
+  const carried = how ? [] : toStored(read(id).msgs.filter((m) => m.carried))
+  if (carried.length) update(id, (s) => ({ ...s, msgs: s.msgs.map((m) => (m.carried ? { ...m, carried: undefined } : m)) }))
   update(id, (s) => ({ ...s, msgs: [...s.msgs, { role: 'user', text: message, quote: selection }, { role: 'agent', text: '', live: true }], busy: true, doing: '思考中' }))
   const end = ending(id)
   try {
-    const request = { file, text, translated, selection, note, message }
+    const request = { file, text, translated, selection, note, message, ...(carried.length && { carried }) }
     const r = await (how === 'resume' ? window.yi.chat.resume(split(id)[0], request, keep) : how === 'again' ? window.yi.chat.again(split(id)[0], request, split(id)[1]) : window.yi.chat.send(split(id)[0], request, split(id)[1]))
     await settled(end)
     update(id, (s) => ({

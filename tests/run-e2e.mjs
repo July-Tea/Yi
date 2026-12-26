@@ -1,4 +1,5 @@
 // 并行跑全部端到端测试（先 build）。用法：node tests/run-e2e.mjs [名字片段…]，如 node tests/run-e2e.mjs reading chat
+// 临时文件跑完自动删，失败的留 3 天；要留着看截图设 YI_KEEP_TMP=1（见 tmp.mjs）。
 // 每份测试各有自己的数据目录和端口。系统剪贴板是共用的，所以用到它的项目都在 selection 的第 1 片里。
 import { spawn } from 'node:child_process'
 import { availableParallelism } from 'node:os'
@@ -12,6 +13,8 @@ const jobs = [
   ['chat', 'tests/e2e-chat.mjs'],
   ['study', 'tests/e2e-study.mjs'],
   ['view', 'tests/e2e-view.mjs'],
+  ['layout', 'tests/e2e-layout.mjs'],
+  ['quick', 'tests/e2e-quick.mjs'],
   ...['1', '2'].map((n) => [`arrange-${n}`, 'tests/e2e-arrange.mjs', { PART: n }]),
   ['abreast', 'tests/e2e-abreast.mjs'],
   ['tables', 'tests/e2e-tables.mjs'],
@@ -24,6 +27,7 @@ const jobs = [
   ['review-steps', 'tests/e2e-review-steps.mjs'],
   ['model-test', 'tests/e2e-model-test.mjs'],
   ['claude', 'tests/e2e-claude.mjs'],
+  ['codex', 'tests/e2e-codex.mjs'],
   ['review-figures', 'tests/e2e-review-figures.mjs'],
   ['pdf-resize', 'tests/e2e-pdf-resize.mjs'],
   ['review-resume', 'tests/e2e-review-resume.mjs'],
@@ -36,6 +40,7 @@ const jobs = [
   ['work', 'tests/e2e-work.mjs'],
   ['scribe', 'tests/e2e-scribe.mjs'],
   ['scribe-claude', 'tests/e2e-scribe.mjs', { ENGINE: 'claude' }],
+  ['scribe-codex', 'tests/e2e-scribe.mjs', { ENGINE: 'codex' }],
   ['scribe-many', 'tests/e2e-scribe-many.mjs']
 ]
 const wanted = process.argv.slice(2)
@@ -46,7 +51,7 @@ const parallel = Number(process.env.E2E_JOBS) || Math.max(2, Math.min(8, availab
 const run = ([name, file, env]) => new Promise((done) => {
   const t = performance.now()
   let out = ''
-  const child = spawn(process.execPath, [file], { env: { YI_CLAUDE_BIN: '/nonexistent/claude', ...process.env, ...env } })
+  const child = spawn(process.execPath, [file], { env: { YI_CLAUDE_BIN: '/nonexistent/claude', YI_CODEX_BIN: '/nonexistent/codex', ...process.env, ...env } })
   child.stdout.on('data', (d) => (out += d))
   child.stderr.on('data', (d) => (out += d))
   child.on('close', (code) => {

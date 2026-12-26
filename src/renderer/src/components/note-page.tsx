@@ -30,9 +30,8 @@ export interface NotePageProps {
   text: string | null
   /** 旁边的论文正显示译文时才有 */
   translated?: string
-  /** 铺满整个阅读区；auto 是窗口太窄自动铺满的，没得选 */
+  /** 铺满整个阅读区 */
   full: boolean
-  auto: boolean
   onFull(full: boolean): void
   /** 笔记里的链接：#quote 原话、#page-3 页码、#mark-… 批注 */
   onLink(link: HTMLAnchorElement): void
@@ -40,7 +39,7 @@ export interface NotePageProps {
   onTrouble(): void
 }
 
-export function NotePage({ docId, title, file, text, translated, full, auto, onFull, onLink, onTrouble }: NotePageProps) {
+export function NotePage({ docId, title, file, text, translated, full, onFull, onLink, onTrouble }: NotePageProps) {
   const note = useNote(docId)
   const marks = useMarks(docId)
   const chat = useChatState(docId, 'ask')
@@ -109,7 +108,7 @@ export function NotePage({ docId, title, file, text, translated, full, auto, onF
           <CopyNote docId={docId} text={() => cleanNotes(note.text)} />
           <Button size="icon" variant="ghost" className="size-7" aria-label="导出笔记" onClick={save}><Download className="size-3.5" /></Button>
         </>}
-        {!auto && <Button size="icon" variant="ghost" className="size-7" aria-label={full ? '和论文并排' : '铺满'} aria-pressed={full} onClick={() => onFull(!full)}>{full ? <Minimize2 className="size-3.5" /> : <Maximize2 className="size-3.5" />}</Button>}
+        <Button size="icon" variant="ghost" className="size-7" aria-label={full ? '和论文并排' : '铺满'} aria-pressed={full} onClick={() => onFull(!full)}>{full ? <Minimize2 className="size-3.5" /> : <Maximize2 className="size-3.5" />}</Button>
         {titled && <OutlineButton label="笔记目录" toc={toc} />}
       </div>
 

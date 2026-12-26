@@ -14,6 +14,12 @@ import { domText, fromRange, toRange, type DomText } from '@/lib/dom-text'
 import { askReply, changeMark, lastColor, newComment, newMark, rememberColor, clearColor, located, removeMark, setLost, useMarks, type Draft } from '@/lib/marks'
 import { underPoint } from '@/lib/text-target'
 import { documentOwnsKeys } from '@/lib/keys'
+import { AskCard, NoteSlip } from '@/components/quick-cards'
+import { noteOfTurns, noteWith } from '@shared/notes'
+import { notesOpen, openNotes } from '@/lib/note-page'
+import { putInNotes, usualPlace, type NotePlace } from '@/lib/notes'
+import { answered, dropAsk, dropEmpty, startAsk, useAsks, type Ask } from '@/lib/quick'
+import { toast } from 'sonner'
 import { cn } from '@/lib/utils'
 
 /** 去哪一处：某条批注，或一句原话（对话、笔记里的出处）。 */
@@ -21,13 +27,15 @@ export type MarkTarget = { mark: string; /** 只标出位置，不展开评论 *
 type Anchor = Pick<Mark, 'side' | 'quote' | 'prefix' | 'suffix' | 'pos'>
 export interface MarkActions { highlight(color?: MarkColor): boolean; comment(): boolean; note(): boolean; ask(): boolean; at(x: number, y: number): Mark | null; open(id: string): void }
 
-const NAMES = [...COLORS.map((c) => `yi-mark-${c}`), 'yi-comment', 'yi-mark-now']
+const NAMES = [...COLORS.map((c) => `yi-mark-${c}`), 'yi-comment', 'yi-asked', 'yi-mark-now']
 const WIDTH = 320
 const GAP = 6
 /** 正在写的第一条评论，还没有编号 */
 const DRAFT = 'draft'
+/** 页边图标里，问过的那几处 */
+const ASKED = 'asked:'
 
-export function MarkLayer({ docId, scroller, content, side, draftNow, beside, zoomed, target, actions, onAsk, onNote, onQuote, onMissing, onReached }: {
+export function MarkLayer({ docId, scroller, content, side, draftNow, beside, zoomed, target, actions, onAsk, onCarry, onQuote, onMissing, onReached }: {
   docId: string
   scroller: RefObject<HTMLElement | null>
   /** 正文换了内容时会变的东西：据此重新找位置 */
@@ -41,8 +49,10 @@ export function MarkLayer({ docId, scroller, content, side, draftNow, beside, zo
   zoomed: boolean
   target: MarkTarget | null
   actions: RefObject<MarkActions | null>
-  onAsk(quote: string): void
-  onNote(mark: Mark): void
+  /** 「研究」正开着：直接在那里问，返回 true；没开就返回 false，就地问 */
+  onAsk(quote: string): boolean
+  /** 就地问过的，转到侧栏接着聊 */
+  onCarry(quote: string, turns: { q: string; a: string }[]): void
   onQuote(quote: string): void
   onMissing(): void
   /** 目标已经处理过，不必再来一次 */
@@ -58,8 +68,16 @@ export function MarkLayer({ docId, scroller, content, side, draftNow, beside, zo
   const [picked, setPicked] = useState<{ range: Range; anchor: Anchor } | null>(null)
   const [open, setOpen] = useState<{ id: string; focus: boolean; /** 点右侧图标打开的：浮窗从图标那里出来 */ bubble?: boolean } | null>(null)
   const [draft, setDraft] = useState<{ range: Range; anchor: Anchor } | null>(null) // 正在写第一条评论，还没落成批注
+  // 就地问、记笔记：一次只开一张。mark 是已经有的那条批注
+  const [quick, setQuick] = useState<{ type: 'ask'; key: string; range: Range } | { type: 'note'; range: Range; anchor: Anchor; mark?: Mark } | null>(null)
+  const allAsks = useAsks(docId)
+  const asks = useMemo(() => allAsks.filter((a) => a.anchor.side === side), [allAsks, side])
+  const asking = quick?.type === 'ask' ? asks.find((a) => a.key === quick.key) : undefined
   const typed = useRef(false)
   const [bubbles, setBubbles] = useState<{ id: string; top: number; left: number; count: number }[]>([])
+  /** 问过、已经收起的：按键认，回答一截截来的时候不必重找 */
+  const askedKeys = asks.filter((a) => a.turns.length && a.key !== asking?.key).map((a) => a.key).join()
+  const asked = useMemo(() => asks.filter((a) => askedKeys.split(',').includes(a.key)), [askedKeys])
   const reading = () => scroller.current?.querySelector('.reading') ?? null
 
   /** 正文的文字只在内容变了以后重新取一次。 */
@@ -106,6 +124,12 @@ export function MarkLayer({ docId, scroller, content, side, draftNow, beside, zo
   const stack = useRef<HTMLDivElement>(null)
   const lines = useRef(new Map<string, number>())
   const active = draft ? DRAFT : open?.id
+  const askRanges = useRef(new Map<string, Range>())
+  useLayoutEffect(() => {
+    askRanges.current = new Map(asked.flatMap((a) => { const r = find(a.anchor); return r ? [[a.key, r] as const] : [] }))
+    const list = [...askRanges.current.values()]
+    if (list.length) CSS.highlights.set('yi-asked', new Highlight(...list)); else CSS.highlights.delete('yi-asked')
+  }, [asked, find])
   /** 展开的那张和原句对齐，别的上下让开 */
   const arrange = useCallback((smooth: boolean) => {
     const els = [...(stack.current?.children ?? [])] as HTMLElement[]
@@ -133,8 +157,9 @@ export function MarkLayer({ docId, scroller, content, side, draftNow, beside, zo
   useLayoutEffect(() => {
     const box = scroller.current
     const column = box?.querySelector<HTMLElement>('.reading-column')
-    if (!box || !column || !(talks.length || draft)) { setBubbles((b) => (b.length ? [] : b)); return }
-    const items = [...talks.map((m) => ({ id: m.id, count: m.comments.length, range: ranges.current.get(m.id)! })), ...(cards && draft ? [{ id: DRAFT, count: 0, range: draft.range }] : [])]
+    if (!box || !column || !(talks.length || draft || asked.length)) { setBubbles((b) => (b.length ? [] : b)); return }
+    const items = [...talks.map((m) => ({ id: m.id, count: m.comments.length, range: ranges.current.get(m.id)! })), ...(cards && draft ? [{ id: DRAFT, count: 0, range: draft.range }] : []), ...(cards ? [] : asked.flatMap((a) => { const range = askRanges.current.get(a.key); return range ? [{ id: ASKED + a.key, count: 0, range }] : [] }))]
+    if (!items.length) { setBubbles((b) => (b.length ? [] : b)); return }
     const measure = () => {
       const zoom = (column as { currentCSSZoom?: number }).currentCSSZoom ?? 1
       const origin = column.getBoundingClientRect()
@@ -173,7 +198,7 @@ export function MarkLayer({ docId, scroller, content, side, draftNow, beside, zo
     const grown = new ResizeObserver(() => arranging.current(true))
     if (cards) for (const el of stack.current!.children) grown.observe(el)
     return () => { observer.disconnect(); grown.disconnect(); column.removeEventListener('contentvisibilityautostatechange', soon, true); window.clearTimeout(timer); cancelAnimationFrame(raf) }
-  }, [talks, cards, draft])
+  }, [talks, cards, draft, asked])
   useLayoutEffect(() => {
     if (!cards) return
     arrange(true)
@@ -191,11 +216,11 @@ export function MarkLayer({ docId, scroller, content, side, draftNow, beside, zo
   const [hovered, setHovered] = useState<string | null>(null)
   // 正展开的、正在写评论的、指着卡片的那一处标得更深
   useLayoutEffect(() => {
-    const range = draft?.range ?? (openMark ? ranges.current.get(openMark.id) : cards && hovered && talks.some((m) => m.id === hovered) ? ranges.current.get(hovered) : undefined)
+    const range = quick?.range ?? draft?.range ?? (openMark ? ranges.current.get(openMark.id) : cards && hovered && talks.some((m) => m.id === hovered) ? ranges.current.get(hovered) : undefined)
     if (range) { const h = new Highlight(range); h.priority = 1; CSS.highlights.set('yi-mark-now', h) } else if (CSS.highlights.get('yi-mark-now') !== glowing.current) CSS.highlights.delete('yi-mark-now')
-  }, [draft, openMark, hovered, cards, placed])
+  }, [draft, quick, openMark, hovered, cards, placed])
 
-  const close = useCallback(() => { setOpen(null); setDraft(null); typed.current = false }, [])
+  const close = useCallback(() => { setOpen(null); setDraft(null); setQuick(null); dropEmpty(docId); typed.current = false }, [docId])
   useEffect(close, [content, close]) // 要在下面「点过来」之前：换页带来的新目标不能被它关掉
 
   // 从批注列表、对话或笔记点过来
@@ -206,8 +231,7 @@ export function MarkLayer({ docId, scroller, content, side, draftNow, beside, zo
     const range = 'mark' in target ? ranges.current.get(target.mark) : find({ quote: target.quote, prefix: '', suffix: '', pos: 0 })
     if (!range) { onMissing(); return }
     setPicked(null)
-    setDraft(null)
-    setOpen(null)
+    close()
     scrollToRange(range)
     if ('mark' in target && !target.quiet) { setOpen({ id: target.mark, focus: false }); return }
     const h = new Highlight(range)
@@ -246,6 +270,12 @@ export function MarkLayer({ docId, scroller, content, side, draftNow, beside, zo
     }
   }, [grab])
 
+  const reopen = (key: string) => {
+    const range = askRanges.current.get(key)
+    if (!range) return
+    close()
+    setQuick({ type: 'ask', key, range })
+  }
   const at = (x: number, y: number): Mark | null => {
     // 几条叠在一起时，取最短的那条
     const hits = marks.filter((m) => { const r = ranges.current.get(m.id); return r && underPoint([r], x, y) })
@@ -257,19 +287,21 @@ export function MarkLayer({ docId, scroller, content, side, draftNow, beside, zo
     const click = (e: MouseEvent) => {
       if (e.button || (e.target as Element).closest('a, button, input, img, summary, [data-side-card]') || window.getSelection()?.isCollapsed === false) return
       const hit = at(e.clientX, e.clientY)
-      if (hit) { setDraft(null); setOpen({ id: hit.id, focus: false }) }
+      if (hit) { close(); setOpen({ id: hit.id, focus: false }); return }
+      const again = [...askRanges.current].find(([, r]) => underPoint([r], e.clientX, e.clientY))
+      if (again) reopen(again[0])
     }
     const away = (e: PointerEvent) => {
       const el = e.target as Element
       if (layer.current?.contains(el) || el.closest('[data-bubble], [data-side-card], [data-sonner-toaster], [role="menu"]') || typed.current) return
       close()
     }
-    const key = (e: KeyboardEvent) => { if (e.key === 'Escape' && (open || draft)) { e.preventDefault(); close() } }
+    const key = (e: KeyboardEvent) => { if (e.key === 'Escape' && !e.defaultPrevented && !e.isComposing && (open || draft || quick)) { e.preventDefault(); close() } }
     box.addEventListener('click', click)
     document.addEventListener('pointerdown', away, true)
     document.addEventListener('keydown', key)
     return () => { box.removeEventListener('click', click); document.removeEventListener('pointerdown', away, true); document.removeEventListener('keydown', key) }
-  }, [marks, open, draft, close])
+  }, [marks, open, draft, quick, close])
 
   const done = () => { window.getSelection()?.removeAllRanges(); setPicked(null) }
   const highlight = (color: MarkColor = lastColor() ?? 'yellow'): boolean => {
@@ -285,8 +317,7 @@ export function MarkLayer({ docId, scroller, content, side, draftNow, beside, zo
   const comment = (): boolean => {
     const picked = grab()
     if (!picked) return false
-    typed.current = false
-    setOpen(null)
+    close()
     setDraft(picked)
     done()
     return true
@@ -294,19 +325,43 @@ export function MarkLayer({ docId, scroller, content, side, draftNow, beside, zo
   const note = (): boolean => {
     const picked = grab()
     if (!picked) return false
-    const mark = newMark(picked.anchor, lastColor() ?? 'yellow')
-    void changeMark(docId, { type: 'add', mark })
-    onNote(mark)
+    close()
+    setQuick({ type: 'note', ...picked })
     done()
     return true
   }
   const ask = (): boolean => {
     const picked = grab()
     if (!picked) return false
-    onAsk(picked.anchor.quote)
+    close()
+    if (!onAsk(picked.anchor.quote)) setQuick({ type: 'ask', key: startAsk(docId, picked.anchor), range: picked.range })
     done()
     return true
   }
+  /** 笔记里的「原文」要指得回来：这一处还没划过就划上 */
+  const marked = (anchor: Anchor, known?: Mark): Mark => {
+    const same = known ?? marks.find((m) => m.quote === anchor.quote && Math.abs(m.pos - anchor.pos) < 1e-3)
+    if (same) return same
+    const mark = newMark(anchor, lastColor() ?? 'yellow')
+    void changeMark(docId, { type: 'add', mark })
+    return mark
+  }
+  const keepNote = async (text: string, place: NotePlace) => {
+    if (!(await putInNotes(docId, text, place)) || notesOpen()) return // 笔记开着就看得到
+    toast(typeof place === 'object' ? `记在了「${place.under}」下` : '记进了笔记', { id: 'noted', duration: 5000, action: { label: '打开', onClick: openNotes } })
+  }
+  const askActions = (item: Ask) => ({
+    onNote: () => { const text = noteOfTurns(answered(item), item.anchor.quote, marked(item.anchor).id); void usualPlace(docId, marks, item.anchor.pos).then((place) => keepNote(text, place)); close() },
+    onKeep: () => {
+      const comments = answered(item).flatMap((t) => [newComment(t.q), { ...newComment(t.a), by: 'ai' as const }])
+      const same = marks.find((m) => m.quote === item.anchor.quote && Math.abs(m.pos - item.anchor.pos) < 1e-3)
+      if (same) for (const comment of comments) void changeMark(docId, { type: 'comment', id: same.id, comment })
+      else void changeMark(docId, { type: 'add', mark: { ...newMark(item.anchor), comments } })
+      close()
+      dropAsk(docId, item.key) // 已经是评论了，页边不再另留一个
+    },
+    onCarry: () => { toast.dismiss('noted'); /* 会挡住侧栏的发送按钮 */ onCarry(item.anchor.quote, answered(item).map(({ q, a }) => ({ q, a }))); close(); dropAsk(docId, item.key) }
+  })
   actions.current = { highlight, comment, note, ask, at, open: (id) => setOpen({ id, focus: true }) }
   useEffect(() => () => { actions.current = null }, [actions])
   // ⌘⇧H 高亮、⌘⇧M 评论（与 Notion 一致）
@@ -329,7 +384,7 @@ export function MarkLayer({ docId, scroller, content, side, draftNow, beside, zo
       <div className={cn('-mt-1 -mr-1 mb-1 flex items-center', !mark.comments.length && 'mb-1.5')}>
         <div className="-ml-1.5"><ColorDots value={mark.color} onPick={(color) => { rememberColor(color); void changeMark(docId, { type: 'patch', id: mark.id, patch: { color } }) }} onClear={() => { clearColor(docId, mark); if (!mark.comments.length) close() }} /></div>
         <span className="flex-1" />
-        <Button size="icon-xs" variant="ghost" aria-label="记进笔记" onClick={() => onNote(mark)}><NotebookPen /></Button>
+        <Button size="icon-xs" variant="ghost" aria-label="记进笔记" onClick={() => { const range = ranges.current.get(mark.id); if (range) { close(); setQuick({ type: 'note', range, anchor: mark, mark }) } }}><NotebookPen /></Button>
         {(mark.comments.length > 0 || !mark.color) && <Button size="icon-xs" variant="ghost" aria-label="删除批注" onClick={() => { removeMark(docId, mark); close() }}><Trash2 /></Button>}
       </div>
       <Thread docId={docId} mark={mark} draft={draftNow} onQuote={onQuote} autoFocus={open?.focus} onDraft={onDraft} />
@@ -354,20 +409,27 @@ export function MarkLayer({ docId, scroller, content, side, draftNow, beside, zo
   }
   return (
     <div ref={layer} className="contents" data-mark-layer="">
-      {picked && !draft && (
+      {picked && !draft && !quick && (
         <Floating range={picked.range} scroller={scroller} above>
           <div role="toolbar" aria-label="批注" className="bg-popover flex w-max items-center rounded-lg border p-0.5 shadow-md select-none" onMouseDown={(e) => e.preventDefault()}>
             <ColorDots onPick={(c) => highlight(c)} />
             <span className="bg-border mx-0.5 h-4 w-px" />
-            <Button size="xs" variant="ghost" onClick={comment}><MessageSquareText /> 评论</Button>
-            <Button size="xs" variant="ghost" onClick={ask}><Sparkles /> 问 AI</Button>
             <Button size="xs" variant="ghost" onClick={note}><NotebookPen /> 记笔记</Button>
+            <Button size="xs" variant="ghost" onClick={ask}><Sparkles /> 问 AI</Button>
+            <Button size="xs" variant="ghost" onClick={comment}><MessageSquareText /> 评论</Button>
           </div>
+        </Floating>
+      )}
+      {quick && (quick.type === 'note' || asking) && (
+        <Floating key={quick.type === 'ask' ? quick.key : 'note'} range={quick.range} scroller={scroller} steady>
+          {quick.type === 'note'
+            ? <NoteSlip docId={docId} anchor={quick.anchor} draftNow={draftNow} onTyping={onDraft} onClose={close} onSave={(mine, place) => { void keepNote(noteWith(mine, quick.anchor.quote, marked(quick.anchor, quick.mark).id), place); close() }} />
+            : <AskCard docId={docId} item={asking!} draftNow={draftNow} onTyping={onDraft} onClose={close} onQuote={(q) => { close(); onQuote(q) }} {...askActions(asking!)} />}
         </Floating>
       )}
       {range && (
         <Floating key={(openMark?.id ?? 'draft') + (open?.bubble ? '/bubble' : '')} range={range} scroller={scroller} bubble={open?.bubble ? openMark?.id : undefined}>
-          <div role="dialog" aria-label="评论" data-thread="" className={cn('bg-popover max-h-[min(26rem,60vh)] overflow-auto overscroll-contain rounded-xl border p-2.5 shadow-lg', open?.bubble && 'animate-in fade-in zoom-in-95 duration-150 motion-reduce:animate-none')} style={{ width: WIDTH }}>
+          <div role="dialog" aria-label="评论" data-thread="" className={cn('bg-popover max-h-[min(26rem,60vh)] overflow-auto overscroll-contain rounded-xl border p-2.5 shadow-lg', open?.bubble && 'animate-in fade-in zoom-in-95 duration-150 motion-reduce:animate-none')} style={{ width: `min(${WIDTH}px, var(--wide))` }}>
             {openMark ? full(openMark) : first}
           </div>
         </Floating>
@@ -383,7 +445,7 @@ export function MarkLayer({ docId, scroller, content, side, draftNow, beside, zo
           ))}
           {draft && <div key={DRAFT} data-side-card={DRAFT} className="yi-side-card"><div role="dialog" aria-label="评论" data-thread="" className="bg-popover rounded-xl border p-2.5 shadow-md">{first}</div></div>}
         </div>, column)}
-      {!cards && <Bubbles scroller={scroller} list={bubbles} active={open?.id} onOpen={(id) => { typed.current = false; setDraft(null); setOpen(open?.id === id && open.bubble ? null : { id, focus: false, bubble: true }) }} />}
+      {!cards && <Bubbles scroller={scroller} list={bubbles} active={open?.id} onOpen={(id) => { if (id.startsWith(ASKED)) return reopen(id.slice(ASKED.length)); const was = open; close(); setOpen(was?.id === id && was.bubble ? null : { id, focus: false, bubble: true }) }} />}
     </div>
   )
 }
@@ -392,21 +454,22 @@ export function MarkLayer({ docId, scroller, content, side, draftNow, beside, zo
 function Bubbles({ scroller, list, active, onOpen }: { scroller: RefObject<HTMLElement | null>; list: { id: string; top: number; left: number; count: number }[]; active?: string; onOpen(id: string): void }) {
   const column = scroller.current?.querySelector('.reading-column')
   return column && list.length ? createPortal(list.map((b) => (
-    <button key={b.id} type="button" data-bubble={b.id} aria-label={`${b.count} 条评论`} style={{ top: b.top, left: b.left }} onClick={() => onOpen(b.id)}
+    <button key={b.id} type="button" data-bubble={b.id} aria-label={b.id.startsWith(ASKED) ? '再看刚才的回答' : `${b.count} 条评论`} style={{ top: b.top, left: b.left }} onClick={() => onOpen(b.id)}
       className={cn('text-muted-foreground hover:text-foreground hover:bg-accent absolute flex h-[22px] items-center gap-1 rounded px-1 text-xs tabular-nums select-none', active === b.id && 'bg-accent text-foreground')}>
-      <MessageSquareText className="size-3.5" />{b.count > 1 && b.count}
+      {b.id.startsWith(ASKED) ? <Sparkles className="size-3.5" /> : <MessageSquareText className="size-3.5" />}{b.count > 1 && b.count}
     </button>
   )), column) : null
 }
 
 /** 贴着一段文字的浮层：跟着滚动走，文字滚出去就先藏起来。 */
-function Floating({ range, scroller, above, bubble, children }: { range: Range; scroller: RefObject<HTMLElement | null>; above?: boolean; /** 贴着这条批注的图标，不贴着文字 */ bubble?: string; children: React.ReactNode }) {
+function Floating({ range, scroller, above, bubble, steady, children }: { /** 内容会越长越高：开的时候定好在上在下，之后不换边，也不盖住那段文字 */ steady?: boolean; range: Range; scroller: RefObject<HTMLElement | null>; above?: boolean; /** 贴着这条批注的图标，不贴着文字 */ bubble?: string; children: React.ReactNode }) {
   const el = useRef<HTMLDivElement>(null)
   useLayoutEffect(() => {
     const box = scroller.current
     const node = el.current
     if (!box || !node) return
     let raf = 0
+    let below: boolean | undefined
     const place = () => {
       raf = 0
       if (!range.startContainer.isConnected) return
@@ -417,6 +480,17 @@ function Floating({ range, scroller, above, bubble, children }: { range: Range; 
       const last = rects[rects.length - 1] ?? first
       const { offsetHeight: h, offsetWidth: width } = node
       const gap = 8
+      node.style.setProperty('--wide', `${view.width - 16}px`)
+      if (steady) {
+        const [over, under] = [first.top - view.top - gap - 4, view.bottom - last.bottom - gap - 4]
+        if (below === undefined) { below = under >= 300 || under >= over; node.style.setProperty('--room', `${Math.round(Math.max(180, Math.min(440, below ? under : over)))}px`) }
+        const tall = node.offsetHeight
+        const x = Math.max(8, Math.min(Math.min(first.left, last.left) - view.left, view.width - node.offsetWidth - 8))
+        const y = below ? last.bottom - view.top + gap : first.top - view.top - gap - tall
+        node.style.transform = `translate(${Math.round(x)}px, ${Math.round(Math.max(4, Math.min(y, view.height - tall - 4)))}px)`
+        node.style.visibility = last.bottom < view.top - 4 || first.top > view.bottom + 4 ? 'hidden' : ''
+        return
+      }
       const up = first.top - view.top - gap - h
       const down = last.bottom - view.top + gap
       // 首选的那边放不下就换另一边；两边都放不下就贴着边
@@ -434,6 +508,6 @@ function Floating({ range, scroller, above, bubble, children }: { range: Range; 
     size.observe(box)
     box.addEventListener('scroll', soon, { passive: true })
     return () => { cancelAnimationFrame(raf); size.disconnect(); box.removeEventListener('scroll', soon) }
-  }, [range, above, bubble, scroller])
+  }, [range, above, bubble, steady, scroller])
   return <div ref={el} className="absolute top-0 left-0 z-30">{children}</div>
 }

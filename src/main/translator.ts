@@ -1,13 +1,13 @@
 /** 逐段翻译：并发 3、失败重试、取消、每段完成即原子落盘（译文 md + 配对记录）。 */
 import OpenAI from 'openai'
 import { readFile } from 'node:fs/promises'
-import { modelError } from './reason'
+import { modelError, needsUser } from './reason'
 import type { PairRow, PairState, TranslateEvent } from '@shared/types'
 import { atomicWrite, docPath } from './library'
 import { buildRows, pairFiles, restoreMathDelimiters, toRecord, toTranslatedMarkdown, validateTranslation, type PairRecord } from './pairing'
 import { copyCaption, stripCaption } from '@shared/captions'
 import { copyLayout, stripLayout } from '@shared/table-layout'
-import { configured, type ModelConf } from './llm'
+import { configured, isLocal, viaLocal, type ModelConf } from './llm'
 import { workerOf } from './models'
 import { getSettings } from './settings'
 import { docLogger } from './doclog'
@@ -154,7 +154,8 @@ export async function start(id: string, file: string, emit: (e: TranslateEvent) 
   dlog.info(`开始翻译 ${file}：待译 ${todo.length}/${rows.filter((r) => !r.verbatim).length} 段（${indices ? '指定段落 ' + indices.join(',') : '全部未译'}），语言=${language} 模型=${conf.model}`)
   const { signal } = controller
   const system = SYSTEM(language) + (await preferencePrompt().catch(() => ''))
-  const client = new OpenAI({ apiKey: conf.apiKey, baseURL: conf.baseUrl, maxRetries: 0, timeout: 180_000 })
+  const local = isLocal(conf)
+  const client = local ? null : new OpenAI({ apiKey: conf.apiKey, baseURL: conf.baseUrl, maxRetries: 0, timeout: 180_000 })
   const extra: Record<string, unknown> = {}
   try {
     if (new URL(conf.baseUrl).hostname === 'api.deepseek.com') extra.thinking = { type: 'disabled' }
@@ -186,17 +187,10 @@ export async function start(id: string, file: string, emit: (e: TranslateEvent) 
       signal.throwIfAborted()
       const tAttempt = performance.now()
       try {
-        const response = await client.chat.completions.create(
-          {
-            model: conf.model,
-            messages: [
-              { role: 'system', content: system },
-              { role: 'user', content: JSON.stringify({ source_markdown: stripCaption(stripLayout(row.source)), ...(retryNote && { retry_note: retryNote }) }) }
-            ],
-            ...extra
-          },
-          { signal }
-        )
+        const user = JSON.stringify({ source_markdown: stripCaption(stripLayout(row.source)), ...(retryNote && { retry_note: retryNote }) })
+        const response = client
+          ? await client.chat.completions.create({ model: conf.model, messages: [{ role: 'system', content: system }, { role: 'user', content: user }], ...extra }, { signal })
+          : await viaLocal(conf, { system, user }, signal, 180_000)
         const choice = response.choices[0]
         const text = restoreMathDelimiters(row.source, choice?.message?.content?.trim() ?? '')
         dlog.debug(`第 ${row.index + 1} 段 尝试${attempt + 1} ${ms(tAttempt)}ms finish=${choice?.finish_reason} tokens=${response.usage?.prompt_tokens ?? '?'}+${response.usage?.completion_tokens ?? '?'} 原${row.source.length}→译${text.length}字符`)
@@ -230,8 +224,10 @@ export async function start(id: string, file: string, emit: (e: TranslateEvent) 
   }
 
   let next = 0
+  /** 本机的额度用完了、没登录：后面的都一样做不了，留着没译，不一段段去碰 */
+  let halted = false
   const worker = async () => {
-    while (next < todo.length && !signal.aborted) {
+    while (next < todo.length && !signal.aborted && !halted) {
       const row = todo[next++]
       row.status = 'running'
       row.error = undefined
@@ -251,6 +247,7 @@ export async function start(id: string, file: string, emit: (e: TranslateEvent) 
         }
         row.status = 'failed'
         row.error = e instanceof Error ? e.message : String(e)
+        if (local && needsUser(row.error)) halted = true
         dlog.error(`第 ${row.index + 1} 段 最终失败：${row.error}`)
         send(row)
       }
@@ -262,7 +259,7 @@ export async function start(id: string, file: string, emit: (e: TranslateEvent) 
     jobs.delete(k)
     const count = (st: string) => todo.filter((r) => r.status === st).length
     dlog.info(`翻译${signal.aborted ? '已停止' : '结束'} ${ms(t0)}ms：完成 ${count('done')} / 失败 ${count('failed')} / 未处理 ${todo.length - count('done') - count('failed')}`)
-    emit({ id, file, type: 'end', cancelled: signal.aborted, saveError, failed: count('failed'), reason: todo.find((r) => r.status === 'failed')?.error })
+    emit({ id, file, type: 'end', cancelled: signal.aborted, saveError, failed: count('failed'), reason: todo.find((r) => r.status === 'failed')?.error, left: halted ? todo.length - next : undefined })
     finished.delete(k)
   })()
   finished.set(k, done)

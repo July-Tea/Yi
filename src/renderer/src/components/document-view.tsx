@@ -71,6 +71,8 @@ const loadPdf = () => import('@/components/pdf-viewer').then((m) => ({ default: 
 const PdfViewer = lazy(loadPdf)
 
 type Mode = 'source' | 'edit' | 'preview' | 'pair'
+/** 重开窗口时回到对照页，只管第一次；之后换文档照旧 */
+let reopened = false
 type SaveState = 'saved' | 'dirty' | 'saving'
 /** 从全局查找的结果点过来：去哪一篇的哪一段 */
 export interface SearchTarget extends LibraryQuery { id: string; side: Side; row: number }
@@ -88,7 +90,7 @@ function lineRow(blocks: string[], text: string, at: number): number {
 
 export function DocumentView({ doc, notes, chat, chatSlot, onOpenChat, onLocationSettings, ocrReady, search, target, onArrived }: {
   /** 笔记页开着时才有；slot 是它在 App 里的位置 */
-  notes: (Pick<NotePageProps, 'full' | 'auto' | 'onFull'> & { slot: HTMLElement; /** 笔记铺满时要看论文：先让出来 */ onReveal(): void }) | null
+  notes: (Pick<NotePageProps, 'full' | 'onFull'> & { slot: HTMLElement; /** 笔记铺满时要看论文：先让出来 */ onReveal(): void }) | null
   /** 侧边栏正在查找的词 */
   search: LibraryQuery | null
   target: SearchTarget | null
@@ -97,6 +99,8 @@ export function DocumentView({ doc, notes, chat, chatSlot, onOpenChat, onLocatio
   const [file, setFile] = useState(doc.primary ?? '')
   const [text, setText] = useState<string | null>(null)
   const [pickedMode, setMode] = useState<Mode>(() => {
+    const last = window.yi.app.lastPage
+    if (last?.id === doc.id && last.mode === 'pair' && !reopened) { reopened = true; return 'pair' }
     const saved = localStorage.getItem('yi.mode')
     return saved === 'preview' || saved === 'source' ? saved : 'edit'
   })
@@ -287,6 +291,7 @@ export function DocumentView({ doc, notes, chat, chatSlot, onOpenChat, onLocatio
   }, [doc.id, file, flush])
 
   useEffect(() => { if (pickedMode !== 'pair') localStorage.setItem('yi.mode', pickedMode) }, [pickedMode])
+  useEffect(() => window.yi.app.keepPage({ id: doc.id, mode: pickedMode }), [doc.id, pickedMode])
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (!(e.metaKey || e.ctrlKey)) return
@@ -610,14 +615,14 @@ export function DocumentView({ doc, notes, chat, chatSlot, onOpenChat, onLocatio
     <div className="relative h-full">
       <ZoomBadge zoom={zoom} />
       <Zoomable ref={previewRef} zoom={zoom} data-place="line" className="h-full" onClick={markPlace}>
-        <div className="reading-column relative px-12 py-8"><Markdown docId={doc.id}>{shown}</Markdown></div>
+        <div className="reading-column relative px-[clamp(1rem,calc(100%-20rem),3rem)] py-8"><Markdown docId={doc.id}>{shown}</Markdown></div>
       </Zoomable>
       {text !== null && <ArrangeLayer scroller={previewRef} blocks={pairedSources} starts={starts} disabled={zoom.zoom !== 1 || !paired} actions={arrangeActions} onChange={relayout} />}
       {text !== null && (
         <MarkLayer
           docId={doc.id} scroller={previewRef} content={shown} side={showTranslated ? 'translated' : 'source'} draftNow={() => draftOf(showTranslated ? 'translated' : 'source')} beside={beside} zoomed={zoom.zoom !== 1} target={markTarget} actions={markActions}
-          onAsk={(q) => { setPanelTab('ask'); setQuote(q); onOpenChat() }}
-          onNote={takeNote}
+          onAsk={(q) => { if (!chat || panelTab() !== 'ask') return false; setQuote(q); return true }}
+          onCarry={(q, turns) => { setPanelTab('ask'); onOpenChat(); void import('@/components/chat-panel').then((m) => m.carryOver(doc.id, q, turns)) }}
           onQuote={openSource} onMissing={notFound} onReached={() => setMarkTarget(null)}
         />
       )}

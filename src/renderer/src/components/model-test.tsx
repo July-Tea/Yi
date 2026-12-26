@@ -14,9 +14,9 @@ const KINDS = {
     idle: '检查能否连上，以及看图和调用工具的能力。',
     pass: '四项都通过，可以用来转录和对话。'
   },
-  claude: {
+  local: {
     checks: [['toolImage', '调用工具并看图']] as [ModelCheck, string][],
-    idle: '让它用一次工具、看一张图，会消耗一点额度。',
+    idle: '让它用一次工具、看一张图。',
     pass: '通过，可以用来转录和对话。'
   },
   worker: {
@@ -28,15 +28,16 @@ const KINDS = {
 
 /** 模型组的最后一行：用现在填的内容测，不用先保存。改了哪一项，之前的结果就不算数了。 */
 export function ModelTest({ kind, value }: { kind: 'agent' | 'worker'; value: Settings }) {
-  const { checks, idle, pass } = KINDS[kind === 'agent' && value.agentClaude ? 'claude' : kind]
+  const own = !!(value.workerCodex || value.workerClaude || value.baseUrl.trim() || value.model.trim() || value.apiKey.trim())
+  const agent = value.agentCodex ? 'Codex' : value.agentClaude ? 'Claude Code' : ''
+  const local = kind === 'agent' || !own ? agent : value.workerCodex ? 'Codex' : value.workerClaude ? 'Claude Code' : ''
+  const { checks, idle, pass } = KINDS[kind === 'agent' && local ? 'local' : kind]
   const [lines, setLines] = useState<Lines | null>(null)
   const run = useRef('')
 
-  const own = !!(value.workerClaude || value.baseUrl.trim() || value.model.trim() || value.apiKey.trim())
-  const local = kind === 'agent' ? !!value.agentClaude : !!(value.workerClaude || (!own && value.agentClaude))
-  const model = local ? 'Claude Code' : (kind === 'worker' && value.model.trim()) || value.agentModel.trim() || value.model.trim()
-  const ready = local || !!(model && (value.agentKey.trim() || value.apiKey.trim()))
-  const stamp = JSON.stringify([value.agentBaseUrl, value.agentModel, value.agentKey, value.baseUrl, value.model, value.apiKey, value.targetLanguage, value.agentClaude, value.workerClaude])
+  const model = local || (kind === 'worker' && value.model.trim()) || value.agentModel.trim() || value.model.trim()
+  const ready = !!local || !!(model && (value.agentKey.trim() || value.apiKey.trim()))
+  const stamp = JSON.stringify([value.agentBaseUrl, value.agentModel, value.agentKey, value.baseUrl, value.model, value.apiKey, value.targetLanguage, value.agentClaude, value.agentCodex, value.workerClaude, value.workerCodex])
 
   const drop = () => {
     if (run.current) void window.yi.settings.stopTest(run.current)

@@ -1,7 +1,7 @@
 /** 笔记在界面这边的状态：打字停下就存；AI 写的从主进程推过来，撞上没存完的改动时在本地再改一遍。 */
 import { useEffect, useSyncExternalStore } from 'react'
 import { toast } from 'sonner'
-import { editNote, insertBlock, type NoteDraft } from '@shared/notes'
+import { editNote, insertBlock, insertUnder, noteSections, sectionNear, type NoteDraft } from '@shared/notes'
 import { notesOpen, openNotes } from '@/lib/note-page'
 
 const SAVE_MS = 400
@@ -100,15 +100,25 @@ export function useNote(id: string): Note | null {
   useEffect(() => { void loadNotes(id).catch(() => {}); return () => flushNotes(id) }, [id])
   return useSyncExternalStore(subscribe, () => notes.get(id) ?? null)
 }
-/** 放进笔记：接在光标所在那一段后面，没有光标就放末尾。 */
-export async function putInNotes(id: string, text: string): Promise<boolean> {
+/** 放在哪：光标所在那一段后面（没有光标就是末尾）、笔记末尾，或某个标题下面 */
+export type NotePlace = 'cursor' | 'end' | { under: string; nth: number }
+export async function putInNotes(id: string, text: string, place: NotePlace = 'cursor'): Promise<boolean> {
   try { await loadNotes(id) } catch { return false }
   if (!text.trim()) return false
-  const r = insertBlock(notes.get(id)!.text, text, cursors.get(id))
+  const now = notes.get(id)!.text
+  const r = typeof place === 'object' ? insertUnder(now, text, place.under, place.nth) : insertBlock(now, text, place === 'cursor' ? cursors.get(id) : undefined)
   setNotes(id, r.text)
   if (cursors.has(id)) cursors.set(id, r.end)
   patch(id, { reveal: { at: r.end, n: (notes.get(id)!.reveal?.n ?? 0) + 1 } })
   return true
 }
+/** 没得选时放哪：笔记开着、光标停在里面就放光标处，不然接在附近原文以前记的那一节 */
+export async function usualPlace(id: string, marks: { id: string; pos: number }[], pos: number): Promise<NotePlace> {
+  if (notesOpen() && cursors.has(id)) return 'cursor'
+  await loadNotes(id).catch(() => {})
+  const text = notes.get(id)?.text ?? ''
+  return placeOf(noteSections(text), sectionNear(text, marks, pos))
+}
+export const placeOf = (sections: { title: string }[], i: number): NotePlace => (sections[i] ? { under: sections[i].title, nth: sections.slice(0, i).filter((s) => s.title === sections[i].title).length } : 'end')
 /** 给别的软件看的版本：只在 Yi 里有用的链接去掉。 */
 export const cleanNotes = (md: string) => md.replace(/ ?\[原文\]\(#mark-[^)]*\)/g, '').replace(/\[([^\]]*)\]\(#(?:quote|page-\d+|mark-[^)]*)\)/g, '$1')

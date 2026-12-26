@@ -10,7 +10,7 @@ import { ModelSource } from '@/components/claude-settings'
 import { ModelTest } from '@/components/model-test'
 import { Group, Row } from '@/components/settings-row'
 import logo from '../../../../logo/logo.svg'
-import { useClaude } from '@/lib/claude'
+import { useClaude, useCodex } from '@/lib/claude'
 import { cn } from '@/lib/utils'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogTitle, DialogClose } from '@/components/ui/dialog'
@@ -22,7 +22,7 @@ import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 
 type Section = 'general' | 'reading' | 'services' | 'memory' | 'about'
 /** 改了这些就是换了模型 */
-const MODEL_KEYS = ['agentClaude', 'workerClaude', 'agentBaseUrl', 'agentModel', 'agentKey', 'baseUrl', 'model', 'apiKey'] as const
+const MODEL_KEYS = ['agentClaude', 'agentCodex', 'workerClaude', 'workerCodex', 'agentBaseUrl', 'agentModel', 'agentKey', 'baseUrl', 'model', 'apiKey'] as const
 const languages = ['简体中文', '繁體中文', 'English', '日本語', '한국어', 'Français', 'Deutsch', 'Español']
 
 /* ── 主题选择：三张迷你窗口缩略图，直接看到会变成什么样 ── */
@@ -106,6 +106,7 @@ export function SettingsDialog({ open, onOpenChange, locationRequest, onOcrReady
   const [section, setSection] = useState<Section>('general')
   const { theme, setTheme } = useTheme()
   const claude = useClaude(open && section === 'services')
+  const codex = useCodex(open && section === 'services')
   const seenRequest = useRef(0)
   useEffect(() => { if (locationRequest) setSection('services') }, [locationRequest])
 
@@ -114,9 +115,23 @@ export function SettingsDialog({ open, onOpenChange, locationRequest, onOcrReady
     void window.yi.settings.get().then((s) => { setValue(s); setInitial(JSON.stringify(s)) })
     void window.yi.app.info().then(setInfo)
   }, [open])
+  // ⌘W 和 Esc 一样只关设置；页面拦下了，菜单里的「关闭窗口」就不会再执行
+  useEffect(() => {
+    if (!open) return
+    const key = (e: KeyboardEvent) => {
+      if (!e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.code !== 'KeyW') return
+      e.preventDefault()
+      e.stopPropagation()
+      onOpenChange(false)
+    }
+    window.addEventListener('keydown', key, true)
+    return () => window.removeEventListener('keydown', key, true)
+  }, [open, onOpenChange])
   const dirty = useMemo(() => value !== null && JSON.stringify(value) !== initial, [value, initial])
   if (!value) return null
 
+  /** Agent 用的是本机的程序，没有接口地址可沿用 */
+  const local = !!(value.agentClaude || value.agentCodex)
   const set = <K extends keyof Settings>(k: K, v: Settings[K]) => setValue({ ...value, [k]: v })
   const text = (k: 'baseUrl' | 'model' | 'agentBaseUrl' | 'agentModel', placeholder?: string) => (
     <Input className="h-8 w-72" value={value[k]} placeholder={placeholder} onChange={(e) => set(k, e.target.value)} />
@@ -213,20 +228,20 @@ export function SettingsDialog({ open, onOpenChange, locationRequest, onOcrReady
 
                 {section === 'services' && (
                   <>
-                    <ModelSource title="Agent 模型" claude={value.agentClaude} first="opus" account={claude} onClaude={(m) => set('agentClaude', m)}
-                      note="用于转录和对话，需要 OpenAI 兼容的接口，并支持工具调用和图片输入。"
-                      claudeNote="转录和对话都交给这台电脑上登录的 Claude Code，额度算在你自己的订阅里。"
+                    <ModelSource title="Agent 模型" does="转录和对话" source={value.agentCodex ? 'codex' : value.agentClaude ? 'claude' : 'custom'} model={value.agentCodex || value.agentClaude} first="opus" claude={claude} codex={codex}
+                      custom="用于转录和对话，需要 OpenAI 兼容的接口，并支持工具调用和图片输入。"
+                      onPick={(from, m) => setValue({ ...value, agentClaude: from === 'claude' ? m : '', agentCodex: from === 'codex' ? m : '' })}
                       test={<ModelTest kind="agent" value={value} />}>
                       <Row label="接口地址">{text('agentBaseUrl', 'https://api.deepseek.com/v1')}</Row>
                       <Row label="模型">{text('agentModel', '例如 gpt-6.2-sol')}</Row>
                       <Row label="API Key" htmlFor="agentKey">{secret('agentKey', 'agentKey')}</Row>
                     </ModelSource>
-                    <ModelSource title="翻译模型（可选）" claude={value.workerClaude} first="sonnet" account={claude} onClaude={(m) => set('workerClaude', m)}
-                      note="想用更快或更便宜的模型翻译时再填。留空的项沿用 Agent 模型。"
-                      claudeNote="翻译、命名和归档都交给 Claude Code。额度剩不到 10% 时，每少 1% 提醒一次。"
+                    <ModelSource title="翻译模型（可选）" does="翻译、命名和归档" reminds source={value.workerCodex ? 'codex' : value.workerClaude ? 'claude' : 'custom'} model={value.workerCodex || value.workerClaude} first="sonnet" claude={claude} codex={codex}
+                      custom="想用更快或更便宜的模型翻译时再填。留空的项沿用 Agent 模型。"
+                      onPick={(from, m) => setValue({ ...value, workerClaude: from === 'claude' ? m : '', workerCodex: from === 'codex' ? m : '' })}
                       test={<ModelTest kind="worker" value={value} />}>
-                      <Row label="接口地址">{text('baseUrl', (!value.agentClaude && value.agentBaseUrl) || '沿用 Agent 模型')}</Row>
-                      <Row label="模型">{text('model', (!value.agentClaude && value.agentModel) || '沿用 Agent 模型')}</Row>
+                      <Row label="接口地址">{text('baseUrl', (!local && value.agentBaseUrl) || '沿用 Agent 模型')}</Row>
+                      <Row label="模型">{text('model', (!local && value.agentModel) || '沿用 Agent 模型')}</Row>
                       <Row label="API Key" htmlFor="apiKey" hint="换了接口地址时，记得填对应的密钥。">{secret('apiKey', 'apiKey', '沿用 Agent 模型')}</Row>
                     </ModelSource>
                     <p className="text-muted-foreground px-1 text-xs">密钥保存在本机用户目录（仅你可读），不会写入文档，也不会出现在日志里。</p>

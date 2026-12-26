@@ -34,7 +34,7 @@ import { DEFAULT_GOAL, DEFAULT_RULES, SCRIBE_SYSTEM, scribePrompt } from './prom
 type Emit = (event: ScribeEvent) => void
 /** hosts：用户放行过的网站，只对这一篇有效 */
 /** 开始时用的模型，做到底都是它。只记名字和地址，密钥仍从设置里取 */
-type Engine = { claude: string } | { baseUrl: string; model: string }
+type Engine = { claude: string } | { codex: string } | { baseUrl: string; model: string }
 interface Saved { view: ScribeView; parts: ChatReplyPart[]; hosts: string[]; engine?: Engine }
 interface Doc extends Saved {
   controller?: AbortController
@@ -82,7 +82,7 @@ const save = async (id: string, doc: Doc) => {
 }
 const saveSoon = (id: string, doc: Doc) => { doc.timer ??= setTimeout(() => void save(id, doc).catch(() => {}), 2000) }
 
-const engineOf = (s: Settings): Engine => (s.agentClaude ? { claude: s.agentClaude } : { baseUrl: s.agentBaseUrl, model: s.agentModel })
+const engineOf = (s: Settings): Engine => (s.agentCodex ? { codex: s.agentCodex } : s.agentClaude ? { claude: s.agentClaude } : { baseUrl: s.agentBaseUrl, model: s.agentModel })
 /** 以前开始的没记下来：从当时显示的名字认 */
 const oldEngine = (using: string, s: Settings): Engine => {
   const claude = /^Claude Code（(\w+)）$/.exec(using)?.[1].toLowerCase()
@@ -90,9 +90,10 @@ const oldEngine = (using: string, s: Settings): Engine => {
 }
 /** 把设置里的 Agent 模型换成这一篇开始时用的那个；翻译模型没单独填的，跟着它走 */
 function lock(s: Settings, engine: Engine): Settings {
-  if ('claude' in engine) return { ...s, agentClaude: engine.claude }
+  if ('claude' in engine) return { ...s, agentClaude: engine.claude, agentCodex: '' }
+  if ('codex' in engine) return { ...s, agentClaude: '', agentCodex: engine.codex }
   if (engine.baseUrl !== s.agentBaseUrl) throw new Error(`这篇是用 ${engine.model} 开始的，它的接口地址已经不在设置里了。把地址改回来再继续，或者重新开始`)
-  return { ...s, agentClaude: '', agentModel: engine.model }
+  return { ...s, agentClaude: '', agentCodex: '', agentModel: engine.model }
 }
 
 const chosen = (s: Settings) => { const conf = agentOf(s); return conf.model ? modelName(conf) : undefined }

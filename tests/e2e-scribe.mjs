@@ -1,4 +1,4 @@
-// 端到端：转录。ENGINE=claude 时由（假的）Claude Code 来做，走的每一步都要和接口模型一样；中途改了设置也不换。
+// 端到端：转录。ENGINE=claude、codex 时由（假的）Claude Code、Codex 来做，走的每一步都要和接口模型一样；中途改了设置也不换。
 // 定目标 → Agent 看页、裁图、写稿 → 要联网时在页面上点头 → 暂停、重开窗口后续做 → 交稿。沙箱是真的，模型是假的。
 import assert from 'node:assert/strict'
 import { createServer } from 'node:http'
@@ -7,7 +7,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { launch } from './launch.mjs'
 
-const CLAUDE = process.env.ENGINE === 'claude'
+const CODEX = process.env.ENGINE === 'codex'
+const CLAUDE = process.env.ENGINE === 'claude' || CODEX // 由本机的程序来做
 const asked = []
 const wrong = [] // 找错了模型的请求
 let hold = null // 停在这一步，等测试放行
@@ -46,12 +47,12 @@ const server = createServer(async (req, res) => {
   res.end(chunk({}, step.calls.length ? 'tool_calls' : 'stop') + 'data: [DONE]\n\n')
 })
 await new Promise((r) => server.listen(0, '127.0.0.1', r))
-const data = mkdtempSync(join(tmpdir(), CLAUDE ? 'yi-scribe-claude-' : 'yi-scribe-'))
+const data = mkdtempSync(join(tmpdir(), CLAUDE ? `yi-scribe-${process.env.ENGINE}-` : 'yi-scribe-'))
 mkdirSync(join(data, 'lib'))
 writeFileSync(join(data, '.env'), `LIBRARY_DIR="${join(data, 'lib')}"\n`)
 const url = `http://127.0.0.1:${server.address().port}/v1`
-const env = { YI_REVIEW: '', AGENT_API_KEY: 'fake-secret-key', AGENT_MODEL: 'mock', AGENT_BASE_URL: url, LLM_BASE_URL: '', LLM_MODEL: '', LLM_API_KEY: '', YI_CLAUDE_BIN: join(import.meta.dirname, 'fixtures/fake-claude.mjs'), FAKE_CLAUDE_URL: url.replace('/v1', '/local'), AGENT_CLAUDE_CODE: CLAUDE ? 'opus' : '' }
-const NAME = CLAUDE ? 'Claude Code（Opus）' : 'mock'
+const env = { YI_REVIEW: '', AGENT_API_KEY: 'fake-secret-key', AGENT_MODEL: 'mock', AGENT_BASE_URL: url, LLM_BASE_URL: '', LLM_MODEL: '', LLM_API_KEY: '', YI_CLAUDE_BIN: join(import.meta.dirname, 'fixtures/fake-claude.mjs'), FAKE_CLAUDE_URL: url.replace('/v1', '/local'), YI_CODEX_BIN: join(import.meta.dirname, 'fixtures/fake-codex.mjs'), FAKE_CODEX_URL: url.replace('/v1', '/local'), AGENT_CLAUDE_CODE: CLAUDE && !CODEX ? 'opus' : '', AGENT_CODEX: CODEX ? 'gpt-small' : '' }
+const NAME = CODEX ? 'Codex（gpt-small）' : CLAUDE ? 'Claude Code（Opus）' : 'mock'
 let app = await launch(data, env)
 let page = await app.firstWindow()
 const errors = []
@@ -149,7 +150,7 @@ try {
   hold = null; release()
   await app.close()
   // 设置换成了另一种模型：这一篇仍用开始时的做完
-  app = await launch(data, { ...env, AGENT_CLAUDE_CODE: CLAUDE ? '' : 'opus' })
+  app = await launch(data, { ...env, AGENT_CLAUDE_CODE: CLAUDE ? '' : 'opus', AGENT_CODEX: '' })
   page = await app.firstWindow(); await ready()
   const id = readdirSync(join(data, 'lib')).find((n) => n.includes('probe'))
   await page.locator(`[data-doc="${id}"]`).click()

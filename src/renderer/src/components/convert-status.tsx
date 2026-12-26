@@ -4,7 +4,7 @@ import type { ConvertEvent, DocRecord, ClaudeLimit } from '@shared/types'
 import { AgentLine, ReviewSteps, reviewHeadline, Step, type StepState } from '@/components/review-steps'
 import { LiveDraft } from '@/components/live-draft'
 import { Button } from '@/components/ui/button'
-import { leftOf, useClaude, whenOf } from '@/lib/claude'
+import { leftOf, useLeft, whenOf } from '@/lib/claude'
 import { cn } from '@/lib/utils'
 
 /** 已经跑了多久。不报还剩多久：每一页要不要改、改几次，事先不知道。 */
@@ -15,23 +15,23 @@ function Elapsed({ since }: { since: number }) {
   return <span className="text-muted-foreground shrink-0 text-xs tabular-nums">{minutes < 1 ? '刚开始' : minutes < 60 ? `已用 ${minutes} 分钟` : `已用 ${Math.floor(minutes / 60)} 小时 ${minutes % 60} 分`}</span>
 }
 
-/** Claude Code 各项额度还剩多少 */
+/** Claude Code、Codex 各项额度还剩多少 */
 export const Left = ({ limits }: { limits?: ClaudeLimit[] }) => !!limits?.length && (
   <div data-left="" title={limits.map((l) => `${l.name}额度剩 ${leftOf(l)}%${l.resets ? `，${whenOf(l.resets)} 恢复` : ''}`).join('\n')} className="flex gap-3">
     {limits.map((l) => <span key={l.name} className={cn(leftOf(l) < 10 && 'text-destructive')}>{l.name}剩 {leftOf(l)}%</span>)}
   </div>
 )
 
-/** 靠右两行：上面是模型和用时，下面是 Claude Code 还剩多少额度。用接口模型时只有上面一行 */
+/** 靠右两行：上面是模型和用时，下面是 Claude Code、Codex 还剩多少额度。没有额度的只有上面一行 */
 function Using({ name = '', since }: { name?: string; since: number }) {
-  const { status } = useClaude(name.startsWith('Claude Code'))
+  const limits = useLeft(name)
   return (
     <div className="text-muted-foreground grid shrink-0 justify-items-end gap-y-1 text-xs leading-5 tabular-nums">
       <div className="flex items-center gap-3">
         {name && <span className="max-w-56 truncate" data-using="" title="正在用的模型">{name}</span>}
         <Elapsed since={since} />
       </div>
-      <Left limits={status?.limits} />
+      <Left limits={limits} />
     </div>
   )
 }

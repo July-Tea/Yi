@@ -5,8 +5,9 @@ import { createInterface } from 'node:readline'
 const argv = process.argv.slice(2)
 const after = (name) => { const i = argv.indexOf(name); return i < 0 ? '' : argv[i + 1] }
 const say = (o) => process.stdout.write(JSON.stringify(o) + '\n')
-const { FAKE_CLAUDE_URL: url, FAKE_CLAUDE_LOG: log, FAKE_CLAUDE_SIGNED: signed = '1' } = process.env
+const { FAKE_CLAUDE_URL: url, FAKE_CLAUDE_LOG: log, FAKE_CLAUDE_SIGNED: signed = '1', FAKE_CLAUDE_OWN: own } = process.env
 if (argv[0] === '--version') { console.log('9.9.9 (Claude Code)'); process.exit() }
+if (argv[0] === 'auth' && own) { console.log(JSON.stringify({ loggedIn: true, authMethod: 'oauth_token' })); process.exit() }
 if (argv[0] === 'auth') { console.log(JSON.stringify({ loggedIn: signed === '1', email: 'someone@example.com', subscriptionType: 'pro' })); process.exit(signed === '1' ? 0 : 1) }
 if (argv.at(-1) === '/usage') { console.error('Error: Input must be provided'); process.exit(1) } // 真的会被 --tools 吞掉
 if (argv[1] === '/usage') {
@@ -27,10 +28,11 @@ const step = async () => {
     say({ type: 'rate_limit_event', rate_limit_info: { status: 'rejected', unifiedWindows: { five_hour: { utilization: 1, resetsAt: Date.now() / 1000 + 3600 } } } })
     return say({ type: 'result', subtype: 'success', is_error: true, result: 'limit reached' })
   }
+  if (answer.refuse) { say({ type: 'assistant', error: answer.refuse }); return say({ type: 'result', subtype: 'success', is_error: true, result: answer.text }) }
   if (answer.die) process.exit(3)
   const id = `msg_${process.pid}_${++n}`
   const event = (e) => say({ type: 'stream_event', event: e })
-  say({ type: 'rate_limit_event', rate_limit_info: { status: 'allowed', unifiedWindows: { five_hour: { utilization: answer.used ?? 0.1, resetsAt: Date.now() / 1000 + 3600 } } } })
+  if (!own) say({ type: 'rate_limit_event', rate_limit_info: { status: 'allowed', unifiedWindows: { five_hour: { utilization: answer.used ?? 0.1, resetsAt: Date.now() / 1000 + 3600 } } } })
   event({ type: 'message_start', message: { id, model: 'fake', usage: { input_tokens: 1, output_tokens: 1 } } })
   const calls = (answer.calls ?? []).map((c, i) => ({ ...c, id: `toolu_${process.pid}_${n}_${i}` }))
   if (answer.text) {

@@ -10,7 +10,7 @@ import { tmpdir } from 'node:os'
 import { extname, join } from 'node:path'
 import { pairChanges, paragraphDiff, rebase } from '@shared/diff'
 import type { Mark } from '@shared/marks'
-import type { Capture, ChatEvent, ChatMode, ChatRequest, ChatResult, LearnResult, MarkEvent, Preference, StoredChatMessage } from '@shared/types'
+import type { Capture, ChatEvent, ChatMode, ChatRequest, ChatResult, LearnResult, MarkEvent, Preference, QuickRequest, StoredChatMessage } from '@shared/types'
 import { configured } from '../llm'
 import { logger } from '../log'
 import { atomicWrite, docPath, libraryDir } from '../library'
@@ -26,13 +26,14 @@ import { captureFrom, dropUnused } from '../capture'
 import { PageFinder } from '../figures'
 import { captureTools, describeMarks, studyTools } from './study-tools'
 import { dropStore } from './durable'
-import { ASK_SYSTEM, CHAT_SYSTEM, LEARN_SYSTEM, OTHER, REPLY_SYSTEM, chatStore, createChatAgent, learnPrompt, resumeNote, runTurn, type ChatAgent } from './chat-core'
+import { ASK_SYSTEM, CHAT_SYSTEM, LEARN_SYSTEM, NOTE_SYSTEM, OTHER, QUICK_SYSTEM, REPLY_SYSTEM, chatStore, createChatAgent, learnPrompt, resumeNote, runTurn, type ChatAgent } from './chat-core'
 import { runAgent } from './run'
 import { pageTools, type PageSource } from './review'
 import { imageTools } from './image-tools'
 import { MIME, VIEWABLE, applyImage, assetFile, listImages, undoImage } from '../images'
 import { imageEngine } from '../image-engine'
 import { digest, routeWorkflow, runWorkflow, STOP, type WorkflowMode } from './workflow'
+import { quickPrompt } from '@shared/quick'
 import { grow, type LiveRun } from '@shared/live'
 import { parseCommand, plainWords, type PauseReason, type WorkView } from '@shared/work'
 
@@ -265,7 +266,7 @@ async function execute(id: string, req: ChatRequest, deps: ChatDeps, controller:
     }
     const prefs = editing ? preferenceSection(await listPreferences()) : ''
     // 用户在设置里改过偏好：告诉 Agent 最新的
-    const note = (session.resume ?? (editing ? await asideWork(id) : '')) + (prefs !== session.prefs ? `（用户当前启用的偏好已更新：${prefs.trim() || '没有偏好'}）\n\n` : '')
+    const note = (session.resume ?? (editing ? await asideWork(id) : resumeNote(req.carried ?? []))) + (prefs !== session.prefs ? `（用户当前启用的偏好已更新：${prefs.trim() || '没有偏好'}）\n\n` : '')
     session.resume = undefined
     session.prefs = prefs
     const folder = await docPath(id)
@@ -506,9 +507,9 @@ const thread = (mark: Mark, all: Mark[]) => {
   return `用户划中的原话：\n\"\"\"\n${mark.quote}\n\"\"\"\n（前文：…${mark.prefix} ；后文：${mark.suffix}…）\n\n评论：\n${mark.comments.map((c) => `${c.by === 'me' ? '用户' : '你'}：${c.text}`).join('\n')}${near.length ? `\n\n附近的其他批注，供参考：\n${describeMarks(near)}` : ''}\n\n请回复最后一条评论。`
 }
 
-/** 只看稿子和原页，答完把回复接在评论后面；每次都是新的一问，不占用右边的对话。 */
-export async function reply(id: string, markId: string, text: string, deps: ChatDeps, translated?: string): Promise<void> {
-  const key = id + '/' + markId
+/** 只看稿子和原页的一问一答：每次都是新的，不占用右边的对话。停下了返回空的。 */
+async function aside(id: string, name: string, what: string, deps: ChatDeps, draft: { text: string; translated?: string }, prepare: () => Promise<{ system: string; message: string }>): Promise<string> {
+  const key = id + '/' + name
   if (replies.has(key)) throw new Error('正在回复，请稍等')
   const controller = new AbortController()
   replies.set(key, controller)
@@ -518,27 +519,24 @@ export async function reply(id: string, markId: string, text: string, deps: Chat
   try {
     const conf = agentOf(await getSettings())
     if (!configured(conf)) throw new Error('请先在设置中配置 Agent 模型')
-    const all = await listMarks(id)
-    const mark = all.find((m) => m.id === markId)
-    if (!mark) throw new Error('这条批注已经不在了')
+    const { system, message } = await prepare()
     dir = await mkdtemp(join(tmpdir(), 'yi-reply-'))
     const hasPdf = await stat(await docPath(id, '00_original.pdf')).then(() => true, () => false)
-    const chat = createChatAgent(conf, dir, '', hasPdf ? pageTools(pages.source, new Map()) : [], REPLY_SYSTEM)
+    const chat = createChatAgent(conf, dir, '', hasPdf ? pageTools(pages.source, new Map()) : [], system)
+    const say = (delta: string) => deps.emitMark({ id, type: 'reply', mark: name, delta })
     let wrote = false
+    const restart = () => { if (wrote) say(''); wrote = false } // 空的一段：前面说的作废，界面清掉重来
     const r = await runTurn(chat, {
-      req: { text, translated, message: thread(mark, all) }, signal: controller.signal,
-      onStep: () => { if (wrote) deps.emitMark({ id, type: 'reply', mark: markId, delta: '' }); wrote = false }, // 空的一段：前面是调用工具前的铺垫，界面清掉重来
-      onText: (delta) => { wrote = true; deps.emitMark({ id, type: 'reply', mark: markId, delta }) }
+      req: { ...draft, message }, signal: controller.signal,
+      onStep: restart, onRetract: restart,
+      onText: (delta) => { wrote = true; say(delta) }
     })
     if (r.stopped && r.stopped !== '已停止') throw new Error(r.stopped)
-    log.info(`评论回复 ${Math.round(performance.now() - t)}ms：${r.turns} 轮${r.stopped ? '，已停止' : ''}`)
-    if (!r.reply || r.stopped) return
-    const op = { type: 'comment' as const, id: markId, comment: { id: randomUUID(), by: 'ai' as const, text: r.reply, at: new Date().toISOString() } }
-    await changeMarks(id, op)
-    deps.emitMark({ id, type: 'marks', op })
+    log.info(`${what} ${Math.round(performance.now() - t)}ms：${r.turns} 轮${r.stopped ? '，已停止' : ''}`)
+    return r.stopped ? '' : r.reply
   } catch (e) {
-    if (controller.signal.aborted) return
-    log.warn('评论回复出错')
+    if (controller.signal.aborted) return ''
+    log.warn(`${what}出错`)
     throw new Error(reasonOf(e))
   } finally {
     replies.delete(key)
@@ -547,6 +545,26 @@ export async function reply(id: string, markId: string, text: string, deps: Chat
     if (dir) void rm(dir, { recursive: true, force: true }).catch(() => {})
   }
 }
+
+/** 答完把回复接在评论后面。 */
+export async function reply(id: string, markId: string, text: string, deps: ChatDeps, translated?: string): Promise<void> {
+  const said = await aside(id, markId, '评论回复', deps, { text, translated }, async () => {
+    const all = await listMarks(id)
+    const mark = all.find((m) => m.id === markId)
+    if (!mark) throw new Error('这条批注已经不在了')
+    return { system: REPLY_SYSTEM, message: thread(mark, all) }
+  })
+  if (!said) return
+  const op = { type: 'comment' as const, id: markId, comment: { id: randomUUID(), by: 'ai' as const, text: said, at: new Date().toISOString() } }
+  await changeMarks(id, op)
+  deps.emitMark({ id, type: 'marks', op })
+}
+
+/** 划一处就地问、代拟笔记：不落盘，留不留由用户定。 */
+export const quick = (id: string, req: QuickRequest, deps: ChatDeps): Promise<string> =>
+  aside(id, req.key, req.kind === 'ask' ? '就地问答' : '代拟笔记', deps, { text: req.text, translated: req.translated }, async () => ({
+    system: req.kind === 'ask' ? QUICK_SYSTEM : NOTE_SYSTEM, message: quickPrompt(req, req.kind === 'ask' ? '' : await readNotes(id))
+  }))
 
 /** 用户采纳了 Agent 的改动：这不算用户的手改，基线跟着变。 */
 export async function adopt(id: string, before: string, after: string) {

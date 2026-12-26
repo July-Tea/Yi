@@ -55,6 +55,47 @@ export function insertBlock(note: string, add: string, cursor?: number): { text:
   return { text: start + block + '\n' + (tail ? '\n' + tail + '\n' : ''), end: start.length + block.length }
 }
 
+export interface NoteSection { title: string; level: number; from: number; /** 这一节自己的内容到哪：下一个标题之前 */ end: number }
+/** 笔记里的各个标题；代码块里的 # 不算。 */
+export function noteSections(note: string): NoteSection[] {
+  const out: NoteSection[] = []
+  let fence = ''
+  let at = 0
+  for (const line of note.split('\n')) {
+    const mark = /^\s*(```|~~~)/.exec(line)?.[1]
+    if (mark) fence = fence ? (mark === fence ? '' : fence) : mark
+    const head = !fence && /^(#{1,6})\s+(.+?)\s*#*\s*$/.exec(line)
+    if (head) {
+      if (out.length) out.at(-1)!.end = at
+      out.push({ title: head[2].replace(/[*_`]/g, ''), level: head[1].length, from: at, end: note.length })
+    }
+    at += line.length + 1
+  }
+  return out
+}
+/** 放在某一节的末尾。笔记可能刚改过：按标题找，重名的取原来第几个，没了就放笔记末尾。 */
+export function insertUnder(note: string, add: string, title: string, nth = 0): { text: string; end: number } {
+  const same = noteSections(note).filter((s) => s.title === title)
+  const hit = same[nth] ?? same.at(-1)
+  if (!hit) return insertBlock(note, add)
+  const start = note.slice(0, hit.end).trimEnd() + '\n\n'
+  const tail = note.slice(hit.end).trim()
+  return { text: start + add.trim() + '\n' + (tail ? '\n' + tail + '\n' : ''), end: start.length + add.trim().length }
+}
+/** 该放在哪一节：附近的原文以前记在哪，就接在哪；没有就不猜。pos 是在文中的位置（0–1）。 */
+export function sectionNear(note: string, marks: { id: string; pos: number }[], pos: number): number {
+  const at = new Map(marks.map((m) => [m.id, m.pos]))
+  let best = -1
+  let far = Infinity
+  noteSections(note).forEach((s, i) => {
+    for (const m of note.slice(s.from, s.end).matchAll(/#mark-([^)\s]+)/g)) {
+      const d = Math.abs((at.get(m[1]) ?? Infinity) - pos)
+      if (d < far) { far = d; best = i }
+    }
+  })
+  return best
+}
+
 const CURSOR = '⟦光标⟧'
 const OPEN = '⟦选中⟧'
 const CLOSE = '⟦/选中⟧'
@@ -139,3 +180,7 @@ export function noteEditOf(args: { text?: unknown; find?: unknown; after?: unkno
 /** 笔记里指回原文的链接：`[原文](#mark-<批注 id>)`，在别的软件里只是个普通锚点。 */
 export const markLink = (id: string) => `#mark-${id}`
 export const quoteNote = (quote: string, id: string) => `> ${quote.trim().replace(/\s*\n\s*/g, ' ')} [原文](${markLink(id)})`
+/** 自己的话在前，原文跟在后面；没写就只有原文。 */
+export const noteWith = (mine: string, quote: string, id: string) => (mine.trim() ? mine.trim() + '\n\n' : '') + quoteNote(quote, id)
+/** 就地问过的，整理成笔记 */
+export const noteOfTurns = (turns: { q: string; a: string }[], quote: string, id: string) => [quoteNote(quote, id), ...turns.map((t) => `**${t.q.trim().replace(/\s*\n\s*/g, ' ')}**\n\n${t.a.trim()}`)].join('\n\n')

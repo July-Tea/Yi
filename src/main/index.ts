@@ -4,7 +4,7 @@ import { readFile, readdir } from 'node:fs/promises'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import type { ScribeEvent } from '@shared/scribe'
-import type { ModelCheck, ChatEvent, ChatMode, ChatRequest, ConvertEvent, ExportKind, LibraryState, MarkEvent, MarkerEvent, Settings, StoredChatMessage, TranslateEvent } from '@shared/types'
+import type { ModelCheck, ChatEvent, ChatMode, ChatRequest, ConvertEvent, ExportKind, LastPage, LibraryState, MarkEvent, MarkerEvent, QuickRequest, Settings, StoredChatMessage, TranslateEvent } from '@shared/types'
 import * as convert from './convert'
 import * as translator from './translator'
 import { changeMarks, listMarks, noteVersions, readNotes, writeNotes } from './marks'
@@ -15,7 +15,9 @@ import type { LibraryQuery } from '@shared/library-search'
 import { defaultName, exportAll, exportText, exportTo } from './export'
 import { absolutePaths } from '@shared/export'
 import { atomicWrite, createFolder, docPath, importMarkdownFile, libraryDir, listDocs, moveDoc, moveFolder, removeFolder, renameDoc, renameFolder, trashDoc } from './library'
-import { claudeStatus, onUsage } from './claude/cli'
+import { claudeStatus } from './claude/cli'
+import { codexStatus } from './codex/server'
+import { onUsage } from './quota'
 import { appVersion, getSettings, markerHome, setSettings } from './settings'
 import { cancelInstall, installMarker, killAll as killMarker, markerStatus, uninstallMarker } from './marker'
 import { logPath, logger, ms, summarize } from './log'
@@ -38,10 +40,15 @@ let mainWindow: BrowserWindow | null = null
 const hidden = !app.isPackaged && !!process.env.YI_E2E_HIDDEN
 if (hidden) app.setActivationPolicy?.('accessory')
 
+/** 关窗口时看着的那一页、窗口的位置。只在内存里：退出应用后从头开始 */
+let lastPage: LastPage | null = null
+let lastBounds: Electron.Rectangle | null = null
+
 function createWindow() {
   const win = new BrowserWindow({
     width: 1280,
     height: 820,
+    ...lastBounds,
     minWidth: 900,
     minHeight: 600,
     // 页面画出来之前窗口就是正确的底色，不闪白
@@ -49,8 +56,9 @@ function createWindow() {
     titleBarStyle: 'hiddenInset',
     trafficLightPosition: { x: 16, y: 16 },
     ...(hidden ? { show: false, opacity: 0 } : {}),
-    webPreferences: { preload: join(__dirname, '../preload/index.js'), sandbox: true, contextIsolation: true }
+    webPreferences: { preload: join(__dirname, '../preload/index.js'), sandbox: true, contextIsolation: true, additionalArguments: lastPage ? [`--yi-page=${encodeURIComponent(JSON.stringify(lastPage))}`] : [] }
   })
+  win.on('close', () => { lastBounds = win.getNormalBounds() })
   mainWindow = win
   if (hidden) {
     win.setIgnoreMouseEvents(true)
@@ -177,6 +185,7 @@ function registerIpc() {
   handle('translate:saveRow', (_e, id: string, file: string, i: number, text: string) =>
     translator.saveRow(id, file, i, text)
   )
+  ipcMain.on('app:page', (e, page: LastPage | null) => { if (e.sender === mainWindow?.webContents) lastPage = page })
   handle('app:info', async () => ({
     name: 'Yi',
     version: await appVersion(),
@@ -207,6 +216,7 @@ function registerIpc() {
   handle('marks:list', (_e, id: string) => listMarks(id))
   handle('marks:change', async (_e, id: string, op: MarkOp) => { await changeMarks(id, op) })
   handle('marks:ask', async (_e, id: string, mark: string, text: string, translated?: string) => (await loadChat()).reply(id, mark, text, chatDeps, translated))
+  handle('marks:quick', async (_e, id: string, req: QuickRequest) => (await loadChat()).quick(id, req, chatDeps))
   handle('marks:stop', (_e, id: string, mark: string) => chat?.stopReply(id, mark))
   handle('notes:read', (_e, id: string) => readNotes(id))
   handle('notes:write', (_e, id: string, text: string, fresh?: boolean) => writeNotes(id, text, !!fresh))
@@ -225,6 +235,7 @@ function registerIpc() {
   handle('settings:busy', async () => convert.activeCount() + translator.translatingCount() + (scribe?.activeCount() ?? 0))
   onUsage((usage) => BrowserWindow.getAllWindows().forEach((w) => w.webContents.send('claude:usage', usage)))
   handle('settings:claude', (_e, force?: boolean) => claudeStatus(force))
+  handle('settings:codex', (_e, force?: boolean) => codexStatus(force))
   // 要用到 Agent 那一套，点了测试才载入
   handle('settings:test', async (_e, run: string, value: Settings, check: ModelCheck) => (await import('./model-test')).testModel(run, value, check))
   handle('settings:stopTest', async (_e, run: string) => (await import('./model-test')).stopModelTest(run))

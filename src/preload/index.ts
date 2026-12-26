@@ -4,6 +4,10 @@ import type { ChatEvent, ConvertEvent, MarkEvent, MarkerEvent, TranslateEvent, Y
 
 const invoke = (channel: string, ...args: unknown[]) => ipcRenderer.invoke(channel, ...args)
 
+/** 上次关窗口时看着的那一页，由主进程在建窗口时带进来 */
+const pageArg = process.argv.find((a) => a.startsWith('--yi-page='))
+const lastPage = pageArg ? JSON.parse(decodeURIComponent(pageArg.slice('--yi-page='.length))) : null
+
 const api: YiApi = {
   locationOcr: {
     status: (options) => invoke('locationOcr:status', options),
@@ -14,6 +18,8 @@ const api: YiApi = {
   },
   app: {
     info: () => invoke('app:info'),
+    lastPage,
+    keepPage: (page) => ipcRenderer.send('app:page', page),
     reveal: (what) => invoke('app:reveal', what),
     onSmartZoom: (listener) => {
       const handler = () => listener()
@@ -50,6 +56,7 @@ const api: YiApi = {
     change: (id, op) => invoke('marks:change', id, op),
     ask: (id, mark, text, translated) => invoke('marks:ask', id, mark, text, translated),
     stop: (id, mark) => invoke('marks:stop', id, mark),
+    quick: (id, req) => invoke('marks:quick', id, req),
     onEvent: (listener) => {
       const handler = (_: unknown, event: MarkEvent) => listener(event)
       ipcRenderer.on('marks:event', handler)
@@ -78,6 +85,7 @@ const api: YiApi = {
     set: (v) => invoke('settings:set', v),
     busy: () => invoke('settings:busy'),
     claude: (force) => invoke('settings:claude', force),
+    codex: (force) => invoke('settings:codex', force),
     onClaudeUsage: (listener) => {
       const handler = (_: unknown, usage: ClaudeUsage) => listener(usage)
       ipcRenderer.on('claude:usage', handler)
