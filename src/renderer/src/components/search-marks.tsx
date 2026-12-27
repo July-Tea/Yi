@@ -2,6 +2,7 @@
 import { useEffect, type RefObject } from 'react'
 import { matcher, searchable, type LibraryQuery } from '@shared/library-search'
 import { domHits, scrollToRange } from '@/components/find-bar'
+import { cardOfRange, offerHits, topOf } from '@/lib/scroll-marks'
 
 const ALL = 'yi-search'
 const NOW = 'yi-search-now'
@@ -16,14 +17,18 @@ export function SearchMarks({ root, query, landing }: { root: RefObject<HTMLElem
     const find = matcher(query)
     let timer = 0
     let now: Range[] = []
+    let picked = -1 // 从滚动条上点过去的那一处
+    let unmark = () => {}
     const paint = () => {
       const ranges = domHits(el, find).map((h) => h.range!)
       const targets = landing ? [...el.querySelectorAll<HTMLElement>('[data-place]')].flatMap((s) => landing.locate(s) ?? []) : []
-      now = targets.flatMap((t) => ranges.find((r) => t.contains(r.startContainer)) ?? [])
+      now = ranges[picked] ? [ranges[picked]] : targets.flatMap((t) => ranges.find((r) => t.contains(r.startContainer)) ?? [])
       CSS.highlights.set(ALL, new Highlight(...ranges))
       const current = new Highlight(...now)
       current.priority = 1
       CSS.highlights.set(NOW, current)
+      unmark()
+      unmark = offerHits(ranges.map((r, i) => ({ inside: r.startContainer, now: now.includes(r), top: () => topOf(r), card: () => cardOfRange(r), pick: () => { picked = i; paint() } })))
     }
     const observer = new MutationObserver(() => { window.clearTimeout(timer); timer = window.setTimeout(paint, 120) })
     observer.observe(el, { childList: true, subtree: true, characterData: true })
@@ -41,6 +46,7 @@ export function SearchMarks({ root, query, landing }: { root: RefObject<HTMLElem
       hands()
       inputs.forEach((name) => window.removeEventListener(name, hands, true))
       observer.disconnect()
+      unmark()
       CSS.highlights.delete(ALL)
       CSS.highlights.delete(NOW)
     }

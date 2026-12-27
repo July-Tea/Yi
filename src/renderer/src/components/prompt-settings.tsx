@@ -55,7 +55,7 @@ export function PromptSettings() {
           </label>
           <Button type="button" size="icon-sm" variant="ghost" aria-label="新建提示词" title="新建提示词" onClick={add}><Plus /></Button>
         </div>
-        <div ref={rows} className="min-h-0 flex-1 overflow-auto px-2 pb-2">
+        <div data-lane="" ref={rows} className="min-h-0 flex-1 overflow-auto px-2 pb-2">
           {shown.map((p) => {
             const on = p === now
             return (

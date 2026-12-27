@@ -18,6 +18,7 @@ import { NoteChanges, useWriting } from '@/components/note-receipt'
 import { chosen, oldProposal, ProposalCard, type Proposal } from '@/components/proposal-card'
 import { assetUrl, bumpAssets } from '@/lib/asset-version'
 import { Button } from '@/components/ui/button'
+import { cardOfTurn, offerLandmarks } from '@/lib/scroll-marks'
 import { cn } from '@/lib/utils'
 import { errorText } from '@/lib/marks'
 import type { NoteView } from '@shared/notes'
@@ -459,6 +460,11 @@ export function ChatPanel({ mode, docId, file, text, translated, hasPdf, onLink,
     size.observe(scroller.current!)
     return () => size.disconnect()
   }, [])
+  // 滚动条上标出每一轮
+  useEffect(() => offerLandmarks(() => {
+    const all = [...(content.current?.querySelectorAll<HTMLElement>('[data-turn]') ?? [])]
+    return all.length < 2 ? [] : all.map((turn) => ({ inside: turn, top: () => turn.getBoundingClientRect().top, card: () => cardOfTurn(turn) }))
+  }), [])
   const onScroll = () => {
     const el = scroller.current
     if (!el) return

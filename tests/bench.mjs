@@ -160,10 +160,12 @@ for (let run = 0; run < RUNS; run++) {
   const lag = await app.evaluate(async () => { let worst = 0, sum = 0, last = performance.now(); const end = last + 2000; while (last < end) { await new Promise((r) => setTimeout(r, 4)); const now = performance.now(); const over = now - last - 6; if (over > 10) { sum += over; worst = Math.max(worst, over) } last = now } return { worst, sum } })
   note('启动后主进程被占：最长', lag.worst); note('启动后主进程被占：合计', lag.sum)
 
-  if (on('编辑') || on('切换') || on('文档')) {
+  if (on('编辑') || on('切换') || on('预览') || on('文档')) {
     await page.evaluate(() => localStorage.setItem('yi.mode', 'edit'))
     await act('打开长文档（编辑）', 'big', openDoc, () => document.querySelectorAll('[data-src]').length > 5 && /Item1 /.test(document.querySelector('[data-place]')?.textContent ?? ''))
     await page.waitForTimeout(1500)
+  }
+  if (on('编辑')) {
     const heap = await cdp.send('Performance.getMetrics'); note('编辑页 DOM 节点', heap.metrics.find((m) => m.name === 'Nodes').value)
     await frames('滚动（编辑）', { find: scroller, px: 160, n: 180 }, scrollThrough)
     await frames('快速滚动（编辑）', { find: scroller, px: 2400, n: 60 }, scrollThrough)
@@ -204,6 +206,10 @@ for (let run = 0; run < RUNS; run++) {
     await page.waitForTimeout(800)
     await act('再切到预览', '预览', clickTab, () => document.querySelectorAll('.reading-column .reading [data-line]').length > 20)
     await page.waitForTimeout(500)
+  }
+  if (on('预览')) {
+    await act('打开预览', '预览', clickTab, () => document.querySelectorAll('.reading-column .reading [data-line]').length > 20)
+    await page.waitForTimeout(800)
     await page.evaluate((f) => { (0, eval)('(' + f + ')')().scrollTop = 0 }, scroller)
     await frames('滚动（预览）', { find: scroller, px: 160, n: 180 }, scrollThrough)
     await frames('快速滚动（预览）', { find: scroller, px: 2400, n: 60 }, scrollThrough)

@@ -155,7 +155,7 @@ await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSi
 await wait(300)
 await toc.locator('[data-no-scrollbar]').evaluate((el) => { el.style.maxHeight = '60px'; el.dispatchEvent(new PointerEvent('pointerover', { bubbles: true })); el.scrollTop = 20 })
 await wait(300)
-assert.equal(await page.locator('.yi-scrollbar[data-axis="y"]:visible').count(), 0, '目录浮层不应有滚动条')
+assert.equal(await toc.locator('[data-no-scrollbar]').evaluate((el) => { const r = el.getBoundingClientRect(); return [...document.querySelectorAll('.yi-scrollbar:not([hidden])')].filter((z) => { const b = z.getBoundingClientRect(); return b.left < r.right && b.right > r.left && b.top < r.bottom && b.bottom > r.top }).length }), 0, '目录浮层不应有滚动条')
 await toc.locator('[data-no-scrollbar]').evaluate((el) => { el.style.maxHeight = ''; el.scrollTop = 0 })
 await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1280, 820))
 await wait(300)

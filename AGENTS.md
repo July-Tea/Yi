@@ -109,6 +109,13 @@
   - 工具是 `make_widget`、`read_widget`、`edit_widget`，只给「研究」；内容、标题和文件名不进日志。导出时和图片一起带走。改这里跑 `widget` 端到端。
 - 设置没保存就要关（Esc、⌘W、叉、点外面、取消、关窗口、退出）都先问（`settings-leave.tsx`）。关窗口和退出由主进程拦（`app:hold`），先问完再停别的事，不要用 `beforeunload`。改这里跑 `settings-leave` 端到端。
 - 会整段换掉文字的操作（重新翻译、采纳改动、复核），动手前先用 `src/shared/covered.ts` 算出划在上面的批注和手动改过的译文，经 `confirmCover` 问一声；新加这类操作时也要接上。
+- 滚动条全由 `components/scrollbars.tsx` 画，原生的关掉（高对比度时换回原生）。滚动一律交给浏览器，不要用 transform 模拟，也不加滚动库：
+  - 条在 body 上单独一层，不占宽度；所有看得见的滚动区共用一个循环，停稳就停。认滚动区靠 `AREAS`，新的写法不在里面就加进去；不要条的加 `data-no-scrollbar`。
+  - 显不显示跟系统设置走（`takesRoom` 量）：「始终」一直在，「滚动时」平时藏着。滑块最长四成、最短 32px。
+  - 边上 16px 归点击区：字和按钮离右边不到 16px 的列表加 `data-lane`，滚得起来时自动让出来。垫在输入框下面的那层要跟着让（`data-fill`）。
+  - 宽表、长公式的横条停在视口底下，滚到表尾就落到表的下面，不压最后一行；指针到了表上先露一下。
+  - 轨道上标什么由各处交给 `lib/scroll-marks.ts`：查找命中（`offerHits`）、标题和各轮对话（`offerLandmarks`）、长列表的分组（`offerGroup`）。位置用到才量，屏外没排版的段落用 `topOf` 估，不要直接量里面的字。
+  - 测试里系统设置由 `launch.mjs` 定，`YI_BARS=Always` 按「始终」跑。改这里跑 `scrollbars`、`reading`、`search` 端到端和性能基准。
 - 目录在正文左侧（短横线、浮层、固定栏都是），评论卡片在右侧。原文页的目录在右半边稿子的左侧，不压 PDF，也不让 PDF 变宽窄。笔记页用同一个 `Outline`，有标题才出现，固定与否单独记。
 - 合并单元格写在 Markdown 表格下一行的注释里（`<!-- table: header=2 merge=A1:A2 lines=grid -->`，`lines` 还可以是 `cols`，表头粗体写 `head=bold`，正文里的分组横线写 `rules=5,9-11`，格式见 `src/shared/table-layout.ts`），表格本身保持原生管道表。改动表格的代码要让注释跟着走。
 - 题注和附注（`src/shared/captions.ts`）：文字是普通段落，下一行写 `<!-- caption -->` 或 `<!-- note -->`，对齐写在里面（`align=center`、`right`，靠左不写），由模型照原页定，不加设置、程序也不量。没写明的（旧稿的 `>` 引用、普通段落）按开头的编号认，只换显示、不改稿子；认错了写 `<!-- caption: off -->`。判断一段是不是题注只用 `captionOf`，不要再另写正则；显示在 `lib/captions.ts`，要在 `remarkColumns` 收走并排标记之前做。题注归上面还是下面的图表，预览、拖动、悬停都只用 `sidesOf`（按段取用 `sidesIn`）。译文的注释跟着原文走（`copyCaption`），改对齐不用重译。
@@ -140,7 +147,7 @@
 
 ## 性能
 
-- 基准脚本 `tests/bench.mjs`（先 build）：自造 1500 段、300 页、120 张图的长文，量冷启动、切页、切文档、打字、滚动和动画。改了渲染、滚动、切换相关的代码要前后各跑一次；`OUT=` 存结果，`BASE=` 对比，`PROFILE=名字` 看剖析（用 `YI_PROFILE=1` 构建能看到函数名）。
+- 基准脚本 `tests/bench.mjs`（先 build；本机会收掉活过 30 秒的 Electron，按场景名分开跑：`编辑`、`切换`、`预览`、`动画`、`文档`）：自造 1500 段、300 页、120 张图的长文，量冷启动、切页、切文档、打字、滚动和动画。改了渲染、滚动、切换相关的代码要前后各跑一次；`OUT=` 存结果，`BASE=` 对比，`PROFILE=名字` 看剖析（用 `YI_PROFILE=1` 构建能看到函数名）。
 - 外层容器上不要写 `:has()` 去找后代：长文有十几万个节点，页面上每插入一个元素都会把整棵树找一遍。
 - 长文里按段取元素用 `place.ts` 的 `rowsOf`，不要对整个正文 `querySelectorAll`；键盘监听先看按键，再查弹窗。
 - 编辑页、翻译页的段落用 `use-kept.ts` 沿用没变的元素：依赖写全，回调从 ref 里取最新的。屏外段落不排版，别去量里面的字（先用 `checkVisibility({ contentVisibilityAuto: true })` 判断）。
