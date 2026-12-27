@@ -41,7 +41,7 @@ function Receipt({ docId, list, onFlip }: { docId: string; list: Wrote[]; onFlip
         </span>
         <ChevronRight aria-hidden className={cn('text-muted-foreground mt-1 size-3.5 shrink-0 motion-safe:transition-transform', open && 'rotate-90')} />
       </button>
-      {open && !last.layout && said && <div data-lane="" className={cn('max-h-96 overflow-auto overscroll-contain pr-3 pb-1.5 pl-[2.375rem]', !last.text.trim() && 'yi-diff-del')}><Answer docId={docId}>{withoutHeads(said, [last.under, last.within])}</Answer></div>}
+      {open && !last.layout && said && <div className={cn('max-h-96 overflow-auto overscroll-contain pr-3 pb-1.5 pl-[2.375rem]', !last.text.trim() && 'yi-diff-del')}><Answer docId={docId}>{withoutHeads(said, [last.under, last.within])}</Answer></div>}
       {open && (
         <div className="flex pr-2 pb-2 pl-[1.875rem]">
           <Button size="xs" variant="ghost" onClick={() => void showWrote(docId, last.patch)}>在笔记里看</Button>

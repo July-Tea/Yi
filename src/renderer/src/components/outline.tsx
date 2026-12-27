@@ -220,7 +220,7 @@ export function Outline({ root, mode, source, label = '目录', onMove }: { /** 
   if (pinned)
     return (
       <nav data-toc="" aria-label={label} className="bg-background w-60 max-w-[40%] shrink-0 border-r select-none">
-        <div ref={list} data-lane="" className="relative h-full overflow-auto p-2">
+        <div ref={list} className="relative h-full overflow-auto p-2">
           {entries}
         </div>
       </nav>
@@ -249,7 +249,7 @@ export function Outline({ root, mode, source, label = '目录', onMove }: { /** 
             // 滚动放在里层：滚动条上下让开圆角
             className="bg-popover pointer-events-auto absolute left-1 flex max-h-[70%] w-72 max-w-[calc(100cqw-1rem)] flex-col rounded-xl border py-1.5 shadow-lg"
           >
-            <div ref={list} data-no-scrollbar="" className="relative flex min-h-0 flex-col overflow-auto overscroll-contain px-1.5">{entries}</div>
+            <div ref={list} className="relative flex min-h-0 flex-col overflow-auto overscroll-contain px-1.5">{entries}</div>
           </motion.div>
         )}
       </AnimatePresence>

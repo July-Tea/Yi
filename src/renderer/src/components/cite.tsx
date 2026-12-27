@@ -173,7 +173,7 @@ export function CiteCard({ docId, view = NO_VIEW, scroller, disabled = false, fl
   const body = (
     <div ref={card} role="dialog" aria-label="原文出处" data-cite-card="" className={cn(float ? 'fixed z-50' : 'absolute z-20', 'bg-popover flex flex-col overflow-hidden rounded-xl border shadow-lg select-none')} onMouseEnter={stay} onMouseLeave={leave} onMouseDown={(e) => e.preventDefault()}>
       {info.where && <p className="text-muted-foreground shrink-0 truncate px-3.5 pt-2.5 text-xs">{info.where}</p>}
-      <div data-lane="" className="yi-cite-text min-h-0 flex-1 overflow-auto overscroll-contain px-3.5 py-1.5" lang={/[\u3400-\u9fff]/.test(info.quote) ? 'zh-CN' : 'en'}>
+      <div className="yi-cite-text min-h-0 flex-1 overflow-auto overscroll-contain px-3.5 py-1.5" lang={/[\u3400-\u9fff]/.test(info.quote) ? 'zh-CN' : 'en'}>
         {list ? list.map((s, i) => (
           <span key={i}>
             {i > 0 && (s.para !== list[i - 1].para ? <br /> : ' ')}

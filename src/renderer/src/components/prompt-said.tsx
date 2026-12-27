@@ -27,7 +27,7 @@ export function PromptSaid({ name, text, end }: { name: string; text: string; /*
       <button ref={row} type="button" data-prompt-said="" aria-expanded={open} className={cn('flex w-full min-w-0 items-center gap-1.5 text-left text-sm leading-[1.375rem]', end && 'justify-end')} onClick={toggle}>
         <span className="min-w-0 truncate">{name}</span><ChevronRight aria-hidden className={cn('text-muted-foreground size-3 shrink-0', open && 'rotate-90')} />
       </button>
-      {open && <div data-lane="" className="text-muted-foreground max-h-48 overflow-auto text-[.8125rem] leading-5 break-words whitespace-pre-wrap select-text">{text}</div>}
+      {open && <div className="text-muted-foreground max-h-48 overflow-auto text-[.8125rem] leading-5 break-words whitespace-pre-wrap select-text">{text}</div>}
     </>
   )
 }

@@ -42,7 +42,7 @@ export function SlashMenu({ id, items, active, inline, onHover, onPick, onNew, o
   const keep = (e: React.MouseEvent) => e.preventDefault()
   return (
     <div data-slash-menu="" className={cn('flex min-h-0 flex-col', inline ? 'border-b' : 'bg-popover text-popover-foreground motion-safe:animate-in motion-safe:fade-in-0 motion-safe:slide-in-from-bottom-1 absolute inset-x-0 bottom-full z-20 mb-2 overflow-hidden rounded-xl border shadow-lg duration-150')}>
-      <ul data-lane="" ref={list} id={id} role="listbox" aria-label="命令" className={cn('min-h-0 overflow-auto overscroll-contain', items.length > 0 && 'p-1', inline ? 'max-h-56' : 'max-h-80')}>
+      <ul ref={list} id={id} role="listbox" aria-label="命令" className={cn('min-h-0 overflow-auto overscroll-contain', items.length > 0 && 'p-1', inline ? 'max-h-56' : 'max-h-80')}>
         {items.map((item, index) => {
           const on = index === active
           const row = { id: `${id}-${index}`, role: 'option', 'aria-selected': on, onMouseMove: () => { if (!on) onHover(index) }, onMouseDown: (e: React.MouseEvent) => { e.preventDefault(); if (!e.button) onPick(item, false) } }

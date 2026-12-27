@@ -32,7 +32,7 @@ export function PromptForm({ start, inline, onDone }: { start: Partial<Prompt>; 
         if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); onDone() }
         else if (e.key === 'Enter' && (e.metaKey || e.target === name.current)) { e.preventDefault(); e.stopPropagation(); save() }
       }}>
-      <div data-lane="" className="min-h-0 overflow-auto px-3.5 pt-3">
+      <div className="min-h-0 overflow-auto px-3.5 pt-3">
         <input ref={name} aria-label="名字" placeholder="名字" value={p.name} onChange={(e) => set({ name: e.target.value })} className="placeholder:text-muted-foreground/70 w-full bg-transparent text-[.9375rem] leading-6 font-semibold outline-none" />
         <div className="mt-1 flex"><FillArea fill aria-label="内容" placeholder="内容" value={p.text} onChange={(e) => set({ text: e.target.value })} className={cn(PROMPT_TEXT, 'max-h-56 min-h-20 pb-3 text-[.9375rem]')} /></div>
       </div>

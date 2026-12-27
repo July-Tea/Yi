@@ -12,7 +12,6 @@ import { Markdown, readingLang } from '@/components/markdown'
 import { Button } from '@/components/ui/button'
 import { domText, toRange } from '@/lib/dom-text'
 import { restoreNotes } from '@/lib/notes'
-import { offerGroup } from '@/lib/scroll-marks'
 import { cn } from '@/lib/utils'
 
 interface Entry { v: NoteVersion; steps: Step[]; line: string; added: number; removed: number; first: boolean }
@@ -58,14 +57,6 @@ export function NoteHistory({ docId, now, onClose }: { docId: string; /** 现在
   }, [docId, now])
   const entry = entries?.[Math.min(at, entries.length - 1)]
 
-  useEffect(() => {
-    const box = list.current
-    if (!box) return
-    return offerGroup(box, () => {
-      const days = [...box.querySelectorAll('[data-day]')]
-      return (days.filter((d) => d.getBoundingClientRect().top <= box.getBoundingClientRect().top + 8).at(-1) ?? days[0])?.textContent ?? ''
-    })
-  }, [])
   useEffect(() => { list.current?.querySelector<HTMLElement>('[aria-current]')?.focus({ preventScroll: true }) }, [!!entries])
   const pick = (i: number) => {
     setAt(i)
@@ -124,13 +115,13 @@ export function NoteHistory({ docId, now, onClose }: { docId: string; /** 现在
         <Button size="icon" variant="ghost" className="size-7" aria-label="回到笔记" onClick={onClose}><X className="size-3.5" /></Button>
       </div>
       <div className="flex min-h-0 flex-1 flex-col @3xl:flex-row">
-        <div ref={list} data-lane="" className="max-h-[38%] shrink-0 overflow-auto overscroll-contain border-b p-1.5 @3xl:max-h-none @3xl:w-72 @3xl:border-r @3xl:border-b-0">
+        <div ref={list} className="max-h-[38%] shrink-0 overflow-auto overscroll-contain border-b p-1.5 @3xl:max-h-none @3xl:w-72 @3xl:border-r @3xl:border-b-0">
           {entries?.map((e, i) => {
             const label = dayOf(e.v.at)
             const head = label !== day && (day = label)
             return (
               <div key={i}>
-                {head && <p data-day="" className={cn('text-muted-foreground px-2.5 pb-1 text-xs select-none', i ? 'pt-3' : 'pt-1')}>{head}</p>}
+                {head && <p className={cn('text-muted-foreground px-2.5 pb-1 text-xs select-none', i ? 'pt-3' : 'pt-1')}>{head}</p>}
                 <button type="button" data-version="" aria-current={i === at ? 'true' : undefined} onClick={() => pick(i)}
                   className={cn('grid w-full grid-cols-[2.6rem_minmax(0,1fr)_auto] items-baseline gap-x-2 rounded-md px-2.5 py-1.5 text-left', i === at ? 'bg-accent' : 'hover:bg-accent/60')}>
                   <span className="text-muted-foreground text-xs tabular-nums">{clock(e.v.at)}</span>

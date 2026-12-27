@@ -25,7 +25,6 @@ import {
 import {
   DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuTrigger
 } from '@/components/ui/dropdown-menu'
-import { offerGroup } from '@/lib/scroll-marks'
 import { cn } from '@/lib/utils'
 
 interface Props {
@@ -399,26 +398,6 @@ export function AppSidebar(input: Props) {
   const anchor = useRef<string | null>(null)
   const list = useRef<HTMLDivElement>(null)
   const line = useRef<HTMLDivElement>(null)
-  // 拖滚动条时报出眼前是哪一组：手动排序按文件夹，其余按排序的那一项
-  const grouped = useRef<(row: Element) => string>(() => '')
-  grouped.current = (row) => {
-    const doc = docs.find((d) => d.id === (row as HTMLElement).dataset.doc)
-    const folder = folders.find((f) => f.id === ((row as HTMLElement).dataset.folder ?? doc?.folder))
-    if (sort === 'manual' || !doc) return folder?.name ?? (folders.length ? '未分类' : '')
-    if (sort === 'title') return doc.title.trim().slice(0, 1).toUpperCase()
-    if (sort === 'year') return String(doc.paper?.year ?? '年份不详')
-    const at = new Date(doc.updated)
-    return at.getFullYear() === new Date().getFullYear() ? `${at.getMonth() + 1}月` : `${at.getFullYear()}年${at.getMonth() + 1}月`
-  }
-  useEffect(() => {
-    const box = list.current?.closest('[data-sidebar="content"]')
-    if (!box) return
-    return offerGroup(box, () => {
-      const top = box.getBoundingClientRect().top + 4
-      const row = [...box.querySelectorAll('[data-doc], [data-folder]')].find((el) => el.getBoundingClientRect().bottom > top)
-      return row ? grouped.current(row) : ''
-    })
-  }, [])
   // 已删掉的文档不再算选中
   const selected = selection.filter((id) => props.docs.some((d) => d.id === id))
   const clearSelection = () => setSelection([])

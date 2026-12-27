@@ -165,7 +165,7 @@ function Popup({ hit, docId, onEnter, onLeave }: { hit: Hit; docId: string; onEn
       className={cn('bg-popover text-popover-foreground fixed z-50 flex max-h-[50vh] max-w-[calc(100vw-1rem)] flex-col rounded-xl border shadow-lg', /^(?![nrw])/.test(hit.key) ? 'w-[38rem]' : 'w-[26rem]')}
       style={place ?? { left: 0, top: 0, visibility: 'hidden' }}
     >
-      <div data-lane="" className="min-h-0 overflow-auto px-3.5 py-3" data-card-body="">
+      <div className="min-h-0 overflow-auto px-3.5 py-3" data-card-body="">
         <Markdown docId={docId}>{hit.card.markdown}</Markdown>
       </div>
     </motion.div>

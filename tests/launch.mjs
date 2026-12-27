@@ -5,6 +5,5 @@ import { join } from 'node:path'
 
 const flags = ['--disable-backgrounding-occluded-windows', '--disable-renderer-backgrounding', '--disable-background-timer-throttling']
 
-// 滚动条照系统设置走：默认按「滚动时」测，YI_BARS=Always 按「始终」测，不看这台机器怎么设的
 export const launch = (data, env = {}) =>
-  _electron.launch({ args: ['.', `--user-data-dir=${data}`, ...flags, '-AppleShowScrollBars', env.YI_BARS ?? 'WhenScrolling'], env: { YI_REVIEW: '1', ...process.env, YI_LOG_DIR: join(data, 'logs'), ...(process.env.YI_E2E_SHOW ? {} : { YI_E2E_HIDDEN: '1' }), ...env } })
+  _electron.launch({ args: ['.', `--user-data-dir=${data}`, ...flags], env: { YI_REVIEW: '1', ...process.env, YI_LOG_DIR: join(data, 'logs'), ...(process.env.YI_E2E_SHOW ? {} : { YI_E2E_HIDDEN: '1' }), ...env } })

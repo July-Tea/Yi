@@ -48,7 +48,7 @@ export function WorkBar({ view, onPause, onResume, onEnd }: { view: WorkView; on
           </button>
           <div className={cn('grid motion-safe:transition-[grid-template-rows] motion-safe:duration-200', open ? 'grid-rows-[1fr]' : 'grid-rows-[0fr]')}>
             <div className="min-h-0 overflow-hidden" inert={!open}>
-              <ol data-lane="" className="max-h-52 overflow-auto overscroll-contain px-3 pb-2" aria-label="步骤">
+              <ol className="max-h-52 overflow-auto overscroll-contain px-3 pb-2" aria-label="步骤">
                 {view.steps.map((item) => {
                   const Mark = ICONS[item.status]
                   const over = item.status === 'done' || item.status === 'skipped'

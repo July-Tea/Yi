@@ -3,7 +3,6 @@ import { createRoot } from 'react-dom/client'
 import { ErrorBoundary } from 'react-error-boundary'
 import { MotionConfig } from 'motion/react'
 import { ThemeProvider } from 'next-themes'
-import { Scrollbars } from '@/components/scrollbars'
 import { TooltipProvider } from '@/components/ui/tooltip'
 import { Button } from '@/components/ui/button'
 import { Toaster } from '@/components/ui/sonner'
@@ -31,7 +30,6 @@ createRoot(document.getElementById('root')!).render(
             )}
           >
             <App />
-            <Scrollbars />
           </ErrorBoundary>
           <Toaster position="bottom-right" offset={{ bottom: 72, right: 16 }} /* 让开面板最底下的发送框 */ />
         </TooltipProvider>

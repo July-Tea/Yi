@@ -44,6 +44,19 @@ try {
   await size(1500); await wait(300)
   const back = await columns(); for (const c of ['side', 'note', 'chat']) assert(Math.abs(back[c].width - wide[c].width) <= 2, '拉宽后恢复 ' + JSON.stringify([wide, back]))
 
+  // 不显示滚动条：刚滚完、指到边上都没有东西冒出来，从边缘内侧 3px 就能拖宽度
+  for (const [id, column, side] of [['sidebar-resize', 'side', 1], ['note-resize', 'note', -1], ['agent-resize', 'chat', -1]]) {
+    const before = await columns(), edge = await page.locator('#' + id).boundingBox()
+    await page.mouse.move(before.doc.left + 200, 400); await page.mouse.wheel(0, 160); await wait(80)
+    await page.mouse.move(edge.x - 3, 420); await wait(120)
+    assert.equal(await page.evaluate(() => document.querySelectorAll('[class*="scrollbar"]:not([data-slot])').length), 0, '指到边上不出现滚动条')
+    if (id === 'note-resize') await page.screenshot({ path: join(shots, 'edge.png') })
+    await page.mouse.down(); await page.mouse.move(edge.x - 3 - side * 30, 420, { steps: 5 }); await page.mouse.up(); await wait(150)
+    const after = await columns()
+    assert(Math.abs(after[column].width - before[column].width) > 15, `${id} 拖得动：` + JSON.stringify([before, after]))
+  }
+  await page.locator('[data-place="line"]').evaluate((el) => { el.scrollTop = 0 }); await wait(200)
+
   // 划词条：记笔记、问 AI、评论
   await page.evaluate(() => { const p = document.querySelectorAll('.reading-column .reading > p')[1]; const r = document.createRange(); r.selectNodeContents(p); getSelection().removeAllRanges(); getSelection().addRange(r) })
   await page.getByRole('toolbar', { name: '批注' }).waitFor()

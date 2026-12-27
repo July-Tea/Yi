@@ -59,7 +59,7 @@ export function AskCard({ docId, item, docked, draftNow, onQuote, onClose, onNot
   return (
     <div role="dialog" aria-label="问 AI" data-ask="" className={cn(CARD, docked ? 'max-h-[min(30rem,70vh)] shadow-md' : 'max-h-(--room) shadow-lg')} style={docked ? undefined : { width: 'min(28rem, var(--wide))' }}>
       {last && (
-        <div data-lane="" ref={list} className="min-h-0 flex-1 overflow-auto overscroll-contain px-3.5 pt-3 pb-2" onScroll={(e) => { const el = e.currentTarget; stuck.current = el.scrollHeight - el.scrollTop - el.clientHeight < 24 }}>
+        <div ref={list} className="min-h-0 flex-1 overflow-auto overscroll-contain px-3.5 pt-3 pb-2" onScroll={(e) => { const el = e.currentTarget; stuck.current = el.scrollHeight - el.scrollTop - el.clientHeight < 24 }}>
           <Button size="icon-xs" variant="ghost" className="text-muted-foreground sticky top-0 z-10 float-right -mt-1 -mr-1.5" aria-label="关掉" onClick={onClose}><X /></Button>
           <div className="grid gap-3" onClickCapture={jump}>
             {item.turns.map((t, i) => (
@@ -144,7 +144,7 @@ export function NoteSlip({ docId, anchor, onSave, onClose, onTyping }: { docId: 
   const top = Math.min(...sections.map((s) => s.level))
   return (
     <div role="dialog" aria-label="记笔记" data-slip="" className={cn(CARD, 'max-h-(--room) shadow-lg')} style={{ width: 'min(27rem, var(--wide))' }}>
-      <div data-lane="" className="min-h-0 flex-1 overflow-auto overscroll-contain px-3.5 pt-3 pb-2">
+      <div className="min-h-0 flex-1 overflow-auto overscroll-contain px-3.5 pt-3 pb-2">
         <textarea
           ref={box} rows={2} aria-label="你的理解" placeholder="写一句你的理解。空着就只存原文" value={text} onChange={(e) => write(e.target.value)}
           className="placeholder:text-muted-foreground field-sizing-content block w-full resize-none bg-transparent text-sm leading-relaxed outline-none"
