@@ -2,7 +2,8 @@
 import { useEffect, useRef, useState } from 'react'
 import { ArrowUp, Loader2, Pencil, Sparkles, Square, Trash2 } from 'lucide-react'
 import { COLORS, plainQuote, type Mark, type MarkColor } from '@shared/marks'
-import { Markdown } from '@/components/markdown'
+import { Answer } from '@/components/answer'
+import { CiteCard } from '@/components/cite'
 import { Button } from '@/components/ui/button'
 import { askReply, changeMark, newComment, timeText, useTyping, type Draft } from '@/lib/marks'
 import { cn } from '@/lib/utils'
@@ -128,10 +129,12 @@ export function Thread({ docId, mark, draft, onQuote, autoFocus, onDraft }: { do
     if (!link) return
     e.preventDefault()
     e.stopPropagation()
-    onQuote(link.textContent ?? '')
+    onQuote((link as HTMLAnchorElement).title || link.textContent || '')
   }
+  const box = useRef<HTMLDivElement>(null)
   return (
-    <div className="grid gap-2.5">
+    <div ref={box} className="grid gap-2.5">
+      <CiteCard float docId={docId} scroller={box} onGo={(_, quote) => onQuote(quote)} />
       {mark.comments.map((c) => (
         <div key={c.id} className="group/comment min-w-0" onClick={jump}>
           <div className="text-muted-foreground flex h-5 items-center gap-1.5 text-xs">
@@ -141,7 +144,7 @@ export function Thread({ docId, mark, draft, onQuote, autoFocus, onDraft }: { do
             <button type="button" aria-label="删除这条评论" className={cn(editing === c.id && 'ml-auto', ACTION)} onClick={(e) => { e.stopPropagation(); void changeMark(docId, { type: 'uncomment', id: mark.id, comment: c.id }); if (editing === c.id) edit(null) }}><Trash2 className="size-3.5" /></button>
           </div>
           {editing === c.id ? <EditComment value={c.text} onCancel={() => edit(null)} onSave={(value) => { void changeMark(docId, { type: 'comment', id: mark.id, comment: { ...c, text: value } }); edit(null) }} />
-            : c.by === 'ai' ? <Markdown docId={docId} sidebar>{c.text}</Markdown> : <p className="text-sm leading-relaxed break-words whitespace-pre-wrap select-text">{c.text}</p>}
+            : c.by === 'ai' ? <Answer docId={docId}>{c.text}</Answer> : <p className="text-sm leading-relaxed break-words whitespace-pre-wrap select-text">{c.text}</p>}
         </div>
       ))}
       {typing !== undefined && (
@@ -151,7 +154,7 @@ export function Thread({ docId, mark, draft, onQuote, autoFocus, onDraft }: { do
             <Loader2 className="text-muted-foreground size-3 animate-spin" />
             <button type="button" aria-label="停止回复" className="text-muted-foreground hover:text-foreground ml-auto" onClick={() => void window.yi.marks.stop(docId, mark.id)}><Square className="size-3" /></button>
           </div>
-          {typing && <Markdown docId={docId} sidebar>{typing}</Markdown>}
+          {typing && <Answer docId={docId} live>{typing}</Answer>}
         </div>
       )}
       {typing === undefined && last?.by === 'me' && (

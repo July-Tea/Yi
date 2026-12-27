@@ -1,4 +1,4 @@
-import type { ChatActivity, ChatEvent, ChatReplyPart, Capture, ImageEdit, Preference } from './types'
+import type { ChatActivity, ChatEvent, ChatReplyPart, Capture, ImageEdit, Preference, Wrote } from './types'
 
 /** 一条正在处理的回复里，随事件一点点长出来的部分。主进程和界面用同一套规则往里加 */
 export interface LiveReply {
@@ -6,7 +6,7 @@ export interface LiveReply {
   remembered?: { preference: Preference; removed?: boolean }[]
   images?: { edit: ImageEdit; restored?: boolean }[]
   captures?: Capture[]
-  wrote?: { what: 'note' | 'mark'; text: string; ref?: string }[]
+  wrote?: Wrote[]
 }
 /** 正在处理的这一轮：用户说的话和到目前为止的过程。窗口关掉再打开时补给界面 */
 export interface LiveRun { message: string; quote?: string; doing: string; reply: LiveReply }
@@ -35,7 +35,7 @@ export function grow<T extends LiveReply>(m: T, e: ChatEvent): T {
     case 'retract': return m.parts?.at(-1)?.type === 'text' ? { ...m, parts: m.parts.slice(0, -1) } : m
     case 'image': return { ...m, images: [...(m.images ?? []), { edit: e.edit }] }
     case 'capture': return { ...m, captures: [...(m.captures ?? []), e.capture] }
-    case 'wrote': return { ...m, wrote: [...(m.wrote ?? []), { what: e.what, text: e.text, ref: e.ref }] }
+    case 'wrote': return { ...m, wrote: [...(m.wrote ?? []), { what: e.what, text: e.text, ref: e.ref, under: e.under, layout: e.layout, patch: e.patch }] }
     case 'remembered': return { ...m, remembered: [...(m.remembered ?? []), { preference: e.preference }] }
     default: return m
   }

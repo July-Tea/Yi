@@ -4,7 +4,7 @@ import { Annotation, EditorState } from '@codemirror/state'
 import { EditorView, keymap, placeholder } from '@codemirror/view'
 import { defaultKeymap, history, historyKeymap } from '@codemirror/commands'
 import { markdown, markdownLanguage } from '@codemirror/lang-markdown'
-import { livePreview, markFresh, setDraft } from '@/lib/note-live'
+import { flashNote, livePreview, markFresh, setDraft } from '@/lib/note-live'
 import { changed } from '@/lib/changed'
 import { imagesIn, insertImages, insertWidgets, takePaste, widgetsIn } from '@/lib/note-insert'
 import { indentItems } from '@shared/note-blocks'
@@ -69,7 +69,7 @@ export function NoteEditor({ docId, note, scroller, view: handle, onLink, onView
   const host = useRef<HTMLDivElement>(null)
   const latest = useRef({ onLink, onView, onSelect })
   latest.current = { onLink, onView, onSelect }
-  const seen = useRef({ ai: note.ai, reveal: note.reveal?.n })
+  const seen = useRef({ ai: note.ai, reveal: note.reveal && Date.now() - note.reveal.when > 5000 ? note.reveal.n : undefined /* 刚打开笔记就是为了看那一段 */ })
 
   useEffect(() => {
     let pressed = false
@@ -147,7 +147,9 @@ export function NoteEditor({ docId, note, scroller, view: handle, onLink, onView
     if (note.base === undefined) view.dispatch({ effects: markFresh.of(null) })
     if (note.reveal && note.reveal.n !== seen.current.reveal) {
       seen.current.reveal = note.reveal.n
-      view.dispatch({ effects: EditorView.scrollIntoView(Math.min(note.reveal.at, view.state.doc.length), { y: 'center' }) })
+      const [end, { at, to }] = [view.state.doc.length, note.reveal]
+      view.dispatch({ effects: [EditorView.scrollIntoView(Math.min(at, end), { y: 'center' }), ...(to === undefined ? [] : [flashNote.of({ from: Math.min(at, end), to: Math.min(to, end) })])] })
+      if (to !== undefined) window.setTimeout(() => { if (view.dom.isConnected) view.dispatch({ effects: flashNote.of(null) }) }, 2300)
     }
   }, [note.text, note.ai, note.base, note.reveal])
 

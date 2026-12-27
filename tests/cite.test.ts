@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { citeBlock, citeDoc, citeLink, citesIn, citesToText, citeSpot, findQuote, saidAll, sentencesOf, settleCites, sourceOf, wholeOf } from '@shared/cite'
+import { citeBlock, citeDoc, citeLink, citesIn, citesToText, citeSpot, findQuote, saidAll, sentencesOf, settleCites, sourceOf, wholeOf, withoutOpenCite } from '@shared/cite'
 import { haystack } from '@shared/marks'
 import { indexPages, pageOfText } from '../src/main/cite-pages'
 
@@ -90,4 +90,15 @@ it('页码：跨页算字多的，处处都有的不猜', () => {
   expect(pageOfText(on, 'epsilon zeta eta theta')).toBe(2)
   expect(pageOfText(on, 'running header words here')).toBeNull()
   expect(pageOfText(on, 'nothing like this at all')).toBeNull()
+})
+
+describe('正在往外写的回答', () => {
+  const full = '所以快得多。[Dot-product attention (see Fig. 2) is faster.](#quote)'
+  it('没收全的出处不显示，收全就显示', () => {
+    for (let i = '所以快得多。'.length + 1; i < full.length; i++) expect(withoutOpenCite(full.slice(0, i))).toBe('所以快得多。')
+    expect(withoutOpenCite(full)).toBe(full)
+    expect(withoutOpenCite('见图。[p.3](#quote "a (b')).toBe('见图。')
+    expect(withoutOpenCite('在[第 3 页](#pa')).toBe('在')
+  })
+  it('别的方括号照常', () => { for (const t of ['区间 [0, 1) 里', '\\[ x = 1', '![图](a.pn', '- [x] 做完', '引文 [1] 之后']) expect(withoutOpenCite(t)).toBe(t) })
 })

@@ -1,16 +1,20 @@
 // 并行跑全部端到端测试（先 build）。用法：node tests/run-e2e.mjs [名字片段…]，如 node tests/run-e2e.mjs reading chat
 // 临时文件跑完自动删，失败的留 3 天；要留着看截图设 YI_KEEP_TMP=1（见 tmp.mjs）。
-// 每份测试各有自己的数据目录和端口。系统剪贴板是共用的，所以用到它的项目都在 selection 的第 1 片里。
+// 每份测试各有自己的数据目录和端口。系统剪贴板是共用的，所以用到它的项目都在 selection-clip 几份里，这几份排着队跑（第四项相同的不同时跑）。
+// 每份尽量不超过 25 秒：要更快就切得更碎，不要让一份跑很久。
 import { spawn } from 'node:child_process'
 import { availableParallelism } from 'node:os'
 
-const SHARDS = 6
+const SHARDS = 22
+const CLIPS = 4
 const jobs = [
   ['e2e-1', 'tests/e2e.mjs', { PART: '1' }],
-  ...Array.from({ length: SHARDS }, (_, i) => [`selection-${i + 1}`, 'tests/e2e-selection.mjs', { SHARD: `${i + 1}/${SHARDS}` }]),
+  ...Array.from({ length: CLIPS }, (_, i) => [`selection-clip-${i + 1}`, 'tests/e2e-selection.mjs', { SHARD: `1/${SHARDS}`, CLIP: `${i + 1}/${CLIPS}` }, 'clipboard']),
+  ...Array.from({ length: SHARDS - 1 }, (_, i) => [`selection-${i + 2}`, 'tests/e2e-selection.mjs', { SHARD: `${i + 2}/${SHARDS}` }]),
   ['e2e-2', 'tests/e2e.mjs', { PART: '2' }],
   ...['1', '2', '3'].map((n) => [`reading-${n}`, 'tests/e2e-reading.mjs', { PART: n }]),
   ['chat', 'tests/e2e-chat.mjs'],
+  ...['1', '2'].map((n) => [`ask-${n}`, 'tests/e2e-ask.mjs', { PART: n }]),
   ['study', 'tests/e2e-study.mjs'],
   ['view', 'tests/e2e-view.mjs'],
   ['layout', 'tests/e2e-layout.mjs'],
@@ -25,7 +29,7 @@ const jobs = [
   ['abreast', 'tests/e2e-abreast.mjs'],
   ['tables', 'tests/e2e-tables.mjs'],
   ['clean', 'tests/e2e-clean.mjs'],
-  ['inline', 'tests/e2e-inline.mjs'],
+  ...['1', '2', '3'].map((n) => [`inline-${n}`, 'tests/e2e-inline.mjs', { PART: n }]),
   ['place', 'tests/e2e-place.mjs'],
   ['footnotes', 'tests/e2e-footnotes.mjs'],
   ['sidebar', 'tests/e2e-sidebar.mjs'],
@@ -53,7 +57,7 @@ const jobs = [
 const wanted = process.argv.slice(2)
 const queue = jobs.filter(([name]) => !wanted.length || wanted.some((w) => name.includes(w)))
 if (!queue.length) { console.error('没有匹配的测试：' + wanted.join(' ')); process.exit(1) }
-const parallel = Number(process.env.E2E_JOBS) || Math.max(2, Math.min(8, availableParallelism() - 2)) // 多数时间在等界面，不怎么吃 CPU
+const parallel = Number(process.env.E2E_JOBS) || Math.max(2, Math.min(10, availableParallelism() - 2)) // 多数时间在等界面，不怎么吃 CPU
 
 const run = ([name, file, env]) => new Promise((done) => {
   const t = performance.now()
@@ -70,8 +74,16 @@ const run = ([name, file, env]) => new Promise((done) => {
 
 const t0 = performance.now()
 let failed = 0
+const lanes = new Set() // 正占着的
 await Promise.all(Array.from({ length: parallel }, async () => {
-  for (let job; (job = queue.shift()); ) if (!(await run(job))) failed++
+  while (queue.length) {
+    const next = queue.findIndex(([, , , lane]) => !lane || !lanes.has(lane))
+    if (next < 0) { await new Promise((r) => setTimeout(r, 200)); continue }
+    const [job] = queue.splice(next, 1)
+    if (job[3]) lanes.add(job[3])
+    if (!(await run(job))) failed++
+    lanes.delete(job[3])
+  }
 }))
 console.log(`${failed ? `${failed} 份失败` : '全部通过'}，用时 ${((performance.now() - t0) / 1000).toFixed(1)}s`)
 process.exit(failed ? 1 : 0)

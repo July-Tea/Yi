@@ -128,3 +128,43 @@ export function middle(a: string, b: string) {
   while (end && (word(a, a.length - end) || word(b, b.length - end))) end--
   return { a: [from, a.length - end] as const, b: [from, b.length - end] as const }
 }
+
+export interface WordStep { kind: 'same' | 'del' | 'add'; text: string }
+/** 一段话里改了哪几个词，按先后列出来：英文按词、中文按字，公式和链接整个算一个。 */
+export function wordDiff(before: string, after: string): WordStep[] {
+  const cut = (s: string) => s.match(/\$[^$\n]+\$|!?\[[^\]\n]*\]\([^)\n]*\)|\p{Script=Han}|[\p{L}\p{N}]+(?:[-'’.][\p{L}\p{N}]+)*|\s+|[^]/gu) ?? []
+  const [a, b] = [cut(before), cut(after)]
+  let head = 0
+  while (head < a.length && head < b.length && a[head] === b[head]) head++
+  let tail = 0
+  while (tail < a.length - head && tail < b.length - head && a[a.length - 1 - tail] === b[b.length - 1 - tail]) tail++
+  const [x, y] = [a.slice(head, a.length - tail), b.slice(head, b.length - tail)]
+  const raw: WordStep[] = [{ kind: 'same', text: a.slice(0, head).join('') }]
+  if (x.length * y.length > 400_000) raw.push({ kind: 'del', text: x.join('') }, { kind: 'add', text: y.join('') })
+  else {
+    const w = y.length + 1
+    const len = new Uint16Array((x.length + 1) * w)
+    for (let i = x.length - 1; i >= 0; i--) for (let j = y.length - 1; j >= 0; j--) len[i * w + j] = x[i] === y[j] ? len[(i + 1) * w + j + 1] + 1 : Math.max(len[(i + 1) * w + j], len[i * w + j + 1])
+    let [i, j] = [0, 0]
+    while (i < x.length || j < y.length) {
+      if (i < x.length && j < y.length && x[i] === y[j]) { raw.push({ kind: 'same', text: x[i++] }); j++ }
+      else if (j >= y.length || (i < x.length && len[(i + 1) * w + j] >= len[i * w + j + 1])) raw.push({ kind: 'del', text: x[i++] })
+      else raw.push({ kind: 'add', text: y[j++] })
+    }
+  }
+  raw.push({ kind: 'same', text: a.slice(a.length - tail).join('') })
+  const steps: WordStep[] = []
+  for (const s of raw) { const last = steps.at(-1); if (!s.text) continue; if (last?.kind === s.kind) last.text += s.text; else steps.push({ ...s }) }
+  // 两处改动之间只隔着空格、标点的并成一处，不然碎得没法读；先划掉旧的，再写新的
+  const out: WordStep[] = []
+  let [gone, fresh] = ['', '']
+  const flush = () => { if (gone) out.push({ kind: 'del', text: gone }); if (fresh) out.push({ kind: 'add', text: fresh }); gone = fresh = '' }
+  steps.forEach((s, k) => {
+    if (s.kind === 'del') gone += s.text
+    else if (s.kind === 'add') fresh += s.text
+    else if ((gone || fresh) && k < steps.length - 1 && s.text.length < 3 && !/[\p{L}\p{N}]/u.test(s.text)) { gone += s.text; fresh += s.text }
+    else { flush(); out.push(s) }
+  })
+  flush()
+  return out
+}

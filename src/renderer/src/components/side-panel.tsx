@@ -33,7 +33,7 @@ export function SidePanel({ onMark, onNote, onSource, draftOf, ...chat }: Props)
         {tab === 'marks' ? <MarkActions docId={docId} /> : <NewChat key={tab + docId} docId={docId} mode={tab} />}
       </div>
       {tab === 'marks' ? <MarksPanel key={docId} docId={docId} draftOf={draftOf} onOpen={onMark} onNote={onNote} onQuote={onSource} />
-        : <ChatPanel key={tab + docId} mode={tab} {...chat} inputPlaceholder={tab === 'edit' ? chat.inputPlaceholder : undefined} />}
+        : <ChatPanel key={tab + docId} mode={tab} {...chat} />}
     </aside>
   )
 }

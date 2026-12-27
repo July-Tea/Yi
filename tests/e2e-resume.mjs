@@ -70,7 +70,7 @@ try {
   await bar.getByRole('button', { name: '继续目标' }).click()
   await until(() => asked.length === before + 1, '按了继续接着做')
   await panel().locator('[data-work-bar]').getByText('进行中').waitFor()
-  await panel().getByRole('button', { name: '停止' }).waitFor()
+  await bar.getByRole('button', { name: '暂停目标' }).waitFor()
   const sent = asked[before]
   const wanted = sent.flatMap((m) => (m.tool_calls ?? []).map((c) => c.id))
   assert.ok(wanted.length > 0, '之前做过的还记得')

@@ -31,6 +31,10 @@ const text = B.join('\n\n') + '\n'
 writeFileSync(join(folder, 'in.md'), text)
 writeFileSync(join(data, '.env'), 'LIBRARY_DIR=' + JSON.stringify(join(data, 'lib')) + '\n')
 
+// PART=1 衬线、2 无衬线放大、3 表格；不给就全跑。一份跑得太久会被系统收掉
+const part = process.env.PART
+const runs = (n) => !part || part === n
+
 const app = await launchApp(data)
 const page = await app.firstWindow()
 const errors = []
@@ -68,6 +72,7 @@ try {
     const body = rows[1].before.size
     for (const i of RAW) assert(rows[i].after.size >= body * 0.85, `源码字号应跟着正文：${rows[i].after.size}`)
   }
+  if (runs('1')) {
   await check('serif')
   await page.locator('.yi-inline [data-block="4"]').click({ position: { x: 14, y: 14 } })
   await page.waitForSelector('.yi-inline .cm-content')
@@ -82,6 +87,8 @@ try {
   assert.equal(tint.grey, 2)
   assert.equal(tint.italic, '*italic*')
   await page.keyboard.press('Escape')
+  }
+  if (runs('2')) {
   // 换字体、放大字号后同样一致
   await page.evaluate(() => localStorage.setItem('yi.reading', JSON.stringify({ font: 'sans', size: 20, leading: 'loose' })))
   await page.reload()
@@ -91,6 +98,8 @@ try {
   await check('sans')
   assert.equal(readFileSync(join(folder, 'in.md'), 'utf8'), text, '只是点进点出，内容一个字都不能变')
 
+  }
+  if (runs('3')) {
   // ── 表格：只编辑一格，表格保持原样 ──
   const MD = '| Name | Value | Formula |\n|---|--:|---|\n| first<br>line | 1 | $x^2$ |\n| **bold** | 22 |  |'
   const HTML = '<table>\n<tr><th colspan="2">Merged head</th></tr>\n<tr><td>left</td><td>right <b>b</b></td></tr>\n</table>'
@@ -178,6 +187,7 @@ try {
   assert((await page.locator('textarea[data-selection]').inputValue()).includes('Between tables.'))
   assert.equal(await editor.count(), 0)
   await press('Escape'); await saved(doc, '全程没有误改')
+  }
   assert.deepEqual(errors, [])
   console.log('原文页就地编辑通过', data)
 } catch (e) {

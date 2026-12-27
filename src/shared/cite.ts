@@ -244,3 +244,9 @@ export const citesToText = (note: string) => {
   }
   return out + note.slice(at)
 }
+
+/** 正在往外写的回答：末尾那条没收全的出处先不显示，免得原话闪一下又变成页码 */
+export function withoutOpenCite(text: string): string {
+  const m = /(?<![\\!])\[(?![\s\d.,−-]*[,，])((?:\\.|[^\[\]\\\n]){0,600})(?:\](?:\((?:#[\w-]*(?:[ \t]+(?:"(?:\\.|[^"\\\n])*"?)?)?)?)?)?$/.exec(text)
+  return m ? text.slice(0, m.index).replace(/[ \t]+$/, '') : text
+}

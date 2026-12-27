@@ -1,12 +1,14 @@
 /** 笔记页：和论文并排的一篇文档。你直接写，AI 也直接写在同一页上；底下一行说要它做什么。 */
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { ArrowUp, History, Loader2, Maximize2, Minimize2, Square, X } from 'lucide-react'
+import { History, Maximize2, Minimize2, X } from 'lucide-react'
 import { toast } from 'sonner'
 import { redo, undo } from '@codemirror/commands'
 import { EditorView } from '@codemirror/view'
-import { Markdown, readingLang } from '@/components/markdown'
+import { readingLang } from '@/components/markdown'
 import type { ArrangeActions } from '@/components/arrange-layer'
 import { NoteArrange } from '@/components/note-arrange'
+import { AskBox, Notice } from '@/components/ask-box'
+import { Answer } from '@/components/answer'
 import { CiteCard } from '@/components/cite'
 import { NoteEditor } from '@/components/note-editor'
 import { Button } from '@/components/ui/button'
@@ -61,6 +63,7 @@ export function NotePage({ docId, title, file, text, translated, full, onFull, o
   const [past, setPast] = useState(false)
   const [viewing, setViewing] = useState<{ src: string } | null>(null)
   const scroller = useRef<HTMLDivElement>(null)
+  const saidBox = useRef<HTMLDivElement>(null)
   const view = useRef<EditorView | null>(null)
   const input = useRef<HTMLTextAreaElement>(null)
   const latest = useRef({ ai: 0, reply: '' })
@@ -181,49 +184,31 @@ export function NotePage({ docId, title, file, text, translated, full, onFull, o
       </div>
       </div>
 
-      <div className="shrink-0 px-4 pb-4">
-        <div className="mx-auto max-w-[40rem]">
-          {note.base !== undefined && !busy && (
-            <div className="text-muted-foreground mb-1.5 flex h-7 items-center gap-1 pl-2.5 text-xs">
-              <span className="yi-note-fresh mr-auto rounded px-1.5 py-0.5">AI 改过的地方</span>
-              <Button size="xs" variant="ghost" onClick={() => undoAi(docId)}>撤销</Button>
-              <Button size="xs" variant="ghost" onClick={() => keepAi(docId)}>留下</Button>
+      {said && !busy && (
+        <div className="shrink-0 px-3">
+          <div role="status" className="bg-card mx-auto mb-1 flex max-w-[40rem] items-start gap-1 rounded-xl border py-2 pr-1.5 pl-3 shadow-xs">
+            <div ref={saidBox} className="max-h-56 min-w-0 flex-1 overflow-auto text-sm" onClickCapture={(e) => { const a = (e.target as Element).closest('a'); if (a?.getAttribute('href')?.startsWith('#')) { e.preventDefault(); e.stopPropagation(); onLink(a) } }}>
+              <Answer docId={docId} sidebar={false} className="yi-note yi-said max-w-none">{said}</Answer>
+              <CiteCard float docId={docId} scroller={saidBox} onGo={follow} />
             </div>
-          )}
-          {said && !busy && (
-            <div role="status" className="bg-card mb-2 flex items-start gap-1 rounded-xl border py-2 pr-1.5 pl-3.5 shadow-sm">
-              <div className="max-h-56 min-w-0 flex-1 overflow-auto text-sm" onClickCapture={(e) => { const a = (e.target as Element).closest('a'); if (a?.getAttribute('href')?.startsWith('#')) { e.preventDefault(); e.stopPropagation(); onLink(a) } }}>
-                <Markdown docId={docId} className="yi-note yi-said max-w-none">{said}</Markdown>
-              </div>
-              <Button size="icon-xs" variant="ghost" className="text-muted-foreground" aria-label="收起回答" onClick={() => setSaid(null)}><X /></Button>
-            </div>
-          )}
-          <form className="bg-card rounded-xl border p-1.5 shadow-sm" onSubmit={(e) => { e.preventDefault(); if (wish.trim()) void write(wish.trim(), quote ?? undefined) }}>
-            {quote && (
-              <div className="bg-muted/60 mb-1 flex items-start gap-1 rounded-md py-1 pr-1 pl-2.5 text-xs">
-                <span className="line-clamp-2 min-w-0 flex-1 break-words">{quote.text}</span>
-                <Button type="button" size="icon-xs" variant="ghost" className="size-5" aria-label="不带这一段" onClick={() => setQuote(null)}><X /></Button>
-              </div>
-            )}
-            {busy ? (
-              <div className="text-muted-foreground flex h-8 items-center gap-2 pr-0.5 pl-2 text-sm">
-                <Loader2 className="size-3.5 shrink-0 animate-spin" />
-                <span className="min-w-0 flex-1 truncate">{note.draft ? 'AI 正在写' : chat.doing || 'AI 正在看论文'}</span>
-                <Button type="button" size="icon-xs" variant="ghost" aria-label="停止" onClick={() => void window.yi.chat.cancel(docId, 'ask')}><Square /></Button>
-              </div>
-            ) : (
-              <div className="flex items-end gap-1">
-                <textarea
-                  ref={input} rows={1} value={wish} aria-label="让 AI 改笔记" placeholder={quote ? '这一段怎么改' : '让 AI 写、改，或者问它'} onChange={(e) => setWish(e.target.value)}
-                  onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); e.currentTarget.form!.requestSubmit() } }}
-                  className="placeholder:text-muted-foreground field-sizing-content max-h-40 min-h-8 min-w-0 flex-1 resize-none bg-transparent px-2 py-1.5 text-sm leading-5 outline-none"
-                />
-                <Button type="submit" size="icon-xs" className="mb-1 rounded-full" aria-label="发给 AI" disabled={!wish.trim() || chat.busy || text === null}><ArrowUp /></Button>
-              </div>
-            )}
-          </form>
+            <Button size="icon-xs" variant="ghost" className="text-muted-foreground" aria-label="收起回答" onClick={() => setSaid(null)}><X /></Button>
+          </div>
         </div>
-      </div>
+      )}
+      <AskBox
+        input={input} value={wish} onValue={setWish} onSend={() => { if (wish.trim() && !chat.busy && text !== null) void write(wish.trim(), quote ?? undefined) }}
+        sendable={!!wish.trim() && !chat.busy && text !== null} sendLabel="发给 AI" onStop={busy ? () => void window.yi.chat.cancel(docId, 'ask') : undefined}
+        quote={quote?.text} onUnquote={() => setQuote(null)} aria-label="让 AI 改笔记"
+      >
+        {busy ? <Notice><span role="status" className="agent-activity-shimmer min-w-0 truncate">{note.draft ? 'AI 正在写' : chat.doing || 'AI 正在看论文'}</span></Notice>
+          : note.base !== undefined && (
+            <Notice>
+              <span className="mr-auto"><span className="yi-note-fresh rounded px-1.5 py-0.5">AI 改过的地方</span></span>
+              <Button type="button" size="xs" variant="ghost" className="text-muted-foreground" onClick={() => undoAi(docId)}>撤销</Button>
+              <Button type="button" size="xs" variant="ghost" onClick={() => keepAi(docId)}>留下</Button>
+            </Notice>
+          )}
+      </AskBox>
     <Lightbox root={scroller} enabled={false} view={viewing} />
     </aside>
   )

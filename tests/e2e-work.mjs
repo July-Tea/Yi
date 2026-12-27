@@ -101,7 +101,8 @@ const reopen = async () => {
 }
 await reopen()
 await bar().getByText('进行中').waitFor()
-await panel().getByRole('button', { name: '停止' }).waitFor()
+await bar().getByRole('button', { name: '暂停目标' }).waitFor()
+assert.equal(await panel().getByRole('button', { name: '停止' }).count(), 0, '目标在做时只有一个停法')
 assert.equal(await panel().getByText('把错字都改对').count(), 2, '重开窗口后，说过的话还在')
 assert.equal(await panel().getByLabel('Agent 执行过程').count(), 1, '重开窗口后，看得到正在做的过程')
 await page.waitForTimeout(300)

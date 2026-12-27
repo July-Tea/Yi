@@ -227,3 +227,40 @@ export function mathBlocks(note: string): { from: number; to: number }[] {
 
 /** 贴进来的是单独一行图片路径：写成图片。 */
 export const imageLines = (text: string): string => text.replace(/^[ \t]*<?(assets\/[^\n<>()]+\.(?:png|jpe?g|webp|gif|bmp|svg))>?[ \t]*$/gim, (_all, path: string) => `![](${path.trim().replace(/ /g, '%20')})`)
+
+/** 笔记的一处改动，只记变了的几个字和前后文；之后别处又改过也找得回来 */
+export interface NotePatch { at: number; lead: string; was: string; now: string; tail: string }
+const NEARBY = 40
+export function patchOf(before: string, after: string): NotePatch {
+  const short = Math.min(before.length, after.length)
+  let at = 0
+  while (at < short && before[at] === after[at]) at++
+  let end = 0
+  while (end < short - at && before[before.length - 1 - end] === after[after.length - 1 - end]) end++
+  return { at, lead: after.slice(Math.max(0, at - NEARBY), at), was: before.slice(at, before.length - end), now: after.slice(at, after.length - end), tail: after.slice(after.length - end, after.length - end + NEARBY) }
+}
+/** 这处改动现在在笔记的哪里；undone 是撤销以后。那几个字又被改过、删掉了就是 null */
+export function findPatch(note: string, patch: NotePatch, undone = false): { from: number; to: number } | null {
+  const { at, lead, tail } = patch
+  const mine = undone ? patch.was : patch.now
+  // 后面又接着写了、前面改过一点：只对得上一边也算，两边都没有才放弃
+  for (const [a, b] of [[lead, tail], [lead, ''], ['', tail]]) {
+    if (!(a && b) && (a + mine + b).trim().length < 6 && note !== a + mine + b) continue // 剩下的太短，认错地方不如不认
+    const want = a + mine + b
+    let best = -1
+    for (let i = note.indexOf(want); i >= 0; i = want ? note.indexOf(want, i + 1) : -1) if (best < 0 || Math.abs(i + a.length - at) < Math.abs(best + a.length - at)) best = i
+    if (best >= 0) return { from: best + a.length, to: best + a.length + mine.length }
+  }
+  return null
+}
+/** 撤销这处改动，或者 undone 时恢复它 */
+export function flipPatch(note: string, patch: NotePatch, undone = false): string | null {
+  const spot = findPatch(note, patch, undone)
+  return spot && note.slice(0, spot.from) + (undone ? patch.now : patch.was) + note.slice(spot.to)
+}
+/** 改动落在哪个标题下面 */
+export function headingAt(note: string, patch: NotePatch): string | undefined {
+  const at = patch.at + /^\s*/.exec(patch.now)![0].length
+  const [here] = noteSections(note).filter((s) => s.from <= at).slice(-1)
+  return here && !(here.level === 1 && !note.slice(0, here.from).trim()) ? here.title : undefined // 开头的大标题是整份笔记的名字，说了等于没说
+}

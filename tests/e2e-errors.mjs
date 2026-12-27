@@ -45,7 +45,7 @@ try {
   if (!(await panel.isVisible())) await page.locator('button[aria-label="右侧面板"]').click()
   await panel.getByRole('tab', { name: '修改' }).click()
   await say('把标题改短')
-  assert.match(await last(1), /^模型接口出错\n+402 Insufficient Balance$/)
+  assert.match(await last(1), /^模型接口出错\n+402 Insufficient Balance\n+重试$/)
   assert.equal(await panel.getByText('执行失败').count(), 0, '没调用过工具时不再重复一行「执行失败」')
   assert.equal(await panel.getByText('Insufficient Balance').count(), 1, '原因只出现一次')
 
@@ -60,7 +60,7 @@ try {
   reply = [403, '<html><head><title>403 Forbidden</title></head><body><center>nginx</center></body></html>']
   await say('再试一次')
   const third = await last(3)
-  assert.match(third, /\n403 Forbidden$/); assert(!/[<>]|nginx/.test(third), third)
+  assert.match(third, /\n403 Forbidden\n+重试$/); assert(!/[<>]|nginx/.test(third), third)
   await page.waitForTimeout(600); await shot('01-errors')
 
   // ── 记录里也留着；日志里没有服务商的原话 ──

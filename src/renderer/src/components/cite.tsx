@@ -1,5 +1,6 @@
 /** 笔记里的引用：正文后面一个小出处（p.4），停上去看原文那一段，点句子增减引用的范围。 */
 import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react'
+import { createPortal } from 'react-dom'
 import { isolateHistory } from '@codemirror/commands'
 import type { EditorView } from '@codemirror/view'
 import { citeBlock, citeLink, citesIn, wholeOf, type CiteKind, type CiteSpot } from '@shared/cite'
@@ -31,7 +32,9 @@ export function toggleSentence(on: boolean[], i: number): boolean[] {
   return on.map((_, k) => k >= from && k <= to)
 }
 
-export function CiteCard({ docId, view, scroller, disabled, onGo }: { docId: string; view: RefObject<EditorView | null>; scroller: RefObject<HTMLElement | null>; disabled: boolean; onGo(href: string, quote: string): void }) {
+const NO_VIEW: RefObject<EditorView | null> = { current: null }
+/** 对话、问 AI、评论里也用它，没有 view，只能看。float：装着它的卡片很小，出处的卡片浮在整个窗口上 */
+export function CiteCard({ docId, view = NO_VIEW, scroller, disabled = false, float, onGo }: { docId: string; view?: RefObject<EditorView | null>; scroller: RefObject<HTMLElement | null>; disabled?: boolean; float?: boolean; onGo(href: string, quote: string): void }) {
   const [shown, setShown] = useState<Shown | null>(null)
   const card = useRef<HTMLDivElement>(null)
   const timer = useRef(0)
@@ -62,6 +65,12 @@ export function CiteCard({ docId, view, scroller, disabled, onGo }: { docId: str
       e.preventDefault()
       e.stopPropagation()
       const { href = '', quote = '', label = '原文' } = el.dataset
+      // 点过的那个留个记号，回头看得出论文停在哪一句
+      if (view === NO_VIEW) {
+        document.querySelectorAll('.yi-cite[data-now]').forEach((x) => x.removeAttribute('data-now'))
+        el.setAttribute('data-now', '')
+        away() // 眼睛要去看论文了，卡片别挡着
+      }
       latest.current.onGo(href, quote || citeInfo(docId, { href, label, quote: null }).quote)
     }
     const away = () => { stay(); setShown(null) }
@@ -70,7 +79,9 @@ export function CiteCard({ docId, view, scroller, disabled, onGo }: { docId: str
     box.addEventListener('mouseleave', out)
     box.addEventListener('mousedown', press, true)
     box.addEventListener('click', click, true)
-    box.addEventListener('scroll', away, { passive: true })
+    const moved = (e: Event) => { if (!card.current?.contains(e.target as Node)) away() }
+    const rolls = float ? document : box
+    rolls.addEventListener('scroll', moved, { passive: true, capture: float })
     window.addEventListener('keydown', key, true)
     return () => {
       stay()
@@ -78,7 +89,7 @@ export function CiteCard({ docId, view, scroller, disabled, onGo }: { docId: str
       box.removeEventListener('mouseleave', out)
       box.removeEventListener('mousedown', press, true)
       box.removeEventListener('click', click, true)
-      box.removeEventListener('scroll', away)
+      rolls.removeEventListener('scroll', moved, { capture: float })
       window.removeEventListener('keydown', key, true)
     }
   }, [docId])
@@ -89,12 +100,12 @@ export function CiteCard({ docId, view, scroller, disabled, onGo }: { docId: str
   useLayoutEffect(() => { if (!shown) setSpot(null); else if (info?.spot && (!spot || spot.block !== info.spot.block)) setSpot(info.spot); else if (info?.spot && spot && info.spot.sentences.length === spot.sentences.length) setSpot(info.spot) }, [shown, info?.spot])
   useLayoutEffect(() => {
     const node = card.current
-    const frame = scroller.current?.parentElement
+    const frame = float ? document.documentElement : scroller.current?.parentElement
     if (!node || !frame || !shown?.el.isConnected) return
     const box = frame.getBoundingClientRect()
     const rects = shown.el.getClientRects()
     const r = rects[rects.length - 1] ?? shown.el.getBoundingClientRect()
-    const width = Math.min(432, box.width - 24)
+    const width = Math.min(float ? 380 : 432, box.width - 24)
     const [below, above] = [box.bottom - r.bottom - 14, r.top - box.top - 14]
     const up = below < Math.min(node.scrollHeight, 230) && above > below
     node.style.width = `${width}px`
@@ -159,8 +170,8 @@ export function CiteCard({ docId, view, scroller, disabled, onGo }: { docId: str
   }
   const edits = !!at && !disabled
   const list = spot?.sentences
-  return (
-    <div ref={card} role="dialog" aria-label="原文出处" className="bg-popover absolute z-20 flex flex-col overflow-hidden rounded-xl border shadow-lg select-none" onMouseEnter={stay} onMouseLeave={leave} onMouseDown={(e) => e.preventDefault()}>
+  const body = (
+    <div ref={card} role="dialog" aria-label="原文出处" data-cite-card="" className={cn(float ? 'fixed z-50' : 'absolute z-20', 'bg-popover flex flex-col overflow-hidden rounded-xl border shadow-lg select-none')} onMouseEnter={stay} onMouseLeave={leave} onMouseDown={(e) => e.preventDefault()}>
       {info.where && <p className="text-muted-foreground shrink-0 truncate px-3.5 pt-2.5 text-xs">{info.where}</p>}
       <div className="yi-cite-text min-h-0 flex-1 overflow-auto overscroll-contain px-3.5 py-1.5" lang={/[\u3400-\u9fff]/.test(info.quote) ? 'zh-CN' : 'en'}>
         {list ? list.map((s, i) => (
@@ -174,7 +185,7 @@ export function CiteCard({ docId, view, scroller, disabled, onGo }: { docId: str
       </div>
       {(list || info.quote) && (
         <div className="flex shrink-0 items-center border-t p-1">
-          {list ? <Button size="xs" variant="ghost" onClick={() => onGo(shown.href, info.quote)}>在论文里看</Button> : <span className="text-muted-foreground px-2 py-1 text-xs">稿子里没找到这句话</span>}
+          {list ? <Button size="xs" variant="ghost" onClick={() => { setShown(null); onGo(shown.href, info.quote) }}>在论文里看</Button> : <span className="text-muted-foreground px-2 py-1 text-xs">稿子里没找到这句话</span>}
           {edits && shown.kind === 'chip' && row >= 0 && <Button size="xs" variant="ghost" onClick={expand}>放进笔记</Button>}
           {edits && spot?.partial && shown.kind === 'quote' && <Button size="xs" variant="ghost" onClick={() => quoteAs(wholeOf(spot.sentences), spot.sentences.find((s) => s.on)!.text)}>补成整句</Button>}
           {edits && folds && <Button size="xs" variant="ghost" onClick={collapse}>收成出处</Button>}
@@ -183,4 +194,5 @@ export function CiteCard({ docId, view, scroller, disabled, onGo }: { docId: str
       )}
     </div>
   )
+  return float ? createPortal(body, document.body) : body
 }

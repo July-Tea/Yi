@@ -2,8 +2,10 @@
 import { useEffect, useSyncExternalStore } from 'react'
 import { toast } from 'sonner'
 import { citesToText } from '@shared/cite'
-import { editNote, insertBlock, insertUnder, type NoteDraft } from '@shared/notes'
+import { editNote, findPatch, flipPatch, insertBlock, insertUnder, type NoteDraft, type NotePatch } from '@shared/notes'
+import type { Wrote } from '@shared/types'
 import { notesOpen, openNotes } from '@/lib/note-page'
+import { chatShown } from '@/lib/panel'
 
 const SAVE_MS = 400
 export interface Note {
@@ -16,8 +18,8 @@ export interface Note {
   ai: number
   /** AI 正在写、还没写完的 */
   draft?: NoteDraft
-  /** 刚从别处放进来一段：编辑器滚到这里 */
-  reveal?: { at: number; n: number }
+  /** 刚从别处放进来、从别处点过来的一段：编辑器滚到这里；给了 to 就让这一段亮一下 */
+  reveal?: { at: number; to?: number; n: number; when: number }
 }
 const notes = new Map<string, Note>()
 /** 光标停在笔记的哪个字；没点进来过就没有，放进来的内容接在末尾 */
@@ -83,7 +85,8 @@ function wire() {
       if (dirty) flushNotes(e.id)
       notify()
     }
-    if (!notesOpen()) toast('AI 写进了笔记', { id: 'note-ai', duration: 6000, action: { label: '打开', onClick: openNotes } })
+    // 笔记开着看得到，那份对话开着有回执，都不再弹
+    if (!notesOpen() && !chatShown(e.id, e.mode)) toast(`AI ${wroteTitle(e.wrote)}`, { id: 'note-ai', duration: 6000, action: { label: '打开', onClick: () => void showWrote(e.id, e.wrote.patch) } })
   })
 }
 export function loadNotes(id: string): Promise<void> {
@@ -101,6 +104,31 @@ export function useNote(id: string): Note | null {
   useEffect(() => { void loadNotes(id).catch(() => {}); return () => flushNotes(id) }, [id])
   return useSyncExternalStore(subscribe, () => notes.get(id) ?? null)
 }
+const reveal = (id: string, at: number, to?: number) => patch(id, { reveal: { at, to, n: (notes.get(id)?.reveal?.n ?? 0) + 1, when: Date.now() } })
+
+/** AI 写的一处叫什么：对话里的回执和弹出的提示用同一句 */
+export const wroteTitle = (w: Wrote) => (w.layout ? '调整了笔记的排版' : !w.text.trim() ? `${w.under ? `从笔记「${w.under}」` : '从笔记'}删去一段` : w.under ? `写进笔记「${w.under}」` : '写进笔记')
+/** 打开笔记，停在 AI 写的那一处 */
+export async function showWrote(id: string, change?: NotePatch) {
+  openNotes()
+  try { await loadNotes(id) } catch { return }
+  const text = notes.get(id)!.text
+  const spot = change && findPatch(text, change)
+  if (!spot) { if (change) toast.info('笔记里这一段后来改过了', { id: 'note-moved' }); return }
+  const said = text.slice(spot.from, spot.to)
+  const from = spot.from + /^\s*/.exec(said)![0].length
+  reveal(id, Math.min(from, spot.to), Math.max(from, spot.from + said.trimEnd().length))
+}
+/** 撤销 AI 写的一处或几处；undone 时是恢复。那几个字又被改过就不动，返回 false */
+export async function flipWrote(id: string, changes: NotePatch[], undone: boolean): Promise<boolean> {
+  try { await loadNotes(id) } catch { return false }
+  let text: string | null = notes.get(id)!.text
+  for (const c of undone ? changes : [...changes].reverse()) if (text !== null) text = flipPatch(text, c, undone)
+  if (text === null) { toast.info(undone ? '笔记里那一处后来改过了，放不回去' : '笔记里这一段后来改过了，可以在「历史版本」里找回原来的', { id: 'note-moved' }); return false }
+  await restoreNotes(id, text)
+  return true
+}
+
 /** 放在哪：光标所在那一段后面（没有光标就是末尾）、笔记末尾，或某个标题下面 */
 export type NotePlace = 'cursor' | 'end' | { under: string; nth: number }
 export async function putInNotes(id: string, text: string, place: NotePlace = 'cursor'): Promise<boolean> {
@@ -110,7 +138,7 @@ export async function putInNotes(id: string, text: string, place: NotePlace = 'c
   const r = typeof place === 'object' ? insertUnder(now, text, place.under, place.nth) : insertBlock(now, text, place === 'cursor' ? cursors.get(id) : undefined)
   setNotes(id, r.text)
   if (cursors.has(id)) cursors.set(id, r.end)
-  patch(id, { reveal: { at: r.end, n: (notes.get(id)!.reveal?.n ?? 0) + 1 } })
+  reveal(id, r.end)
   return true
 }
 export const placeOf = (sections: { title: string }[], i: number): NotePlace => (sections[i] ? { under: sections[i].title, nth: sections.slice(0, i).filter((s) => s.title === sections[i].title).length } : 'end')

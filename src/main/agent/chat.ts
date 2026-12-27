@@ -2,7 +2,7 @@
  * 对话 Agent 的会话管理（依赖 Electron：文档库路径、设置、PDF 页面）。
  * 日志只记轮数、工具次数、耗时与状态，不记对话和稿子的内容。
  */
-import type { NoteDraft, NoteEdit } from '@shared/notes'
+import { headingAt, patchOf, type NoteDraft, type NoteEdit } from '@shared/notes'
 import { reasonOf } from '../reason'
 import { randomUUID } from 'node:crypto'
 import { copyFile, mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises'
@@ -10,7 +10,7 @@ import { tmpdir } from 'node:os'
 import { extname, join } from 'node:path'
 import { pairChanges, paragraphDiff, rebase } from '@shared/diff'
 import type { Mark } from '@shared/marks'
-import type { Capture, ChatEvent, ChatMode, ChatRequest, ChatResult, LearnResult, MarkEvent, Preference, QuickRequest, StoredChatMessage } from '@shared/types'
+import type { Capture, ChatEvent, ChatMode, ChatRequest, ChatResult, LearnResult, MarkEvent, Preference, QuickRequest, StoredChatMessage, Wrote } from '@shared/types'
 import { configured } from '../llm'
 import { logger } from '../log'
 import { atomicWrite, docPath, libraryDir } from '../library'
@@ -116,6 +116,12 @@ async function open(id: string, deps: ChatDeps, mode: ChatMode): Promise<Session
     const docs = await Promise.all(['doc.md', OTHER[mode]].map((f) => readFile(join(dir, f), 'utf8').catch(() => '')))
     return { ...edit, text: await settleCites(edit.text, citeFinder(id, docs)).catch(() => edit.text) }
   }
+  const wroteNote = (edit: NoteEdit, r: { before: string; after: string }) => {
+    const patch = patchOf(r.before, r.after)
+    const wrote: Wrote = edit.type === 'layout' ? { what: 'note', text: '', layout: true, patch } : { what: 'note', text: edit.text, under: headingAt(r.after, patch), patch }
+    deps.emitMark({ id, type: 'notes', edit, ...r, mode, wrote })
+    tell(deps, { id, mode, type: 'wrote', ...wrote })
+  }
   const study = studyTools({
     id: randomUUID,
     doc: () => readFile(join(dir, 'doc.md'), 'utf8'),
@@ -129,24 +135,19 @@ async function open(id: string, deps: ChatDeps, mode: ChatMode): Promise<Session
     notes: () => readNotes(id),
     editNotes: async (raw) => {
       const edit = await cited(raw)
-      const r = await applyNote(id, edit)
-      deps.emitMark({ id, type: 'notes', edit, ...r })
-      tell(deps, { id, mode, type: 'wrote', what: 'note', text: edit.text.slice(0, 200) })
+      wroteNote(edit, await applyNote(id, edit))
     }
   })
   const pages = noteTools({
     notes: () => readNotes(id),
     editNotes: async (raw) => {
       const edit = await cited(raw)
-      const r = await applyNote(id, edit)
-      deps.emitMark({ id, type: 'notes', edit, ...r })
-      tell(deps, { id, mode, type: 'wrote', what: 'note', text: edit.text.slice(0, 200) })
+      wroteNote(edit, await applyNote(id, edit))
     },
     changeNotes: async (change) => {
       const r = await changeNote(id, change)
       if (r.before === r.after) return
-      deps.emitMark({ id, type: 'notes', edit: { type: 'layout', from: r.before, text: r.after }, ...r })
-      tell(deps, { id, mode, type: 'wrote', what: 'note', text: '调整了排版' })
+      wroteNote({ type: 'layout', from: r.before, text: r.after }, r)
     },
     addWidget: (title, html) => addWidget(id, title, html),
     readWidget: (path) => readWidget(id, path)

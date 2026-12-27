@@ -79,6 +79,8 @@ export interface CiteInfo {
   spot: CiteSpot | null
   /** 小出处上的字 */
   label: string
+  /** 稿子里没有这句话 */
+  lost: boolean
   /** 「3.2.1 缩放点积注意力，第 4 页」 */
   where: string
 }
@@ -90,7 +92,7 @@ export function citeInfo(id: string, cite: Pick<CiteLink, 'quote' | 'href' | 'la
   const found = quote ? find(id, quote, mark) : null
   const page = found && pageOf(id, found.ask)
   const label = cite.label === '原文' && found ? placeLabel(page, found.spot.section) : cite.label
-  return { quote, spot: found?.spot ?? null, label, where: found ? placeWords(page, found.spot.section) : /^p\.\d+$/.test(cite.label) ? `第 ${cite.label.slice(2)} 页` : '' }
+  return { quote, spot: found?.spot ?? null, label, lost: !!quote && !found && papers.has(id), where: found ? placeWords(page, found.spot.section) : /^p\.\d+$/.test(cite.label) ? `第 ${cite.label.slice(2)} 页` : '' }
 }
 
 /** 划中的那几个字：整句是什么、出处写什么 */

@@ -77,10 +77,12 @@ const SPAN = 'paragraph has **bold** words.\n\nThird'
 const makeSpan = async () => { await drag(1, 7, 2, 5); assert.equal(await picked(), SPAN) }
 const replaced = (insert) => doc(B[0], `Second ${insert}${B[2].slice(5)}`, ...B.slice(3))
 let count = 0
-// SHARD=2/3 只跑第 2 片。会读写系统剪贴板的项都归第 1 片，几片同时跑也不会互相覆盖
+// SHARD=2/3 只跑第 2 片。会读写系统剪贴板的项都归第 1 片，几片同时跑也不会互相覆盖；CLIP=1/4 把第 1 片再切开，这几份要一个接一个跑
 const [shard, shards] = (process.env.SHARD ?? '1/1').split('/').map(Number)
+const [clip, clips] = (process.env.CLIP ?? '1/1').split('/').map(Number)
 let turn = 0
-const mine = (fn) => shards === 1 || (/clipboard|Meta\+[cxv]'/.test(fn.toString()) ? shard === 1 : (turn++ % (shards - 1)) + 2 === shard)
+let pasted = 0
+const mine = (fn) => shards === 1 || (/clipboard|Meta\+[cxv]'/.test(fn.toString()) ? shard === 1 && (pasted++ % clips) + 1 === clip : (turn++ % (shards - 1)) + 2 === shard)
 async function test(name, fn) {
   if (!mine(fn)) return
   try {
@@ -796,13 +798,13 @@ await test('长文全选后右键：菜单很快弹出，不把屏幕外的段�
 })
 await test('引用到 Agent 对话：打开面板、带上引文、光标进输入框', async () => {
   await open('预览')
-  assert.equal(await page.locator('aside').getByText('引用选中内容').count(), 0)
+  assert.equal(await page.locator('aside [data-quoted]').count(), 0)
   await page.locator('.reading p').first().click({ button: 'right' }); await menu(); await choose('引用到 Agent 对话')
-  await page.getByText('引用选中内容：Second paragraph').waitFor(); await wait(500)
+  await page.locator('[data-quoted]').getByText('Second paragraph').waitFor(); await wait(500)
   assert.equal(await page.evaluate(() => !!document.activeElement?.closest('aside')), true)
   await page.click('button[aria-label="右侧面板"]'); await wait(500)
   await page.click('button[aria-label="右侧面板"]'); await wait(500)
-  assert.equal(await page.getByText('引用选中内容').count(), 0, '收起再打开不会又带上旧引文')
+  assert.equal(await page.locator('[data-quoted]').count(), 0, '收起再打开不会又带上旧引文')
   await page.click('button[aria-label="右侧面板"]'); await wait(500)
 })
 await test('翻译页：段落菜单、编辑译文、覆盖手改前确认、去编辑页改原文', async () => {

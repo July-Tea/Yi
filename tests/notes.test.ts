@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { describeNote, editNote, imageLines, insertBlock, mathBlocks, placeBlock, nextVersions, noteEditOf, thinVersions, type NoteVersion } from '@shared/notes'
+import { describeNote, findPatch, flipPatch, headingAt, patchOf, editNote, imageLines, insertBlock, mathBlocks, placeBlock, nextVersions, noteEditOf, thinVersions, type NoteVersion } from '@shared/notes'
 
 const T = Date.parse('2026-01-01T00:00:00Z')
 const v = (by: NoteVersion['by'], text: string, at = T): NoteVersion => ({ by, text, at: new Date(at).toISOString() })
@@ -104,4 +104,34 @@ describe('独占几行的公式', () => {
 })
 it('单独一行的图片路径写成图片，写好的不动', () => {
   expect(imageLines('前\nassets/a b.png\n![](assets/c.png)\n见 assets/d.png')).toBe('前\n![](assets/a%20b.png)\n![](assets/c.png)\n见 assets/d.png')
+})
+
+describe('AI 写的一处：撤销、恢复', () => {
+  const add = (note: string, args: Parameters<typeof noteEditOf>[0]) => { const r = editNote(note, noteEditOf(args)); if ('error' in r) throw new Error(r.error); return r.text }
+  const note = '# 笔记\n\n## 方法\n\n原来的一句。\n\n## 想法\n\n我自己的想法。\n'
+  it('撤销、恢复都一字不差；说得出写在哪个标题下', () => {
+    for (const [args, under] of [[{ text: '新的。' }, '想法'], [{ after: '原来的一句', text: '新的。' }, '方法'], [{ find: '原来的一句。', text: '换了。' }, '方法'], [{ text: '## 结论\n\n新的。' }, '结论'], [{ before: '我自己的', text: '新的。' }, '想法']] as const) {
+      const after = add(note, args)
+      const p = patchOf(note, after)
+      expect(headingAt(after, p)).toBe(under)
+      expect(flipPatch(after, p)).toBe(note)
+      expect(flipPatch(note, p, true)).toBe(after)
+    }
+    const p = patchOf('', '新的。\n')
+    expect(flipPatch('新的。\n', p)).toBe('')
+    expect(flipPatch('', p, true)).toBe('新的。\n')
+  })
+  it('别处又改过、后面接着写了，照样只撤这一处', () => {
+    const after = add(note, { after: '原来的一句', text: '这是新写的一段。' })
+    const p = patchOf(note, after)
+    expect(flipPatch('开头加的。\n\n' + after, p)).toBe('开头加的。\n\n' + note)
+    const end = add(note, { text: '末尾新写的一段。' })
+    const more = add(end, { text: '再写一段。' })
+    expect(flipPatch(more, patchOf(note, end))).not.toContain('末尾新写的一段')
+    expect(flipPatch(more, patchOf(note, end))).toContain('再写一段。')
+  })
+  it('那几个字又被改过就不动', () => {
+    const after = add(note, { after: '原来的一句', text: '这是新写的一段。' })
+    expect(findPatch(after.replace('新写', '我改'), patchOf(note, after))).toBeNull()
+  })
 })

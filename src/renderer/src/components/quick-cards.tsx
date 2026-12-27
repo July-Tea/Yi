@@ -2,7 +2,8 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { ArrowUp, ChevronDown, Loader2, MessageSquareText, NotebookPen, PanelRight, RotateCcw, Sparkles, Square, X } from 'lucide-react'
 import { noteSections } from '@shared/notes'
-import { Markdown } from '@/components/markdown'
+import { Answer } from '@/components/answer'
+import { CiteCard } from '@/components/cite'
 import { Button } from '@/components/ui/button'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { plainQuote } from '@shared/marks'
@@ -49,7 +50,7 @@ export function AskCard({ docId, item, docked, draftNow, onQuote, onClose, onNot
     if (!link) return
     e.preventDefault()
     e.stopPropagation()
-    onQuote(link.textContent ?? '')
+    onQuote((link as HTMLAnchorElement).title || link.textContent || '')
   }
   return (
     <div role="dialog" aria-label="问 AI" data-ask="" className={cn(CARD, docked ? 'max-h-[min(30rem,70vh)] shadow-md' : 'max-h-(--room) shadow-lg')} style={docked ? undefined : { width: 'min(28rem, var(--wide))' }}>
@@ -60,7 +61,7 @@ export function AskCard({ docId, item, docked, draftNow, onQuote, onClose, onNot
             {item.turns.map((t, i) => (
               <div key={i} className="min-w-0">
                 <p className="text-sm font-medium break-words whitespace-pre-wrap select-text">{t.q}</p>
-                {t.a && <div className="mt-1 select-text"><Markdown docId={docId} sidebar>{t.a}</Markdown></div>}
+                {t.a && <div className="mt-1 select-text"><Answer docId={docId} live={t.state === 'busy'}>{t.a}</Answer></div>}
                 {t.state === 'busy' && !t.a && <p className="text-muted-foreground mt-1 flex h-6 items-center gap-1.5 text-xs"><Loader2 className="size-3 animate-spin motion-reduce:animate-none" />正在看论文</p>}
                 {t.state === 'stopped' && <p className="text-muted-foreground mt-1 text-xs">已停止</p>}
                 {t.state === 'failed' && (
@@ -69,6 +70,7 @@ export function AskCard({ docId, item, docked, draftNow, onQuote, onClose, onNot
               </div>
             ))}
           </div>
+          <CiteCard float docId={docId} scroller={list} onGo={(_, quote) => onQuote(quote)} />
         </div>
       )}
       <div className={cn('shrink-0 p-1.5', last && 'border-t')}>

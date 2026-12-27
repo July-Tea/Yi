@@ -33,7 +33,7 @@ createRoot(document.getElementById('root')!).render(
             <App />
             <Scrollbars />
           </ErrorBoundary>
-          <Toaster position="bottom-right" />
+          <Toaster position="bottom-right" offset={{ bottom: 72, right: 16 }} /* 让开面板最底下的发送框 */ />
         </TooltipProvider>
       </MotionConfig>
     </ThemeProvider>

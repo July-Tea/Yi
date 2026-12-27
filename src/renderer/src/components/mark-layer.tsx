@@ -300,7 +300,7 @@ export function MarkLayer({ docId, scroller, content, side, draftNow, beside, zo
     }
     const away = (e: PointerEvent) => {
       const el = e.target as Element
-      if (layer.current?.contains(el) || el.closest('[data-bubble], [data-side-card], [data-sonner-toaster], [role="menu"], [data-menu-backdrop]') || typed.current) return
+      if (layer.current?.contains(el) || el.closest('[data-bubble], [data-side-card], [data-sonner-toaster], [role="menu"], [data-menu-backdrop], [data-cite-card]') || typed.current) return
       close()
     }
     const key = (e: KeyboardEvent) => { if (e.key === 'Escape' && !e.defaultPrevented && !e.isComposing && (open || draft || quick)) { e.preventDefault(); close() } }

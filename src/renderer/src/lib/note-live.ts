@@ -307,6 +307,19 @@ function build(state: EditorState, host: NoteHost): DecorationSet {
   return Decoration.set(out, true)
 }
 
+/** 从别处跳过来的那一段：亮一下；null 是收掉 */
+export const flashNote = StateEffect.define<{ from: number; to: number } | null>()
+const flashMark = Decoration.mark({ class: 'yi-note-flash' })
+const flashed = StateField.define<DecorationSet>({
+  create: () => Decoration.none,
+  update(set, tr) {
+    let next = set.map(tr.changes)
+    for (const e of tr.effects) if (e.is(flashNote)) next = e.value && e.value.to > e.value.from ? Decoration.set(flashMark.range(e.value.from, e.value.to)) : Decoration.none
+    return next
+  },
+  provide: (f) => EditorView.decorations.from(f)
+})
+
 /** AI 新写的部分淡淡标出。 */
 export const markFresh = StateEffect.define<{ from: number; to: number } | null>()
 const freshMark = Decoration.mark({ class: 'yi-note-fresh' })
@@ -372,5 +385,5 @@ export function livePreview(host: NoteHost) {
       return set.update({ filter: (_a, _b, d) => !!d.spec.cite })
     })]
   })
-  return [focused, EditorView.focusChangeEffect.of((_s, focusing) => setFocus.of(focusing)), settle, field, mathTip, fresh, flashField, draftField(host)]
+  return [focused, EditorView.focusChangeEffect.of((_s, focusing) => setFocus.of(focusing)), settle, field, mathTip, fresh, flashField, flashed, draftField(host)]
 }

@@ -442,6 +442,15 @@
 /* 正在写的、刚写完的：同一种淡色，写完那一刻不跳 */
 .yi-note-fresh, .yi-note-draft > .reading { background-color: color-mix(in oklch, var(--signal) 9%, transparent); border-radius: 3px; }
 .yi-note-replaced { opacity: .4; }
+/* 改动：在原句里划掉旧的、标出新的 */
+.yi-word-del { color: var(--muted-foreground); text-decoration: line-through; }
+.yi-word-add { text-decoration: none; background: color-mix(in oklch, var(--signal) 20%, transparent); border-radius: 2px; box-decoration-break: clone; -webkit-box-decoration-break: clone; }
+/* 论文、笔记里的话出现在界面上：用正文字体 */
+.yi-serif { font-family: var(--reading-font-zh); overflow-wrap: anywhere; text-autospace: normal; }
+.yi-serif:lang(en) { font-family: var(--reading-font-en); }
+/* 从对话点过来：那一段亮一下 */
+.yi-note-flash { animation: yi-note-flash 2.2s ease-out both; border-radius: 3px; }
+@keyframes yi-note-flash { 0%, 55% { background-color: color-mix(in oklab, var(--signal) 26%, transparent); } 100% { background-color: transparent; } }
 /* 历史版本：新写的用同一种淡色，删掉的划去 */
 .yi-diff-add { background-color: color-mix(in oklch, var(--signal) 9%, transparent); border-radius: 3px; }
 .yi-diff-del { opacity: .5; text-decoration: line-through; }
@@ -460,6 +469,8 @@
 .yi-note-code { background: var(--muted); font-family: var(--font-mono, monospace); font-size: .88em; padding-inline: .7em !important; }
 .yi-cite { display: inline-block; margin: 0 .15em; padding: 0 .45em; border-radius: .35em; background: color-mix(in oklch, var(--signal) 13%, transparent); color: color-mix(in oklch, var(--signal) 82%, var(--foreground)); font: 500 .76em/1.55 var(--font-sans, system-ui); font-variant-numeric: tabular-nums; text-indent: 0; vertical-align: .08em; white-space: nowrap; cursor: pointer; }
 .yi-cite:hover { background: color-mix(in oklch, var(--signal) 26%, transparent); }
+.yi-cite[data-now] { background: var(--signal); color: var(--background); }
+.yi-cite[data-lost] { background: var(--muted); color: var(--muted-foreground); }
 .yi-cite-from::before { content: "\A"; white-space: pre; }
 .yi-cite-from { font: .82em/1.7 var(--font-sans, system-ui); color: var(--muted-foreground); cursor: pointer; }
 .yi-cite-from:hover { color: var(--signal); }
@@ -495,6 +506,8 @@
 .yi-quote { border-color: var(--mark, color-mix(in oklch, var(--signal) 65%, transparent)); font: .8125rem/1.6 var(--reading-font-zh); overflow-wrap: anywhere; text-autospace: normal; }
 /* 对话、笔记里指回原文的出处 */
 .sidebar-markdown a[href^="#"] { color: var(--signal); font-weight: inherit; text-decoration: underline; text-decoration-color: color-mix(in oklch, var(--signal) 40%, transparent); text-underline-offset: 3px; cursor: pointer; }
+.sidebar-markdown a[href^="#page-"] { display: inline-block; margin: 0 .15em; padding: 0 .45em; border-radius: .35em; background: color-mix(in oklch, var(--signal) 13%, transparent); color: color-mix(in oklch, var(--signal) 82%, var(--foreground)); font: 500 .76em/1.55 var(--font-sans, system-ui); font-variant-numeric: tabular-nums; vertical-align: .08em; white-space: nowrap; text-decoration: none; }
+.sidebar-markdown a[href^="#page-"]:hover { background: color-mix(in oklch, var(--signal) 26%, transparent); }
 .sidebar-markdown a[href^="#"]:hover { text-decoration-color: var(--signal); }
 .yi-note-editor .cm-editor { outline: none; background: transparent; }
 .yi-note-editor .cm-content { padding: 0; font-family: inherit; line-height: 1.7; caret-color: var(--foreground); }

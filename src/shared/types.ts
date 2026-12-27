@@ -4,7 +4,7 @@ import type { PauseReason, WorkDone, WorkView } from './work'
 import type { NoteDraft, NoteView } from './notes'
 import type { FoundDoc, LibraryQuery } from './library-search'
 import type { Mark, MarkOp } from './marks'
-import type { NoteEdit, NoteVersion } from './notes'
+import type { NoteEdit, NotePatch, NoteVersion } from './notes'
 import type { OcrLanguage, OcrOptions, OcrStatus, PdfTextPage } from './pdf-location'
 /** PDF 提取引擎：云端 Datalab，或本机运行的 Marker */
 export type ExtractEngine = 'datalab' | 'marker'
@@ -293,7 +293,7 @@ export interface StoredChatMessage {
   remembered?: { preference: Preference; removed?: boolean }[]
   images?: { edit: ImageEdit; restored?: boolean }[]
   captures?: Capture[]
-  wrote?: { what: 'note' | 'mark'; text: string; ref?: string }[]
+  wrote?: Wrote[]
   proposal?: { state: 'applied' | 'discarded' | 'expired' }
   error?: string
   activity?: ChatActivity[]
@@ -307,6 +307,21 @@ export interface StoredChatMessage {
   cut?: boolean
   /** 就地问过、转到这里接着聊的：Agent 还没见过，下次说话时一起带上 */
   carried?: boolean
+}
+
+/** AI 在回答时动了笔记或批注的一处 */
+export interface Wrote {
+  what: 'note' | 'mark'
+  /** 写进去的全文；批注是划中的原话 */
+  text: string
+  ref?: string
+  /** 写在笔记的哪个标题下 */
+  under?: string
+  /** 只动了排版 */
+  layout?: boolean
+  /** 改了哪几个字：撤销、恢复、在笔记里找到它都靠这个 */
+  patch?: NotePatch
+  undone?: boolean
 }
 
 export type ChatReplyPart = { type: 'text'; text: string } | { type: 'activity'; steps: ChatActivity[] }
@@ -381,13 +396,13 @@ export type ChatEvent = { id: string; mode: ChatMode } & (
   | { type: 'remembered'; preference: Preference }
   | { type: 'image'; edit: ImageEdit }
   | { type: 'capture'; capture: Capture }
-  | { type: 'wrote'; what: 'note' | 'mark'; text: string; ref?: string }
+  | ({ type: 'wrote' } & Omit<Wrote, 'undone'>)
 )
 
 /** AI 动了批注或笔记，或正在评论里回复 */
 export type MarkEvent =
   | { id: string; type: 'marks'; op: MarkOp }
-  | { id: string; type: 'notes'; edit: NoteEdit; before: string; after: string }
+  | { id: string; type: 'notes'; edit: NoteEdit; before: string; after: string; /** 哪份对话写的 */ mode: ChatMode; wrote: Wrote }
   /** AI 正在往笔记里写、还没写完的内容；null 是写完或没写成 */
   | { id: string; type: 'note-draft'; draft: NoteDraft | null }
   | { id: string; type: 'reply'; mark: string; delta: string }

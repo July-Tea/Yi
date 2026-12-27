@@ -16,3 +16,11 @@ export const setPanelTab = (next: PanelTab) => {
   listeners.forEach((l) => l())
 }
 export const usePanelTab = () => useSyncExternalStore((l) => (listeners.add(l), () => void listeners.delete(l)), panelTab)
+
+/** 正显示着哪一份对话：看得见回执，就不用再弹提示 */
+let shown: string | null = null
+export const chatShown = (id: string, mode: string) => shown === id + '|' + mode
+export function showingChat(key: string) {
+  shown = key
+  return () => { if (shown === key) shown = null }
+}

@@ -1,7 +1,7 @@
-import { useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from 'react'
-import { Check, ChevronRight, Copy, FilePenLine, Loader2, NotebookPen, Send, Square, Target, X } from 'lucide-react'
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import { ArrowDown, Check, Copy, CornerUpLeft, Loader2, Target } from 'lucide-react'
 import { toast } from 'sonner'
-import type { Capture, ChatActivity, ChatEvent, ChatMode, ChatReplyPart, ChatResult, ImageEdit, Preference, StoredChatMessage } from '@shared/types'
+import type { Capture, ChatActivity, ChatEvent, ChatMode, ChatReplyPart, ChatResult, ImageEdit, Preference, StoredChatMessage, Wrote } from '@shared/types'
 import { RunActivity } from '@/components/run-activity'
 import { SlashMenu, useSlashMenu } from '@/components/slash-menu'
 import { WorkBar } from '@/components/work-bar'
@@ -9,11 +9,13 @@ import { commandTag, commandsFor, parseCommand, type PauseReason, type SlashComm
 import { appendReply, grow } from '@shared/live'
 import { splitParagraphs } from '@shared/paragraphs'
 import { fakeTables } from '@shared/charts'
-import { Markdown } from '@/components/markdown'
+import { AskBox, Notice, Quoted } from '@/components/ask-box'
+import { Answer } from '@/components/answer'
+import { CiteCard } from '@/components/cite'
+import { NoteReceipts, useWriting } from '@/components/note-receipt'
+import { ProposalCard, type Proposal } from '@/components/proposal-card'
 import { assetUrl, bumpAssets } from '@/lib/asset-version'
-import { layoutDiff, pairChanges, paragraphDiff } from '@shared/diff'
 import { Button } from '@/components/ui/button'
-import { Textarea } from '@/components/ui/textarea'
 import { cn } from '@/lib/utils'
 import { errorText } from '@/lib/marks'
 import type { NoteView } from '@shared/notes'
@@ -21,12 +23,10 @@ import { confirmCover } from '@/components/cover-confirm'
 import { coveredByEdit } from '@shared/covered'
 import { useMarks } from '@/lib/marks'
 import { copyText } from '@/lib/copy'
-import { openNotes } from '@/lib/note-page'
+import { showingChat } from '@/lib/panel'
 
 /* ── 对话状态放在模块里：关掉面板、切换文档都不会丢，请求也不会因此中断 ── */
 
-/** base / after 只在本次运行里有；重启后恢复的提议只剩状态 */
-interface Proposal { /** 并进了继续之后的改动 */ merged?: boolean; base?: string; after?: string; state: 'pending' | 'applied' | 'discarded' | 'expired' }
 interface Msg {
   role: 'user' | 'agent'
   text: string
@@ -34,7 +34,7 @@ interface Msg {
   remembered?: { preference: Preference; removed?: boolean }[]
   images?: { edit: ImageEdit; restored?: boolean }[]
   captures?: Capture[]
-  wrote?: { what: 'note' | 'mark'; text: string; ref?: string }[]
+  wrote?: Wrote[]
   proposal?: Proposal
   /** 这次改动带来的截图；放弃改动时一并删掉 */
   shots?: string[]
@@ -51,12 +51,13 @@ interface Msg {
   carried?: boolean
 }
 /** 出了什么错：一行标题，下面是服务商返回的原话，可以选中复制。 */
-function ErrorNote({ text }: { text: string }) {
+function ErrorNote({ text, onRetry }: { text: string; onRetry?(): void }) {
   const [, title, reason] = /^(模型接口出错)：([\s\S]+)$/.exec(text) ?? [null, '没有完成', text]
   return (
-    <div role="alert" className="border-destructive/60 mt-1.5 ml-1 w-full max-w-full border-l-2 pl-2.5 text-xs leading-relaxed">
-      <p className="text-destructive font-medium">{title}</p>
-      <p className="text-foreground break-words select-text">{reason}</p>
+    <div role="alert" className="w-full text-sm">
+      <p className="text-destructive text-xs font-medium">{title}</p>
+      <p className="break-words select-text">{reason}</p>
+      {onRetry && <Button size="xs" variant="ghost" className="-ml-2 mt-0.5" onClick={onRetry}>重试</Button>}
     </div>
   )
 }
@@ -166,7 +167,7 @@ const errorOf = (r: ChatResult) => r.stopped && r.stopped !== '已停止' && (!r
 function finished(m: Msg, r: ChatResult, base: string): Msg {
   let parts = m.parts ?? []
   const textParts = parts.flatMap((part) => part.type === 'text' ? [part.text.trim()] : [])
-  const fallback = textParts.length ? '' : r.reply || (r.proposal ? '改好了，请看下面的改动。' : r.paused === 'you' ? '已暂停' : r.stopped && !errorOf(r) ? r.stopped : '')
+  const fallback = textParts.length ? '' : r.reply || (r.proposal ? '改好了，请看下面的改动。' : r.paused === 'you' ? '已暂停' : r.stopped && r.stopped !== '已停止' && !errorOf(r) ? r.stopped : '')
   if (fallback) parts = appendReply(parts, fallback)
   return {
     ...m,
@@ -213,10 +214,11 @@ async function send(id: string, file: string, text: string, message: string, sel
 const setMsg = (id: string, index: number, fn: (m: Msg) => Msg) =>
   update(id, (s) => ({ ...s, msgs: s.msgs.map((m, i) => (i === index ? fn(m) : m)) }))
 
+const REFIGURE = '把误认成表格的图换回原图'
 /** 把误认成表格的图换回原页截图。不经过模型，结果同样先给改动，采纳了才写进稿子。 */
 async function refigure(doc: string, text: string) {
   const id = chatKey(doc, 'edit')
-  update(id, (s) => ({ ...s, busy: true, doing: '正在原页上找图', msgs: [...s.msgs, { role: 'user', text: '把误认成表格的图换回原图' }, { role: 'agent', text: '', live: true }] }))
+  update(id, (s) => ({ ...s, busy: true, doing: '正在原页上找图', msgs: [...s.msgs, { role: 'user', text: REFIGURE }, { role: 'agent', text: '', live: true }] }))
   const finish = (m: Partial<Msg>) => update(id, (s) => ({ ...lastAgent(s, (x) => ({ ...x, live: false, ...m })), busy: false, doing: '' }))
   try {
     const r = await window.yi.figures.restore(doc, text)
@@ -264,94 +266,13 @@ async function restore(doc: string, file: string, mode: ChatMode) {
 
 /* ── 界面 ── */
 
-const clip = (s: string, n = 200) => (s.length > n ? s.slice(0, n) + '…' : s).replace(/\n+/g, ' ⏎ ')
-
-function DiffParagraph({ docId, text, kind, paired }: { docId: string; text: string; kind: 'before' | 'after'; paired: boolean }) {
-  const removed = kind === 'before'
-  const label = removed ? (paired ? '改动前' : '删除') : (paired ? '改动后' : '新增')
-  return (
-    <div className={cn('min-w-0 border-l-2 px-3 py-2.5', removed ? 'border-red-500/60 bg-red-500/8' : 'border-emerald-500/60 bg-emerald-500/8')}>
-      <div className={cn('mb-1 flex items-center gap-1.5 text-xs font-medium', removed ? 'text-red-700 dark:text-red-300' : 'text-emerald-800 dark:text-emerald-300')}>
-        <span aria-hidden>{removed ? '−' : '+'}</span>{label}
-      </div>
-      <Markdown docId={docId} sidebar fragment>{text}</Markdown>
-    </div>
-  )
-}
-
-function ProposalCard({ docId, p, onApply, onDiscard }: { docId: string; p: Proposal; onApply(): void; onDiscard(): void }) {
-  const [open, setOpen] = useState(false)
-  const changes = useMemo(() => p.base !== undefined && p.after !== undefined ? pairChanges(paragraphDiff(p.base, p.after)) : [], [p.base, p.after])
-  if (p.base === undefined) return <p className="text-muted-foreground mt-2 text-xs">{p.state === 'applied' ? '改动已采纳' : p.state === 'discarded' ? '改动已放弃' : p.merged ? '改动并入后面的结果' : '改动已过期（重启后无法再采纳）'}</p>
-  const layout = useMemo(() => p.base !== undefined && p.after !== undefined ? layoutDiff(p.base, p.after) : { groups: [], gone: 0 }, [p.base, p.after])
-  const arranged = layout.groups.length + layout.gone
-  const added = changes.filter((change) => change.before === undefined).length
-  const removed = changes.filter((change) => change.after === undefined).length
-  const modified = changes.length - added - removed
-  return (
-    <section className="bg-card mt-2 w-full min-w-0 overflow-hidden rounded-lg border" aria-label="建议改动">
-      <button type="button" className="hover:bg-muted/60 focus-visible:ring-ring flex w-full items-center gap-2.5 px-3 py-3 text-left outline-none focus-visible:ring-2 focus-visible:ring-inset" aria-expanded={open} onClick={() => setOpen((value) => !value)}>
-        <FilePenLine aria-hidden className="text-muted-foreground size-4 shrink-0" />
-        <span className="grid min-w-0 flex-1 gap-1">
-          <span className="text-sm font-medium">{open ? '收起改动' : '查看改动'}</span>
-          <span className="text-muted-foreground flex flex-wrap gap-x-2.5 gap-y-0.5 text-xs tabular-nums">
-            {modified > 0 && <span>修改 {modified} 段</span>}
-            {added > 0 && <span className="text-emerald-800 dark:text-emerald-300">新增 {added} 段</span>}
-            {removed > 0 && <span className="text-red-700 dark:text-red-300">删除 {removed} 段</span>}
-            {arranged > 0 && <span>排版 {arranged} 处</span>}
-            {!changes.length && !arranged && '段落顺序或空白有调整'}
-          </span>
-        </span>
-        <ChevronRight aria-hidden className={cn('text-muted-foreground size-4 shrink-0 motion-safe:transition-transform', open && 'rotate-90')} />
-      </button>
-      {open && (changes.length || layout.groups.length ? (
-        <ol className="grid max-h-80 gap-3 overflow-auto overscroll-contain border-t p-3" aria-label="段落改动">
-          {changes.map(({ before, after }, index) => {
-            const paired = before !== undefined && after !== undefined
-            return (
-              <li key={index} className="grid min-w-0 overflow-hidden rounded-md border">
-                {before !== undefined && <DiffParagraph docId={docId} text={before} kind="before" paired={paired} />}
-                {after !== undefined && <DiffParagraph docId={docId} text={after} kind="after" paired={paired} />}
-              </li>
-            )
-          })}
-          {layout.groups.map((text, index) => (
-            <li key={'g' + index} data-layout-change="" className="grid min-w-0 gap-1 overflow-hidden rounded-md border px-3 py-2.5">
-              <span className="text-muted-foreground text-xs font-medium">并排成</span>
-              <Markdown docId={docId} sidebar fragment>{text}</Markdown>
-            </li>
-          ))}
-        </ol>
-      ) : <p className="text-muted-foreground border-t px-3 py-3 text-xs">{layout.gone ? '取消了并排，文字保持原样。' : '段落文字保持原样。'}</p>)}
-      <div className="flex items-center justify-end gap-1.5 border-t px-3 py-2">
-        {p.state === 'pending' ? (
-          <>
-            <Button size="xs" variant="ghost" onClick={onDiscard}>放弃</Button>
-            <Button size="xs" onClick={onApply}>采纳</Button>
-          </>
-        ) : (
-          <span className="text-muted-foreground flex items-center gap-1 text-xs">{p.state === 'applied' ? <><Check className="size-3" />已采纳</> : '已放弃'}</span>
-        )}
-      </div>
-    </section>
-  )
-}
-
-/** 回答下面的一行：写进了笔记、标了几处，和复制按钮；标过的原话列在下面，能点过去看。 */
-function AnswerFoot({ docId, wrote = [], copy, onMark }: { docId: string; wrote?: Msg['wrote']; copy?: string; onMark(id: string): void }) {
+/** 复制整段回答：最新一条一直在，旧的指上去才有 */
+function CopyAnswer({ docId, text, latest }: { docId: string; text: string; latest: boolean }) {
   const [done, setDone] = useState(false)
   useEffect(() => { if (!done) return; const t = window.setTimeout(() => setDone(false), 1600); return () => window.clearTimeout(t) }, [done])
-  const marks = wrote.filter((w) => w.what === 'mark')
-  if (!wrote.length && !copy) return null
   return (
-    <div className="mt-1 grid max-w-full gap-1 px-1 text-xs">
-      <div className="text-muted-foreground flex min-h-6 items-center gap-2">
-        {marks.length < wrote.length && <button type="button" className="text-signal flex items-center gap-1.5 hover:underline" onClick={openNotes}><NotebookPen className="size-3.5" />写进了笔记</button>}
-        {marks.length > 0 && <span>在原文上标了 {marks.length} 处</span>}
-        {copy && <Button size="icon-xs" variant="ghost" className="first:-ml-1.5" aria-label="复制回答" onClick={() => void copyText(docId, copy).then(() => setDone(true), () => toast.error('复制失败'))}>{done ? <Check /> : <Copy />}</Button>}
-      </div>
-      {marks.map((w, i) => <button key={i} type="button" className="hover:text-signal truncate border-l-2 pl-2 text-left" onClick={() => w.ref && onMark(w.ref)}>{w.text}</button>)}
-    </div>
+    <Button size="icon-xs" variant="ghost" className={cn('text-muted-foreground -ml-1.5', !latest && !done && 'opacity-0 group-hover/turn:opacity-100 focus-visible:opacity-100')} aria-label="复制回答"
+      onClick={() => void copyText(docId, text).then(() => setDone(true), () => toast.error('复制失败'))}>{done ? <Check /> : <Copy />}</Button>
   )
 }
 
@@ -375,13 +296,39 @@ function Said({ text }: { text: string }) {
 /** 目标或任务做完了：回复里留一句 */
 function Finished({ goal, tasks }: WorkDone) {
   return (
-    <p className="text-muted-foreground mt-1.5 flex items-center gap-1.5 px-1 text-xs"><Check aria-hidden className="size-3.5" />{goal ? '目标已达成' : '任务已做完'}{tasks > 0 && `，${tasks} 个步骤都核对过`}</p>
+    <p className="text-muted-foreground flex items-center gap-1.5 text-xs"><Check aria-hidden className="size-3.5" />{goal ? '目标已达成' : '任务已做完'}{tasks > 0 && `，${tasks} 个步骤都核对过`}</p>
+  )
+}
+
+/** 用户说的一句：气泡；往下读回答时钉在上面，知道这段答的是哪一问。太长的先收着，点一下展开 */
+function Asked({ text, quote, editing, onReuse }: { text: string; quote?: string; editing: boolean; onReuse(): void }) {
+  const [open, setOpen] = useState(false)
+  const [long, setLong] = useState(false)
+  const said = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => {
+    const el = said.current
+    if (!el || open) return
+    const check = () => setLong(el.scrollHeight > el.clientHeight + 2)
+    check()
+    const size = new ResizeObserver(check)
+    size.observe(el)
+    return () => size.disconnect()
+  }, [text, open])
+  return (
+    <div data-asked="" className={cn('bg-background z-[2] -mx-0.5 flex items-start justify-end gap-1 px-0.5 pt-3 pb-1.5', !open && 'sticky -top-px')}>
+      <Button size="icon-xs" variant="ghost" className="text-muted-foreground mt-1 opacity-0 group-hover/turn:opacity-100 focus-visible:opacity-100" aria-label="放回输入框" title="放回输入框" onClick={onReuse}><CornerUpLeft /></Button>
+      <div data-bubble-said="" className="grid max-w-[18.75rem] min-w-0 gap-0.5 rounded-[14px] bg-[#ededed] px-3 py-[7px] dark:bg-[#2b2b2b]">
+        {quote && <Quoted text={quote} />}
+        <div ref={said} className={cn('text-sm leading-[1.375rem] break-words whitespace-pre-wrap select-text', !open && 'line-clamp-3')}>{editing ? <Said text={text} /> : text}</div>
+        {(long || open) && <button type="button" className="text-muted-foreground hover:text-foreground w-fit text-xs leading-5" aria-expanded={open} onClick={() => setOpen(!open)}>{open ? '收起' : '展开'}</button>}
+      </div>
+    </div>
   )
 }
 
 const STARTERS = ['它要解决什么问题，得出了什么结论？', '方法是怎么一步步做的？', '证据撑得住结论吗，有哪些局限？']
 
-export function ChatPanel({ mode, docId, file, text, translated, hasPdf, onLink, onApply, inputPlaceholder, quote, onQuoted }: {
+export function ChatPanel({ mode, docId, file, text, translated, hasPdf, onLink, onApply, quote, onQuoted }: {
   mode: ChatMode
   /** 右键「引用到 Agent 对话」、划字「问 AI」送来的文字；收下后调 onQuoted */
   quote?: string | null
@@ -394,7 +341,6 @@ export function ChatPanel({ mode, docId, file, text, translated, hasPdf, onLink,
   text: string | null
   /** 眼前是译文时才有：译文的全文 */
   translated?: string
-  inputPlaceholder?: string
   onApply(base: string, after: string): boolean
 }) {
   const fakes = useMemo(() => (mode === 'edit' && hasPdf && text ? fakeTables(splitParagraphs(text)).length : 0), [mode, hasPdf, text])
@@ -470,10 +416,35 @@ export function ChatPanel({ mode, docId, file, text, translated, hasPdf, onLink,
     input$.current?.focus({ preventScroll: true })
     onQuoted?.()
   }, [quote])
-  useEffect(() => { scroller.current?.scrollTo({ top: scroller.current.scrollHeight }) }, [state.msgs, state.doing, state.work])
+  useEffect(() => showingChat(key), [key])
+  // 停在底部时才跟着往下走；往上翻了就不动，给一个回来的按钮
+  const content = useRef<HTMLDivElement>(null)
+  const stuck = useRef(true)
+  const settling = useRef(0)
+  const [away, setAway] = useState(false)
+  const toEnd = (smooth = false) => { const el = scroller.current; if (el) el.scrollTo({ top: el.scrollHeight, behavior: smooth && !matchMedia('(prefers-reduced-motion: reduce)').matches ? 'smooth' : 'instant' }) }
+  useLayoutEffect(() => { settling.current = Date.now() + 800; if (stuck.current) toEnd() }, [state.msgs, state.doing, state.work])
+  const busy = useRef(state.busy)
+  busy.current = state.busy
+  useEffect(() => {
+    // 屏外的回答排出来才知道多高、图是后到的：正在答、刚打开时接着跟；平时用户自己展开一行，不把它拽走
+    const size = new ResizeObserver(() => { if (stuck.current && (busy.current || Date.now() < settling.current)) toEnd(); else onScroll() })
+    size.observe(content.current!)
+    size.observe(scroller.current!)
+    return () => size.disconnect()
+  }, [])
+  const onScroll = () => {
+    const el = scroller.current
+    if (!el) return
+    const left = el.scrollHeight - el.scrollTop - el.clientHeight
+    stuck.current = left < 24
+    setAway(left > 80)
+  }
+  const writing = useWriting(docId)
 
   const ask = (message: string) => {
     if (!message || state.busy || text === null) return
+    stuck.current = true
     void send(key, file, text, message, picked || undefined, undefined, undefined, translated)
     setPicked('')
   }
@@ -500,6 +471,21 @@ export function ChatPanel({ mode, docId, file, text, translated, hasPdf, onLink,
     setPicked('')
     return true
   }
+  /** 停下的、出错的再来一次：换掉没答成的那一条；已经动过笔记、图片的留着 */
+  const again = (i: number) => {
+    const [q, a] = [state.msgs[i - 1], state.msgs[i]]
+    if (state.busy || text === null || q?.role !== 'user') return
+    stuck.current = true
+    if (!a.wrote?.length && !a.images?.length && !a.captures?.length && !a.remembered?.length) update(key, (s) => ({ ...s, msgs: s.msgs.filter((m) => m !== q && m !== a) }))
+    if (q.text === REFIGURE) void refigure(docId, text)
+    else void send(key, file, text, q.text, q.quote, undefined, undefined, translated)
+  }
+  const reuse = (m: Msg) => {
+    setInput(m.text)
+    setPicked(m.quote ?? '')
+    requestAnimationFrame(() => { const el = input$.current; el?.focus({ preventScroll: true }); el?.setSelectionRange(el.value.length, el.value.length) })
+  }
+  const go = (href: string, quote: string) => { const a = document.createElement('a'); a.setAttribute('href', href); a.title = quote; onLink(a) }
   const submit = () => {
     const message = input.trim()
     if (message && run(message)) setInput('')
@@ -514,155 +500,140 @@ export function ChatPanel({ mode, docId, file, text, translated, hasPdf, onLink,
   const typed = editing ? parseCommand(input) : null
   const sendable = !!input.trim() && text !== null && !(typed?.do === 'start' && !typed.text)
 
+  // 一问和它的回答算一段：问的那句才能在读这一段时钉在上面
+  let from = Math.max(0, state.msgs.length - shown)
+  while (from > 0 && state.msgs[from].role !== 'user') from--
+  const turns: { m: Msg; i: number }[][] = []
+  for (let i = from; i < state.msgs.length; i++) { const m = state.msgs[i]; if (m.role === 'user' || !turns.length) turns.push([]); turns.at(-1)!.push({ m, i }) }
+  const lastAt = state.msgs.length - 1
+  const running = work?.state === 'running'
+
+  const answer = (m: Msg, i: number) => {
+    const latest = i === lastAt
+    const retry = latest && !m.paused && !state.busy && text !== null && state.msgs[i - 1]?.role === 'user' ? () => again(i) : undefined
+    const doing = writing && !editing ? writing : state.doing
+    const said = (body: string, live?: boolean) => <Answer docId={docId} live={live}>{body}</Answer>
+    return (
+      <div key={i} className="grid w-full min-w-0 justify-items-start gap-2">
+        {m.parts?.length ? m.parts.map((part, index, parts) => {
+          const current = index === parts.length - 1 && m.live
+          return part.type === 'activity' ? <RunActivity key={index} steps={part.steps} live={current} doing={doing} />
+            : m.stopped && part.text === '已停止' ? null : <div key={index} className="w-full min-w-0">{said(part.text, current)}</div>
+        }) : (
+          <>
+            <RunActivity steps={m.activity ?? []} live={m.live} doing={doing} />
+            {m.text && !(m.stopped && m.text === '已停止') && <div className="w-full min-w-0">{said(m.text)}</div>}
+          </>
+        )}
+        {m.cut && latest && !state.busy && <Button size="xs" variant="outline" disabled={text === null} onClick={() => { stuck.current = true; void send(key, file, text!, '继续', undefined, undefined, 'again', translated) }}>继续</Button>}
+        {m.finished && <Finished {...m.finished} />}
+        {m.remembered?.map(({ preference, removed }) => (
+          <div key={preference.id} className="text-muted-foreground flex w-full items-start gap-2 text-xs leading-6">
+            <span className={cn('min-w-0 flex-1 break-words', removed && 'line-through')}>{removed ? '已删除偏好：' : '以后都会：'}{preference.text}</span>
+            {!removed && <Button size="xs" variant="ghost" className="text-foreground" onClick={() => void window.yi.memory.remove(preference.id).then(() => setMsg(key, i, (x) => ({ ...x, remembered: x.remembered?.map((r) => (r.preference.id === preference.id ? { ...r, removed: true } : r)) })))}>撤销</Button>}
+          </div>
+        ))}
+        {m.images?.map(({ edit, restored }, k) => (
+          <div key={k} className="bg-card flex w-full items-center gap-2.5 rounded-lg border p-2 text-xs">
+            <img src={assetUrl(docId, edit.file)} alt="" className="bg-background h-14 w-14 shrink-0 rounded object-contain" draggable={false} />
+            <div className="min-w-0 flex-1">
+              <p className="truncate font-medium">{edit.file}</p>
+              <p className="text-muted-foreground break-words">{restored ? '已还原' : edit.action}：{edit.beforeWidth}×{edit.beforeHeight} → {edit.width}×{edit.height}</p>
+            </div>
+            {!restored && (
+              <Button size="xs" variant="ghost" onClick={() => void window.yi.images.restore(docId, edit.backup).then(() => { bumpAssets(docId); setMsg(key, i, (x) => ({ ...x, images: x.images?.map((y, n) => (n === k ? { ...y, restored: true } : y)) })) }, (e) => toast.error(errorText(e)))}>还原</Button>
+            )}
+          </div>
+        ))}
+        {!!m.captures?.length && (
+          <div className="flex max-w-full flex-wrap gap-2" aria-label="从 PDF 截的图">
+            {m.captures.map((c) => (
+              <figure key={c.file} className="w-28">
+                <img onError={(e) => { e.currentTarget.parentElement!.hidden = true }} src={assetUrl(docId, c.file)} alt="" className="h-20 w-full rounded border bg-white object-contain" draggable={false} />
+                <figcaption className="text-muted-foreground mt-0.5 text-xs">截自第 {c.page} 页</figcaption>
+              </figure>
+            ))}
+          </div>
+        )}
+        {!!m.wrote?.length && <div className="grid w-full min-w-0 gap-2 empty:hidden"><NoteReceipts docId={docId} wrote={m.wrote} onChange={(wrote) => setMsg(key, i, (x) => ({ ...x, wrote }))} /></div>}
+        {m.proposal && (
+          <ProposalCard
+            docId={docId}
+            p={m.proposal}
+            onGo={(quote) => go('#quote', quote)}
+            onApply={() => void change(i, m.proposal!, true)}
+            onRevert={() => void change(i, m.proposal!, false)}
+            onDiscard={() => { const files = [...(m.captures ?? []).map((c) => c.file), ...(m.shots ?? [])]; if (files.length) void window.yi.chat.dropCaptures(docId, files); setMsg(key, i, (x) => ({ ...x, proposal: { ...x.proposal!, state: 'discarded' }, captures: undefined })) }}
+          />
+        )}
+        {m.stopped && !m.paused && !m.error && <p className="text-muted-foreground flex items-center gap-1 text-xs">已停止{retry && <Button size="xs" variant="ghost" className="text-foreground" onClick={retry}>重新回答</Button>}</p>}
+        {m.error && <ErrorNote text={m.error} onRetry={retry} />}
+        {!editing && !m.live && m.text && !(m.stopped && m.text === '已停止') && <CopyAnswer docId={docId} text={m.text} latest={latest} />}
+      </div>
+    )
+  }
+  /** 采纳一次改动，或者把采纳了的撤回来；稿子在这之后又改过就不动 */
+  const change = async (i: number, { base, after }: Proposal, apply: boolean) => {
+    const [was, next] = apply ? [base!, after!] : [after!, base!]
+    if (!(await confirmCover({ title: apply ? '采纳这次改动？' : '撤回这次改动？', what: '有些划过的原话会被改掉。', action: apply ? '采纳' : '撤回', covered: coveredByEdit(was, next, marks) }))) return
+    if (!onApply(was, next)) return void toast.error(apply ? '稿子在这之后被改动过，直接采纳会覆盖你的修改。请让 Agent 重新改一次。' : '稿子在这之后又改过，撤回会盖掉那些改动。可以在编辑页按 ⌘Z 一步步退回。')
+    void window.yi.chat.adopt(docId, was, next)
+    setMsg(key, i, (x) => ({ ...x, proposal: { ...x.proposal!, state: apply ? 'applied' : 'pending' } }))
+  }
+
   return (
     <div ref={panel} className="flex min-h-0 flex-1 flex-col" onClick={(e) => {
       const link = (e.target as Element).closest<HTMLAnchorElement>('.reading a[href^="#"]')
       if (link) { e.preventDefault(); onLink(link) }
     }}>
-      {fakes > 0 && !state.busy && state.msgs.at(-1)?.proposal?.state !== 'pending' && (
-        <div className="bg-muted/40 mx-3 mt-3 flex shrink-0 items-center justify-between gap-2 rounded-lg border p-2.5 text-xs">
-          <span>有 {fakes} 处图被误认成了表格</span>
-          <Button size="sm" variant="outline" className="h-6 shrink-0 px-2 text-xs" onClick={() => void refigure(docId, text!)}>换回原图</Button>
+      <div className="relative min-h-0 flex-1">
+        <div ref={scroller} data-chat-scroll="" className="h-full overflow-auto overscroll-contain px-4 pb-3" onScroll={onScroll}>
+          <div ref={content}>
+            {!state.msgs.length && (
+              editing ? <p className="text-muted-foreground pt-6 text-center text-sm">告诉我怎么改这篇稿子</p> : state.loaded && (
+                <div className="grid gap-1.5 pt-5">
+                  <p className="text-sm font-medium">想从这篇论文里弄清什么？</p>
+                  <ul className="grid">
+                    {STARTERS.map((q) => <li key={q}><button type="button" className="hover:bg-accent -mx-2 rounded-md px-2 py-1.5 text-left text-sm" onClick={() => ask(q)}>{q}</button></li>)}
+                  </ul>
+                </div>
+              )
+            )}
+            {from > 0 && <div className="grid pt-3"><Button size="xs" variant="ghost" className="text-muted-foreground justify-self-center" onClick={() => { stuck.current = false; setShown((n) => n + PAGE * 2) }}>更早的对话</Button></div>}
+            {turns.map((turn) => (
+              <section key={turn[0].i} data-turn="" className={cn('group/turn -mx-1 grid min-w-0 gap-2 px-1 pb-3', !turn.some(({ m }) => m.live) && '[content-visibility:auto] [contain-intrinsic-size:auto_12rem]')}>
+                {turn.map(({ m, i }) => (m.role === 'agent' ? answer(m, i) : <Asked key={i} text={m.text} quote={m.quote} editing={editing} onReuse={() => reuse(m)} />))}
+              </section>
+            ))}
+          </div>
         </div>
-      )}
-      <div ref={scroller} className="min-h-0 flex-1 overflow-auto px-3 py-3">
+        {away && <Button size="icon-sm" variant="outline" className="bg-card animate-in fade-in absolute bottom-2 left-1/2 z-10 -translate-x-1/2 rounded-full shadow-md duration-150 motion-reduce:animate-none" aria-label="回到最新" title="回到最新" onClick={() => { stuck.current = true; toEnd(true) }}><ArrowDown /></Button>}
+        <CiteCard docId={docId} scroller={scroller} onGo={go} />
+      </div>
+      <AskBox
+        input={input$} value={input} onValue={setInput} onSend={submit} sendable={sendable && !state.busy}
+        onStop={state.busy && !running /* 目标、任务在做时，上面那行有暂停 */ ? () => void window.yi.chat.cancel(docId, mode) : undefined}
+        quote={picked} onUnquote={() => setPicked('')}
+        menu={<SlashMenu id={menuId} items={menu.items} active={menu.active} onHover={menu.setAt} onPick={pick} />}
+        onKey={menu.onKeyDown} onBlur={menu.close}
+        placeholder={waiting ? '补充说明，发送后接着做' : undefined}
+        aria-label={editing ? '告诉 Agent 怎么改' : '问关于这篇论文的问题'}
+        aria-haspopup={editing ? 'listbox' : undefined}
+        aria-controls={menu.items.length ? menuId : undefined}
+        aria-activedescendant={menu.items.length ? `${menuId}-${menu.active}` : undefined}
+      >
+        {fakes > 0 && !state.busy && state.msgs.at(-1)?.proposal?.state !== 'pending' && (
+          <Notice><span className="min-w-0 flex-1">有 {fakes} 处图被误认成了表格</span><Button type="button" size="xs" variant="ghost" onClick={() => { stuck.current = true; void refigure(docId, text!) }}>换回原图</Button></Notice>
+        )}
         {edits > 0 && (
-          <div className="bg-muted/40 mb-3 flex items-center justify-between gap-2 rounded-lg border p-2.5 text-xs">
-            <span>你手改了 {edits} 处，要让 Agent 从中学习偏好吗？</span>
-            <div className="flex shrink-0 items-center gap-1">
-              {!learning && <Button size="sm" variant="ghost" className="text-muted-foreground h-6 px-2 text-xs" onClick={() => void ignoreEdits()}>忽略</Button>}
-              <Button size="sm" variant="outline" className="h-6 px-2 text-xs" disabled={learning || state.busy} onClick={() => void learn()}>
-                {learning ? <><Loader2 className="size-3 animate-spin" />学习中</> : '学习'}
-              </Button>
-            </div>
-          </div>
+          <Notice>
+            <span className="min-w-0 flex-1">你手改了 {edits} 处，要记住这些改法吗？</span>
+            {!learning && <Button type="button" size="xs" variant="ghost" className="text-muted-foreground" onClick={() => void ignoreEdits()}>忽略</Button>}
+            <Button type="button" size="xs" variant="ghost" disabled={learning || state.busy} onClick={() => void learn()}>{learning ? <><Loader2 className="animate-spin" />正在看</> : '记住'}</Button>
+          </Notice>
         )}
-        {!state.msgs.length && !edits && !fakes && (
-          editing ? <p className="text-muted-foreground pt-6 text-center text-sm">告诉我怎么改这篇稿子</p> : state.loaded && (
-            <div className="grid gap-3 pt-6">
-              <p className="text-muted-foreground px-2 text-sm">想从这篇论文里弄清什么？</p>
-              <ul className="grid">
-                {STARTERS.map((q) => <li key={q}><button type="button" className="hover:bg-accent w-full rounded-md px-2 py-1.5 text-left text-sm" onClick={() => ask(q)}>{q}</button></li>)}
-              </ul>
-            </div>
-          )
-        )}
-        <div className="grid gap-3">
-          {state.msgs.length > shown && (
-            <Button size="xs" variant="ghost" className="text-muted-foreground justify-self-center" onClick={() => setShown((n) => n + PAGE * 2)}>更早的对话</Button>
-          )}
-          {state.msgs.map((m, i) => i < state.msgs.length - shown ? null : (
-            <div key={i} className={cn('flex flex-col', !m.live && '[content-visibility:auto] [contain-intrinsic-size:auto_9rem]', m.role === 'user' ? 'items-end' : 'items-start')}>
-              {m.quote && <p className="text-muted-foreground mb-1 max-w-full rounded border-l-2 pl-2 text-xs break-words">{clip(m.quote, 80)}</p>}
-              {m.role === 'agent' && (
-                <div className="grid w-full min-w-0 gap-2">
-                  {m.parts?.length ? m.parts.map((part, index, parts) => {
-                    const current = index === parts.length - 1
-                    return part.type === 'activity' ? (
-                      <RunActivity key={index} steps={part.steps} live={current && m.live} doing={state.doing} failed={current && !!m.error} stopped={current && m.stopped} />
-                    ) : (
-                      <Markdown key={index} docId={docId} sidebar className="px-1">{part.text}</Markdown>
-                    )
-                  }) : (
-                    <>
-                      <RunActivity steps={m.activity ?? []} live={m.live} doing={state.doing} failed={!!m.error} stopped={m.stopped} />
-                      {m.text && <Markdown docId={docId} sidebar className="px-1">{m.text}</Markdown>}
-                    </>
-                  )}
-                </div>
-              )}
-              {m.role === 'user' && m.text && (
-                <div className="bg-primary text-primary-foreground max-w-full rounded-2xl px-3 py-2 text-sm leading-relaxed break-words whitespace-pre-wrap">
-                  {editing ? <Said text={m.text} /> : m.text}
-                </div>
-              )}
-              {m.cut && i === state.msgs.length - 1 && !state.busy && <Button size="xs" variant="outline" className="mt-1.5 ml-1" disabled={text === null} onClick={() => void send(key, file, text!, '继续', undefined, undefined, 'again', translated)}>继续</Button>}
-              {m.finished && <Finished {...m.finished} />}
-              {m.remembered?.map(({ preference, removed }) => (
-                <div key={preference.id} className="text-muted-foreground mt-1.5 flex max-w-full items-start gap-1.5 rounded-lg border border-dashed px-2 py-1 text-xs">
-                  <span className={cn('min-w-0 break-words', removed && 'line-through')}>{removed ? '已删除偏好：' : '已记住：'}{preference.text}</span>
-                  {!removed && (
-                    <button className="hover:text-foreground shrink-0 underline" onClick={() => void window.yi.memory.remove(preference.id).then(() => setMsg(key, i, (x) => ({ ...x, remembered: x.remembered?.map((r) => (r.preference.id === preference.id ? { ...r, removed: true } : r)) })))}>撤销</button>
-                  )}
-                </div>
-              ))}
-              {m.images?.map(({ edit, restored }, k) => (
-                <div key={k} className="bg-muted/40 mt-1.5 flex max-w-full items-center gap-2.5 rounded-lg border p-2 text-xs">
-                  <img src={assetUrl(docId, edit.file)} alt="" className="bg-background h-14 w-14 shrink-0 rounded object-contain" draggable={false} />
-                  <div className="min-w-0 flex-1">
-                    <p className="truncate font-medium">{edit.file}</p>
-                    <p className="text-muted-foreground break-words">{restored ? '已还原' : edit.action}：{edit.beforeWidth}×{edit.beforeHeight} → {edit.width}×{edit.height}</p>
-                  </div>
-                  {!restored && (
-                    <Button size="sm" variant="outline" className="h-6 shrink-0 px-2 text-xs" onClick={() => void window.yi.images.restore(docId, edit.backup).then(() => { bumpAssets(docId); setMsg(key, i, (x) => ({ ...x, images: x.images?.map((y, n) => (n === k ? { ...y, restored: true } : y)) })) }, (e) => toast.error(errorText(e)))}>还原</Button>
-                  )}
-                </div>
-              ))}
-              {!!m.captures?.length && (
-                <div className="mt-1.5 flex max-w-full flex-wrap gap-2" aria-label="从 PDF 截的图">
-                  {m.captures.map((c) => (
-                    <figure key={c.file} className="w-28">
-                      <img onError={(e) => { e.currentTarget.parentElement!.hidden = true }} src={assetUrl(docId, c.file)} alt="" className="h-20 w-full rounded border bg-white object-contain" draggable={false} />
-                      <figcaption className="text-muted-foreground mt-0.5 text-xs">截自第 {c.page} 页</figcaption>
-                    </figure>
-                  ))}
-                </div>
-              )}
-              {m.role === 'agent' && <AnswerFoot docId={docId} wrote={m.wrote} copy={!editing && !m.live ? m.text : undefined} onMark={(id) => { const a = document.createElement('a'); a.href = '#mark-' + id; onLink(a) }} />}
-              {m.proposal && (
-                <ProposalCard
-                  docId={docId}
-                  p={m.proposal}
-                  onApply={async () => {
-                    const { base, after } = m.proposal!
-                    if (!(await confirmCover({ title: '采纳这次改动？', what: '有些划过的原话会被改掉。', action: '采纳', covered: coveredByEdit(base!, after!, marks) }))) return
-                    if (!onApply(base!, after!)) return void toast.error('稿子在这之后被改动过，直接采纳会覆盖你的修改。请让 Agent 重新改一次。')
-                    void window.yi.chat.adopt(docId, base!, after!)
-                    setMsg(key, i, (x) => ({ ...x, proposal: { ...x.proposal!, state: 'applied' } }))
-                  }}
-                  onDiscard={() => { const files = [...(m.captures ?? []).map((c) => c.file), ...(m.shots ?? [])]; if (files.length) void window.yi.chat.dropCaptures(docId, files); setMsg(key, i, (x) => ({ ...x, proposal: { ...x.proposal!, state: 'discarded' }, captures: undefined })) }}
-                />
-              )}
-              {m.error && <ErrorNote text={m.error} />}
-            </div>
-          ))}
-        </div>
-      </div>
-      <div className="shrink-0 border-t p-3">
         {work && <WorkBar view={work} onPause={pause} onResume={() => resume()} onEnd={end} />}
-        {picked && (
-          <div className="text-muted-foreground mb-2 flex items-center gap-1.5 rounded border-l-2 pl-2 text-xs">
-            <span className="min-w-0 flex-1 truncate">引用选中内容：{clip(picked, 40)}</span>
-            <button aria-label="取消引用" className="hover:text-foreground shrink-0" onClick={() => setPicked('')}><X className="size-3" /></button>
-          </div>
-        )}
-        <div className="relative flex items-end gap-2">
-          <SlashMenu id={menuId} items={menu.items} active={menu.active} onHover={menu.setAt} onPick={pick} />
-          <Textarea
-            ref={input$}
-            value={input}
-            onChange={(e) => setInput(e.target.value)}
-            onKeyDown={(e) => {
-              if (menu.onKeyDown(e)) return
-              // 输入法选词时的回车不算发送
-              if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); submit() }
-            }}
-            onBlur={menu.close}
-            aria-haspopup={editing ? 'listbox' : undefined}
-            aria-controls={menu.items.length ? menuId : undefined}
-            aria-activedescendant={menu.items.length ? `${menuId}-${menu.active}` : undefined}
-            placeholder={waiting ? '补充说明，发送后接着做' : inputPlaceholder}
-            aria-label={editing ? '告诉 Agent 怎么改' : '问关于这篇论文的问题'}
-            className="max-h-40 min-h-9 resize-none py-1.5 text-sm"
-            rows={1}
-          />
-          {state.busy ? (
-            <Button size="icon" variant="outline" className="size-9 shrink-0" aria-label="停止" onClick={() => void window.yi.chat.cancel(docId, mode)}><Square className="size-3.5" /></Button>
-          ) : (
-            <Button size="icon" className="size-9 shrink-0" aria-label="发送" disabled={!sendable} onClick={submit}><Send className="size-4" /></Button>
-          )}
-        </div>
-      </div>
+      </AskBox>
     </div>
   )
 }

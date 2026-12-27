@@ -23,14 +23,13 @@ export function WorkBar({ view, onPause, onResume, onEnd }: { view: WorkView; on
   const Icon = view.goal ? Target : ListTodo
   const step = currentStep(view.steps)
   return (
-    <section data-work-bar="" aria-label={`${what}，${status}`} className="bg-card mb-2 overflow-hidden rounded-lg border text-xs">
-      <div className="flex min-h-9 items-center gap-2 py-1 pr-1 pl-2.5">
-        <Icon aria-hidden className="text-muted-foreground size-3.5 shrink-0" />
-        <span className="shrink-0 font-medium">{what}</span>
-        <span className="text-muted-foreground min-w-0 flex-1 truncate">{view.title}</span>
+    <section data-work-bar="" aria-label={`${what}，${status}`} className="border-b text-xs">
+      <div className="flex min-h-9 items-center gap-2 pt-1 pr-1 pl-3">
+        <Icon role="img" aria-label={what} className="text-muted-foreground size-3.5 shrink-0" />
+        <span className="min-w-0 flex-1 truncate text-sm font-medium" title={view.title}>{view.title}</span>
         <span className="flex shrink-0 items-center gap-1.5 tabular-nums">
           <span aria-hidden className={cn('size-1.5 rounded-full', running ? 'bg-foreground' : view.pausedBy === 'input' ? 'bg-signal' : view.pausedBy === 'error' ? 'bg-destructive' : 'bg-muted-foreground/50')} />
-          <span className={cn(running && 'agent-activity-shimmer')}>{status}</span>
+          <span className={cn(running ? 'agent-activity-shimmer' : view.pausedBy === 'input' && 'text-signal')}>{status}</span>
           {elapsed && <span className="text-muted-foreground">{elapsed}</span>}
         </span>
         <span className="flex shrink-0">
@@ -42,14 +41,14 @@ export function WorkBar({ view, onPause, onResume, onEnd }: { view: WorkView; on
       </div>
       {view.steps.length > 0 && (
         <>
-          <button type="button" aria-expanded={open} aria-label="任务步骤" onClick={() => setOpen((value) => !value)} className="hover:bg-muted/60 flex min-h-8 w-full items-center gap-2 border-t px-2.5 py-1 text-left">
-            <ChevronRight aria-hidden className={cn('text-muted-foreground size-3.5 shrink-0 motion-safe:transition-transform', open && 'rotate-90')} />
-            <span className="min-w-0 flex-1 truncate">{open ? '全部步骤' : step?.text ?? '步骤都做完了'}</span>
+          <button type="button" aria-expanded={open} aria-label="任务步骤" onClick={() => setOpen((value) => !value)} className="hover:bg-muted/60 flex min-h-7 w-full items-center gap-2 pr-3 pb-1 pl-3 text-left">
+            <span className="text-muted-foreground min-w-0 flex-1 truncate">{open ? '全部步骤' : step?.text ?? '步骤都做完了'}</span>
             <span className="text-muted-foreground shrink-0 tabular-nums">{doneCount(view.steps)}/{view.steps.length}</span>
+            <ChevronRight aria-hidden className={cn('text-muted-foreground size-3.5 shrink-0 motion-safe:transition-transform', open && 'rotate-90')} />
           </button>
           <div className={cn('grid motion-safe:transition-[grid-template-rows] motion-safe:duration-200', open ? 'grid-rows-[1fr]' : 'grid-rows-[0fr]')}>
             <div className="min-h-0 overflow-hidden" inert={!open}>
-              <ol className="max-h-52 overflow-auto overscroll-contain px-2.5 pb-2" aria-label="步骤">
+              <ol className="max-h-52 overflow-auto overscroll-contain px-3 pb-2" aria-label="步骤">
                 {view.steps.map((item) => {
                   const Mark = ICONS[item.status]
                   const over = item.status === 'done' || item.status === 'skipped'

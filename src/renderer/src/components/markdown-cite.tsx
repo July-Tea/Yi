@@ -9,5 +9,5 @@ export function MarkdownCite({ kind, quote, label, href, title, children }: { ki
   useCites()
   if (!doc) return <a href={href} title={title}>{children}</a>
   const info = citeInfo(doc, { quote: quote || null, label, href })
-  return <span className={kind === 'chip' ? 'yi-cite' : 'yi-cite-from'} data-cite={kind} data-href={href} data-quote={quote} data-label={label}>{kind === 'chip' ? info.label : info.where || '原文'}</span>
+  return <span className={kind === 'chip' ? 'yi-cite' : 'yi-cite-from'} data-cite={kind} data-href={href} data-quote={quote} data-label={label} data-lost={kind === 'chip' && info.lost ? '' : undefined}>{kind === 'chip' ? info.label : info.where || '原文'}</span>
 }
