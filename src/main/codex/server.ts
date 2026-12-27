@@ -117,7 +117,10 @@ export class Server {
       this.asked.delete(m.id!)
       return m.error ? waiting?.fail(new Error(`Codex 出错：${m.error.message}`)) : waiting?.done(m.result)
     }
-    if (m.method === 'account/rateLimits/updated') return void this.account().then((a) => { if (!a.own) quota.take(limitsOf(p.rateLimits), [...this.threads.values()].some((t) => t.remind)) }, () => {})
+    if (m.method === 'account/rateLimits/updated') {
+      const remind = [...this.threads.values()].some((t) => t.remind) // 现在就看：等账号信息回来，这一段可能已经做完了
+      return void this.account().then((a) => { if (!a.own) quota.take(limitsOf(p.rateLimits), remind) }, () => {})
+    }
     thread?.take(m.method, p)
   }
 

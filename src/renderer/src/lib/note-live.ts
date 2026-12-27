@@ -5,7 +5,7 @@
 import katex from 'katex'
 import { ensureSyntaxTree, syntaxTree } from '@codemirror/language'
 import { EditorState, RangeSet, StateEffect, StateField, type Range } from '@codemirror/state'
-import { Decoration, EditorView, WidgetType, showTooltip, type DecorationSet, type Tooltip } from '@codemirror/view'
+import { Decoration, EditorView, ViewPlugin, WidgetType, showTooltip, type DecorationSet, type Tooltip } from '@codemirror/view'
 import type { SyntaxNode } from '@lezer/common'
 import { isLooseMark, textAlign, type Align } from '@shared/captions'
 import { imageLookOf, markerOf } from '@shared/columns'
@@ -47,6 +47,7 @@ class Tex extends WidgetType {
   eq(o: Tex) { return o.tex === this.tex }
   toDOM() {
     const el = document.createElement('span')
+    el.className = 'yi-note-tex'
     katex.render(this.tex, el, { throwOnError: false })
     return el
   }
@@ -267,6 +268,9 @@ function build(state: EditorState, host: NoteHost): DecorationSet {
         case 'EmphasisMark': case 'StrikethroughMark': case 'CodeMark':
           if (node.parent && !near(node.parent.from, node.parent.to)) cover(from, to)
           return
+        case 'Escape': // \* 就是一个星号：前面的反斜杠藏起来
+          if (!near(from, to)) cover(from, from + 1)
+          return
         case 'InlineMath': {
           if (near(from, to)) return false
           const tex = doc.sliceString(from, to).replace(/^\$\$?|\$\$?$/g, '')
@@ -375,6 +379,18 @@ const settle = EditorView.updateListener.of((u) => {
   setTimeout(() => { const on = u.view.hasFocus; if (u.view.dom.isConnected && on !== u.view.state.field(focused)) u.view.dispatch({ effects: setFocus.of(on) }) })
 })
 
+/** 行内公式里有一截比一行还宽、折不了行的：在自己的框里横滚 */
+const wideTex = ViewPlugin.define((view) => {
+  const key = {}
+  const check = () => view.requestMeasure({
+    key,
+    read: () => { const room = view.contentDOM.clientWidth; return [...view.contentDOM.querySelectorAll('.yi-note-tex')].map((el) => [el, [...el.querySelectorAll('.katex-html > *')].some((b) => b.getBoundingClientRect().width > room)] as const) },
+    write: (list) => { for (const [el, wide] of list) el.toggleAttribute('data-wide', wide) }
+  })
+  check()
+  return { update: (u) => { if (u.docChanged || u.geometryChanged || u.viewportChanged || u.selectionSet || u.focusChanged) check() } }
+})
+
 export function livePreview(host: NoteHost) {
   const field = StateField.define<DecorationSet>({
     create: (state) => build(state, host),
@@ -385,5 +401,5 @@ export function livePreview(host: NoteHost) {
       return set.update({ filter: (_a, _b, d) => !!d.spec.cite })
     })]
   })
-  return [focused, EditorView.focusChangeEffect.of((_s, focusing) => setFocus.of(focusing)), settle, field, mathTip, fresh, flashField, flashed, draftField(host)]
+  return [focused, EditorView.focusChangeEffect.of((_s, focusing) => setFocus.of(focusing)), settle, field, wideTex, mathTip, fresh, flashField, flashed, draftField(host)]
 }

@@ -431,11 +431,13 @@
 .yi-note-block img:first-child:last-child { margin-block: 0; }
 .yi-note-peek { opacity: .75; }
 .yi-note-pic { cursor: zoom-in; }
+.yi-note-tex { word-break: normal; overflow-wrap: normal; }
+.yi-note-tex[data-wide] { display: inline-block; max-width: 100%; overflow: auto hidden; vertical-align: middle; }
 .yi-note-editor .cm-tooltip:has(> .yi-note-tip), .yi-note-editor .cm-tooltip.yi-note-tip { border: 1px solid var(--border); border-radius: .5rem; background: var(--popover); box-shadow: 0 4px 12px rgb(0 0 0 / .1); padding: .3em .7em; margin-bottom: 4px; }
 .yi-note-draft { padding-top: .8em; }
 .yi-said { font-size: .875rem; line-height: 1.6; }
 .yi-said > :first-child { margin-top: 0; } .yi-said > :last-child { margin-bottom: 0; }
-:is(.yi-note-block > div, .yi-note-peek, .yi-note-draft) > .reading { white-space: normal; } /* 编辑器里换行会照样显示，成了多余的空行 */
+:is(.yi-note-block > div, .yi-note-peek, .yi-note-draft) > .reading { white-space: normal; word-break: normal; } /* 编辑器里换行会照样显示，成了多余的空行；单词会从中间断开，宽表格就碎了 */
 .yi-note-draft .reading > * { margin-block: .45em; }
 .yi-note-gap { line-height: .8; font-size: .9em; }
 :is(.yi-note-block, .yi-note-draft) a { color: var(--signal); font-weight: inherit; text-decoration: none; }
@@ -510,7 +512,7 @@
 .sidebar-markdown a[href^="#page-"]:hover { background: color-mix(in oklch, var(--signal) 26%, transparent); }
 .sidebar-markdown a[href^="#"]:hover { text-decoration-color: var(--signal); }
 .yi-note-editor .cm-editor { outline: none; background: transparent; }
-.yi-note-editor .cm-content { padding: 0; font-family: inherit; line-height: 1.7; caret-color: var(--foreground); }
+.yi-note-editor .cm-content { min-width: 0; /* 不然里面最宽的公式、表格会把整页撑开 */ padding: 0; font-family: inherit; line-height: 1.7; caret-color: var(--foreground); }
 .yi-note-editor .cm-line { padding: 0; }
 .yi-note-editor .cm-scroller { font-family: inherit; overflow: visible; }
 ::highlight(yi-ref) { background-color: color-mix(in oklch, var(--signal) 18%, transparent); }

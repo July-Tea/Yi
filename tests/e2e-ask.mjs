@@ -158,11 +158,14 @@ try {
     script = [{ content: 'plain' }, call('edit', { path: 'doc.md', edits: [{ oldText: 'is much faster and more', newText: 'is far faster and much more' }, { oldText: TWO[1], newText: 'To counteract this effect we scale the products.' }] }), { content: '改好了。' }]
     await say('润色一下')
     const proposal = panel.getByRole('region', { name: '建议改动' })
-    await proposal.getByText('改了 2 段').waitFor(); await idle()
-    assert.deepEqual(await proposal.locator('del').allInnerTexts(), ['much', 'them']); assert.deepEqual((await proposal.locator('ins').allInnerTexts()).map((t) => t.trim()), ['far', 'much', 'the products'])
+    await proposal.getByRole('button', { name: '稿子改了 2 处' }).waitFor(); await idle()
+    const words = async () => [await proposal.locator('del').allInnerTexts(), (await proposal.locator('ins').allInnerTexts()).map((t) => t.trim())]
+    assert.deepEqual(await words(), [['much'], ['far', 'much']])
+    await proposal.getByRole('button', { name: /^4 Why scale/ }).click(); assert.deepEqual(await words(), [['them'], ['the products']], '一次只开一节')
+    await proposal.getByRole('button', { name: /^3.2 Scaled attention/ }).click()
     await shot('proposal')
     await proposal.locator('[data-change]').first().click(); await until('跳到那一段', async () => (await now()).includes('Dot-product attention is much faster'))
-    await proposal.getByRole('button', { name: '采纳' }).click(); await proposal.getByText('已采纳，改了 2 段').waitFor(); await until('写进稿子', () => draft().includes('far faster'))
+    await proposal.getByRole('button', { name: '采纳' }).click(); await proposal.getByText('已采纳，改了 2 处').waitFor(); await until('写进稿子', () => draft().includes('far faster'))
     await proposal.getByRole('button', { name: '撤回' }).click(); await until('撤回', () => draft() === before)
     await proposal.getByRole('button', { name: '放弃' }).click(); await proposal.getByText('已放弃，稿子没变').waitFor()
     await shot('edit')

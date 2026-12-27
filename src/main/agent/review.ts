@@ -310,6 +310,9 @@ export function describeStep(tool?: string, args?: unknown): string {
   if (tool === 'add_mark') return '在原文上批注'
   if (tool === 'read_notes') return '看笔记'
   if (tool === 'write_notes') return '写笔记'
+  if (tool === 'web_search') return `上网查${[(args as { queries?: unknown } | null)?.queries ?? []].flat().map((q) => `「${String(q).slice(0, 60)}」`).join('')}`
+  if (tool === 'fetch_content') return `读网页 ${[(args as { urls?: unknown } | null)?.urls ?? []].flat().map((u) => (URL.canParse(String(u)) ? new URL(String(u)).hostname.replace(/^www\./, '') : '')).join('、')}`.trim()
+  if (tool === 'get_search_content') return '接着读网页'
   return '思考中'
 }
 

@@ -8,6 +8,7 @@ const WORDS: [RegExp, string, string][] = [
   [/^read_notes$/, '看笔记', '看了笔记'],
   [/^write_notes$/, '写笔记', '写了笔记'],
   [/_notes$/, '排笔记', '排了笔记'],
+  [/^(?:web_search|fetch_content|get_search_content)$/, '上网查', '上网查了'],
   [/^read_marks$/, '看批注', '看了批注'],
   [/^add_mark$/, '标原文', '标了原文'],
   [/^(?:make|edit|read)_widget$/, '做组件', '做了组件'],
@@ -19,11 +20,42 @@ const WORDS: [RegExp, string, string][] = [
   [/goal$|^task_|^yi_/, '理步骤', '理了步骤'],
   [/^(?:read|find_|view_|list_|zoom_)/, '看论文', '看了论文']
 ]
+/** 连着做的同一件事并成一句时，数的是什么 */
+const unitOf = (tool: string) => (/^(?:view|compare)_page$/.test(tool) ? '页' : /^edit$|_notes$/.test(tool) ? '处' : '步')
 const wordOf = (tool: string) => WORDS.find(([r]) => r.test(tool)) ?? [null, '做事', '用了工具']
 const timeOf = (ms: number) => { const s = Math.max(0, Math.floor(ms / 1000)); return s < 60 ? `${s} 秒` : `${Math.floor(s / 60)} 分${s % 60 ? ` ${s % 60} 秒` : ''}` }
 
-/** 一段过程收成一行：做了什么、用了多久；点开看每一步。什么工具都没用的不占地方。 */
-export function RunActivity({ steps, live, doing }: { steps: ChatActivity[]; live?: boolean; /** 现在在做什么 */ doing: string }) {
+/** 一轮里先后发生的：做的几步，或中间说的一句 */
+export type RunPart = { steps: ChatActivity[] } | { said: string }
+interface Row { key: string; text: string; time: string; failed?: boolean; live?: boolean }
+
+const spentOf = (steps: ChatActivity[]) => steps.reduce((ms, s) => ms + (s.finishedAt ? s.finishedAt - s.startedAt : 0), 0)
+/** 连着做了好几回的同一件事并成一句；查了什么、读了哪个网页各列各的 */
+function rowsOf(steps: ChatActivity[]): Row[] {
+  const groups: ChatActivity[][] = []
+  for (const s of steps) {
+    const last = groups.at(-1)
+    if (last && s.tool && last[0].tool && wordOf(s.tool)[2] === wordOf(last[0].tool)[2]) last.push(s)
+    else groups.push([s])
+  }
+  return groups.flatMap((g): Row[] => {
+    const alike = g.every((s) => s.label === g[0].label)
+    const merge = g.length > 1 && (alike || (g.length > 3 && !/^上网查/.test(wordOf(g[0].tool!)[2])))
+    if (!merge) return g.map((s) => ({ key: s.key, text: s.label, failed: s.status === 'failed', live: s.status === 'running', time: s.status === 'failed' ? '没做成' : s.status === 'interrupted' ? '中断了' : s.finishedAt ? timeOf(s.finishedAt - s.startedAt) : '' }))
+    const bad = g.filter((s) => s.status === 'failed').length
+    const units = new Set(g.map((s) => unitOf(s.tool!)))
+    return [{ key: g[0].key, text: `${wordOf(g[0].tool!)[2]}，${g.length - bad} ${units.size === 1 ? [...units][0] : '步'}${bad ? `，${bad} 步没做成` : ''}`, live: g.some((s) => s.status === 'running'), time: timeOf(spentOf(g)) }]
+  })
+}
+
+/** 现在在做什么 */
+export function doingOf(steps: ChatActivity[], doing: string): string {
+  const active = steps.find((step) => step.tool && step.status === 'running')
+  return active && (!doing || doing === active.label) ? `正在${wordOf(active.tool!)[1]}` : doing || '正在想'
+}
+
+/** 整轮的过程收成一行：做了什么、用了多久；点开按先后看每一步和中间说的话。什么工具都没用的不占地方。 */
+export function RunActivity({ parts, live, doing }: { parts: RunPart[]; live?: boolean; /** 现在在做什么 */ doing: string }) {
   const [open, setOpen] = useState(false)
   const [, tick] = useState(0)
   useEffect(() => {
@@ -31,28 +63,31 @@ export function RunActivity({ steps, live, doing }: { steps: ChatActivity[]; liv
     const timer = window.setInterval(() => tick((value) => value + 1), 1000)
     return () => window.clearInterval(timer)
   }, [live])
-  const shown = steps.filter((step) => step.tool || (step.key.startsWith('retry:') && step.label))
-  if (!live && !shown.length) return null
-  const active = steps.find((step) => step.tool && step.status === 'running')
+  const steps = parts.flatMap((p) => ('steps' in p ? p.steps : []))
+  const isShown = (step: ChatActivity) => !!step.tool || (step.key.startsWith('retry:') && !!step.label)
+  const shown = steps.filter(isShown)
+  const more = shown.length > 0 || parts.some((p) => 'said' in p)
+  if (!live && !more) return null
   const did = [...new Set(shown.filter((s) => s.tool).map((s) => wordOf(s.tool!)[2]))]
   const failed = shown.filter((step) => step.status === 'failed').length
   const start = steps[0]?.startedAt
   const spent = start === undefined ? 0 : (live ? Date.now() : Math.max(...steps.map((step) => step.finishedAt ?? step.startedAt))) - start
-  const label = live ? (active && (!doing || doing === active.label) ? `正在${wordOf(active.tool!)[1]}` : doing || '正在想')
-    : [...did.slice(0, 3), ...(did.length > 3 ? ['还有别的'] : []), ...(failed ? [`${failed} 步没做成`] : [])].join('，') || '重新连接过'
+  const label = live ? doingOf(steps, doing)
+    : [...did.slice(0, 3), ...(did.length > 3 ? ['还有别的'] : []), ...(failed ? [`${failed} 步没做成`] : [])].join('，') || (shown.length ? '重新连接过' : '想了想')
+  const rows = open ? parts.flatMap((p, i): Row[] => ('said' in p ? [{ key: 'said' + i, text: p.said, time: '' }] : rowsOf(p.steps.filter(isShown)))) : []
   return (
     <div className="w-full min-w-0 text-xs" aria-label="Agent 执行过程">
-      <button type="button" aria-expanded={shown.length ? open : undefined} disabled={!shown.length} onClick={() => setOpen((value) => !value)}
+      <button type="button" aria-expanded={more ? open : undefined} disabled={!more} onClick={() => setOpen((value) => !value)}
         className="text-muted-foreground not-disabled:hover:text-foreground focus-visible:ring-ring flex max-w-full items-center gap-1 rounded text-left leading-5 outline-none focus-visible:ring-2">
         <span className={cn('min-w-0 break-words tabular-nums', live && 'agent-activity-shimmer')}>{label}{spent >= 1000 && `，${timeOf(spent)}`}</span>
-        {shown.length > 0 && <ChevronRight aria-hidden className={cn('size-3 shrink-0 motion-safe:transition-transform', open && 'rotate-90')} />}
+        {more && <ChevronRight aria-hidden className={cn('size-3 shrink-0 motion-safe:transition-transform', open && 'rotate-90')} />}
       </button>
       {open && (
         <ul className="text-muted-foreground mt-0.5 grid gap-0.5 leading-5">
-          {shown.map((step) => (
-            <li key={step.key} className="flex items-start justify-between gap-3">
-              <span className={cn('min-w-0 break-words', step.status === 'running' && 'agent-activity-shimmer')}>{step.label}</span>
-              <span className={cn('shrink-0 tabular-nums', step.status === 'failed' && 'text-destructive')}>{step.status === 'failed' ? '没做成' : step.status === 'interrupted' ? '中断了' : step.finishedAt ? timeOf(step.finishedAt - step.startedAt) : ''}</span>
+          {rows.map((row) => (
+            <li key={row.key} className="flex items-start justify-between gap-3">
+              <span className={cn('min-w-0 break-words', row.live && 'agent-activity-shimmer')}>{row.text}</span>
+              <span className={cn('shrink-0 tabular-nums', row.failed && 'text-destructive')}>{row.time}</span>
             </li>
           ))}
         </ul>

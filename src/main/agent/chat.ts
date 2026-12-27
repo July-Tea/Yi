@@ -2,7 +2,7 @@
  * 对话 Agent 的会话管理（依赖 Electron：文档库路径、设置、PDF 页面）。
  * 日志只记轮数、工具次数、耗时与状态，不记对话和稿子的内容。
  */
-import { headingAt, patchOf, type NoteDraft, type NoteEdit } from '@shared/notes'
+import { headingAt, patchOf, sectionAt, type NoteDraft, type NoteEdit } from '@shared/notes'
 import { reasonOf } from '../reason'
 import { randomUUID } from 'node:crypto'
 import { copyFile, mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises'
@@ -12,6 +12,8 @@ import { pairChanges, paragraphDiff, rebase } from '@shared/diff'
 import type { Mark } from '@shared/marks'
 import type { Capture, ChatEvent, ChatMode, ChatRequest, ChatResult, LearnResult, MarkEvent, Preference, QuickRequest, StoredChatMessage, Wrote } from '@shared/types'
 import { configured } from '../llm'
+import { callWeb } from '../web'
+import { webTools } from './web-tools'
 import { logger } from '../log'
 import { atomicWrite, docPath, libraryDir } from '../library'
 import { readBaseline, writeBaseline } from '../baseline'
@@ -81,6 +83,8 @@ export function attach(id: string, deps: Pick<ChatDeps, 'emit'>, mode: ChatMode 
 const exists = (file: string) => stat(file).then(() => true, () => false)
 const chatDir = async (id: string, mode: ChatMode = 'edit') => join(await docPath(id), mode === 'edit' ? '.chat' : '.chat-ask')
 
+const onWeb = (id: string, said: () => string) => webTools(callWeb, async () => [said(), ...(await history(id, 'ask')).map((m) => m.text), await readNotes(id)].join('\n'))
+
 async function open(id: string, deps: ChatDeps, mode: ChatMode): Promise<Session> {
   const settings = await getSettings()
   const conf = agentOf(settings)
@@ -118,7 +122,8 @@ async function open(id: string, deps: ChatDeps, mode: ChatMode): Promise<Session
   }
   const wroteNote = (edit: NoteEdit, r: { before: string; after: string }) => {
     const patch = patchOf(r.before, r.after)
-    const wrote: Wrote = edit.type === 'layout' ? { what: 'note', text: '', layout: true, patch } : { what: 'note', text: edit.text, under: headingAt(r.after, patch), patch }
+    const place = { under: headingAt(r.after, patch), within: sectionAt(r.after, patch) }
+    const wrote: Wrote = edit.type === 'layout' ? { what: 'note', text: '', layout: true, ...place, patch } : { what: 'note', text: edit.text, ...place, patch }
     deps.emitMark({ id, type: 'notes', edit, ...r, mode, wrote })
     tell(deps, { id, mode, type: 'wrote', ...wrote })
   }
@@ -152,15 +157,15 @@ async function open(id: string, deps: ChatDeps, mode: ChatMode): Promise<Session
     addWidget: (title, html) => addWidget(id, title, html),
     readWidget: (path) => readWidget(id, path)
   })
-  const base = mode === 'edit' ? [remember, ...images, ...study] : [...images.filter((t) => t.name === 'list_images' || t.name === 'view_image'), ...study, ...pages]
+  const base = mode === 'edit' ? [remember, ...images, ...study] : [...images.filter((t) => t.name === 'list_images' || t.name === 'view_image'), ...study, ...pages, ...onWeb(id, () => { const req = lives.get(keyOf(id, mode))?.req; return `${req?.message}\n${req?.selection}\n${req?.text}` })]
   const session: Session = { conf, chat: createChatAgent(conf, dir, prefs, base, mode === 'edit' ? CHAT_SYSTEM : ASK_SYSTEM), prefs, resume: resume || undefined, busy: false }
   sessions.set(keyOf(id, mode), session)
   return session
 }
 
 type Checkpoint = { req: ChatRequest; mode: Exclude<WorkflowMode, 'plain'>; version: string; state: 'running' | 'stopped' | 'done'; result?: ChatResult; view?: WorkView; ask?: string }
-/** 用户按了继续：draft 是上次做到一半的稿子还要不要，said 是补充的话 */
-interface Again { draft: boolean; said: string }
+/** 用户按了继续：draft 是上次做到一半的稿子还要不要，text 是用户去掉几处以后的那一份，said 是补充的话 */
+interface Again { draft: boolean; text?: string; said: string }
 const checkpointFile = async (id: string) => join(await chatDir(id), 'workflow.json')
 const readCheckpoint = async (id: string): Promise<Checkpoint | undefined> => readFile(await checkpointFile(id), 'utf8').then(JSON.parse).catch(() => undefined)
 const STEPS = 'workflow-steps.json' // 步骤的最新进度；突然退出时靠它知道做到哪
@@ -312,8 +317,8 @@ async function execute(id: string, req: ChatRequest, deps: ChatDeps, controller:
       checkpoint = { ...resume, req, state: 'running', result: undefined, view }
       if (again) {
         await mkdir(dir, { recursive: true })
-        const kept = again.draft && await copyFile(join(dir, DRAFT), join(dir, 'doc.md')).then(() => true, () => false)
-        if (!kept) await atomicWrite(join(dir, 'doc.md'), req.text)
+        const kept = again.draft && again.text === undefined && await copyFile(join(dir, DRAFT), join(dir, 'doc.md')).then(() => true, () => false)
+        if (!kept) await atomicWrite(join(dir, 'doc.md'), (again.draft ? again.text : undefined) ?? req.text)
       }
       await atomicWrite(await checkpointFile(id), JSON.stringify(checkpoint))
       showWork(id, deps, view)
@@ -339,7 +344,7 @@ async function execute(id: string, req: ChatRequest, deps: ChatDeps, controller:
       ...captureFrom(folder, { finder: pages.finder, crop: async (page, rect) => (await pages.ready()).crop(page, rect) }),
       onCaptured: (capture) => { captured.push(capture) }
     }) : [])]
-    const handover = again && (again.draft ? '' : '\n稿子在暂停期间改过，一切以现在的 doc.md 为准，之前核对过的地方也要按它重看。') + (resume ? await sincePause(id) : '') + (again.said ? '\n用户现在补充说：\n' + again.said : '')
+    const handover = again && (again.draft ? '' : '\n稿子在暂停期间改过，一切以现在的 doc.md 为准，之前核对过的地方也要按它重看。') + (again.draft && again.text !== undefined ? '\n用户看过做到一半的稿子，去掉了其中几处改动；现在的 doc.md 是去掉以后的，不要再改回去。' : '') + (resume ? await sincePause(id) : '') + (again.said ? '\n用户现在补充说：\n' + again.said : '')
     let result = await runTurn(session.chat, {
       req: checkpoint ? { ...req, message: objective } : req,
       note: mode === 'plain' ? note : resumeNote(await history(id)),
@@ -415,7 +420,7 @@ async function sincePause(id: string) {
 }
 
 /** 接着做停下的目标或任务。稿子在暂停期间改过，就从现在的稿子接着做。 */
-export async function resumeWork(id: string, req: ChatRequest, keep: boolean, deps: ChatDeps): Promise<ChatResult> {
+export async function resumeWork(id: string, req: ChatRequest, keep: boolean | string, deps: ChatDeps): Promise<ChatResult> {
   if (isActive(id)) throw new Error('上一条还在处理')
   const saved = await readCheckpoint(id)
   if (!saved?.view || saved.state === 'done') throw new Error('没有可以继续的目标或任务')
@@ -423,7 +428,7 @@ export async function resumeWork(id: string, req: ChatRequest, keep: boolean, de
   const same = saved.req.text === req.text
   const next: Checkpoint = { ...saved, version: await versionOf(id, req.file), req: { ...saved.req, text: req.text, translated: req.translated }, ask: req.message }
   const said = parseCommand(req.message) ? '' : req.message.trim()
-  return send(id, next.req, deps, 'edit', next, { draft: keep && same, said })
+  return send(id, next.req, deps, 'edit', next, { draft: !!keep && same, text: typeof keep === 'string' ? keep : undefined, said })
 }
 
 /** 上次没答完就退出了：从断的地方接着答。稿子在这之间改过，就以现在的为准。 */
@@ -551,7 +556,7 @@ async function aside(id: string, name: string, what: string, deps: ChatDeps, dra
     const { system, message } = await prepare()
     dir = await mkdtemp(join(tmpdir(), 'yi-reply-'))
     const hasPdf = await stat(await docPath(id, '00_original.pdf')).then(() => true, () => false)
-    const chat = createChatAgent(conf, dir, '', hasPdf ? pageTools(pages.source, new Map()) : [], system)
+    const chat = createChatAgent(conf, dir, '', [...(hasPdf ? pageTools(pages.source, new Map()) : []), ...onWeb(id, () => `${message}\n${draft.text}`)], system)
     const say = (delta: string) => deps.emitMark({ id, type: 'reply', mark: name, delta })
     let wrote = false
     const restart = () => { if (wrote) say(''); wrote = false } // 空的一段：前面说的作废，界面清掉重来

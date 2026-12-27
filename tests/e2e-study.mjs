@@ -380,7 +380,7 @@ try {
   await panel().getByRole('button', { name: '采纳' }).waitFor({ timeout: 20000 })
   shots.push(...readdirSync(join(folder, 'assets')))
   assert.deepEqual(shots, ['pdf-p1-2.png'], '试截的那张删掉，用上的留着')
-  await panel().getByText('截自第 1 页').waitFor()
+  await panel().getByText('从论文截了 1 张图').waitFor()
   await shot('capture')
   await panel().getByRole('button', { name: '采纳' }).click()
   await until('图进了稿子', () => readFileSync(join(folder, 'in.md'), 'utf8').includes('![](assets/pdf-p1-2.png)'))

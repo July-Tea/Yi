@@ -1,6 +1,6 @@
 import { basename, dirname, resolve } from 'node:path'
 import { cpSync, createReadStream, statSync } from 'node:fs'
-import type { Plugin } from 'vite'
+import { build as bundle, type Plugin } from 'vite'
 import { defineConfig, externalizeDepsPlugin } from 'electron-vite'
 import react from '@vitejs/plugin-react'
 import tailwindcss from '@tailwindcss/vite'
@@ -27,9 +27,28 @@ function pdfResources(): Plugin {
   }
 }
 
+/** 上网查用的 pi-web-access 自己跑一个进程：连同它的依赖打成一个文件，安装包里不用带 node_modules */
+function webProcess(): Plugin {
+  return {
+    name: 'yi-web-process',
+    async writeBundle({ dir }) {
+      await bundle({
+        configFile: false, logLevel: 'error', ssr: { noExternal: true, target: 'node' },
+        build: {
+          ssr: resolve(dirname(require.resolve('pi-web-access/package.json')), 'dist/mcp-cli.js'), outDir: dir, emptyOutDir: false, minify: true, target: 'node24',
+          rollupOptions: {
+            external: [/^@earendil-works\//, 'canvas'], // 只有登录 Pi、画图才用得到，都没开
+            output: { format: 'es', entryFileNames: 'web-process.mjs', codeSplitting: false }
+          }
+        }
+      })
+    }
+  }
+}
+
 export default defineConfig({
   main: {
-    plugins: [externalizeDepsPlugin()],
+    plugins: [externalizeDepsPlugin(), webProcess()],
     // sandbox：转录用的沙箱进程，每篇论文一个
     build: { rollupOptions: { input: { index: resolve('src/main/index.ts'), sandbox: resolve('src/main/scribe/sandbox.ts') },
       output: { chunkFileNames: '[name]-[hash].js' } } }, // 和入口放在一起，按 __dirname 找文件的才找得到

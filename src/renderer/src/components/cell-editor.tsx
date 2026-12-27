@@ -1,4 +1,5 @@
 import { useLayoutEffect, useRef } from 'react'
+import { keepShrunk } from '@/lib/shrink'
 
 export type CellMove = 'next' | 'prev' | 'up' | 'down'
 
@@ -41,9 +42,13 @@ export function CellEditor({ text, caret, width, columns, onChange, onMove }: {
   const before = useRef(0)
   useLayoutEffect(() => {
     const el = box.current!
+    keepShrunk(el)
     const cells = [...(el.closest('table')?.querySelectorAll<HTMLElement>('[data-cell]') ?? [])]
     for (const c of cells) c.style.minWidth = columns?.[c.dataset.cell!] ?? ''
     el.textContent = text
+    // 表已经占满正文了，这一格就不再变宽，字多了往下折行
+    const [table, frame] = [el.closest('table'), el.closest('.yi-table')]
+    if (width !== undefined && table && frame) el.style.maxWidth = `min(max(${width}px, 12em), ${width + Math.max(0, frame.clientWidth / (Number(table.style.zoom) || 1) - table.offsetWidth)}px)`
     el.focus({ preventScroll: true })
     const node = el.firstChild
     if (node) window.getSelection()?.collapse(node, caret < 0 ? text.length : Math.min(caret, text.length))

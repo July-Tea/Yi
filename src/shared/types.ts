@@ -320,6 +320,8 @@ export interface Wrote {
   ref?: string
   /** 写在笔记的哪个标题下 */
   under?: string
+  /** 那个标题属于哪一大节 */
+  within?: string
   /** 只动了排版 */
   layout?: boolean
   /** 改了哪几个字：撤销、恢复、在笔记里找到它都靠这个 */
@@ -462,7 +464,7 @@ export interface YiApi {
     /** 停着的或正在做的目标、任务 */
     work(id: string): Promise<WorkView | null>
     /** 接着做。message 是用户补充的话，可以是空的；keep 表示上次做到一半的改动还要 */
-    resume(id: string, request: ChatRequest, keep: boolean): Promise<ChatResult>
+    resume(id: string, request: ChatRequest, /** 上次做到一半的稿子还要不要；用户去掉过几处的，给去掉以后的全文 */ keep: boolean | string): Promise<ChatResult>
     /** 不做了：停下并丢掉进度 */
     endWork(id: string): Promise<void>
     reset(id: string, mode?: ChatMode): Promise<void>

@@ -39,7 +39,7 @@ beforeEach(async () => {
   vi.stubEnv('FAKE_CODEX_URL', `http://127.0.0.1:${(server.address() as AddressInfo).port}`)
   vi.stubEnv('FAKE_CODEX_LOG', join(dir, 'log'))
 })
-afterEach(() => { vi.unstubAllEnvs(); server.closeAllConnections(); server.close(); rmSync(dir, { recursive: true, force: true }) })
+afterEach(() => { vi.unstubAllEnvs(); server.closeAllConnections(); server.close(); rmSync(dir, { recursive: true, force: true, maxRetries: 5 }) })
 
 test('一问一答：要求、内容、图都到了，只取最后的回答；内容不上命令行，不带工具', async () => {
   const { Llm, workerOf, agentOf } = await load()

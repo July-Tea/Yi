@@ -15,6 +15,7 @@ import { CellEditor, type CellMove } from '@/components/cell-editor'
 import { renderedOffset } from '@/lib/caret'
 import { changed } from '@/lib/changed'
 import { isSecondary, isSelectAll } from '@/lib/keys'
+import { rememberScroll, shrinkIn } from '@/lib/shrink'
 import { cellIndex } from '@/lib/tables'
 
 export interface NoteHost {
@@ -105,8 +106,9 @@ export function mountBlock(view: EditorView, host: NoteHost, text: string, class
   const dom = document.createElement('div')
   dom.className = className
   // 渲染完才有高度：告诉编辑器重新量
-  const size = new ResizeObserver(() => view.requestMeasure())
+  const size = new ResizeObserver(() => { shrinkIn(dom); view.requestMeasure() })
   size.observe(dom)
+  rememberScroll(dom)
   const held: Held = { root: createRoot(dom), size, view, host, text }
   roots.set(dom, held)
   render(dom, held, live)
@@ -175,6 +177,9 @@ function NoteBlock({ text, dom, held }: { text: string; dom: HTMLElement; held: 
     want.current = null
     if (td) open(td, 'start')
   }, [text, cell])
+
+  // 换了内容、改完一格，高度不一定变：自己再量一次
+  useLayoutEffect(() => shrinkIn(dom), [text, !cell])
 
   const change = (value: string) => {
     if (!cell) return

@@ -1,8 +1,8 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
-import { ArrowDown, Bookmark, Check, Copy, CornerUpLeft, Loader2, Target } from 'lucide-react'
+import { ArrowDown, Bookmark, Check, Copy, CornerUpLeft, Image as ImageIcon, Loader2, Target } from 'lucide-react'
 import { toast } from 'sonner'
 import type { Capture, ChatActivity, ChatEvent, ChatMode, ChatReplyPart, ChatResult, ImageEdit, Preference, StoredChatMessage, Wrote } from '@shared/types'
-import { RunActivity } from '@/components/run-activity'
+import { doingOf, RunActivity, type RunPart } from '@/components/run-activity'
 import { PromptSaid } from '@/components/prompt-said'
 import { Origin, useAsking } from '@/components/use-asking'
 import { WorkBar } from '@/components/work-bar'
@@ -13,8 +13,9 @@ import { fakeTables } from '@shared/charts'
 import { AskBox, Notice, Quoted } from '@/components/ask-box'
 import { Answer } from '@/components/answer'
 import { CiteCard } from '@/components/cite'
-import { NoteReceipts, useWriting } from '@/components/note-receipt'
-import { ProposalCard, type Proposal } from '@/components/proposal-card'
+import { Line } from '@/components/change-sheet'
+import { NoteChanges, useWriting } from '@/components/note-receipt'
+import { chosen, oldProposal, ProposalCard, type Proposal } from '@/components/proposal-card'
 import { assetUrl, bumpAssets } from '@/lib/asset-version'
 import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
@@ -191,7 +192,8 @@ async function send(id: string, file: string, text: string, message: string, sel
   wire()
   // 停下时给过的改动：放弃了就不再要；还没处理的并进接下来的改动里
   const last = read(id).msgs.filter((m) => m.paused).at(-1)
-  const keep = last?.proposal?.state !== 'discarded'
+  const given = last?.proposal
+  const keep = given?.state === 'pending' && given.base !== undefined && given.off?.length ? chosen(given) : given?.state !== 'discarded'
   if (how === 'resume' && last?.proposal?.state === 'pending') update(id, (s) => ({ ...s, msgs: s.msgs.map((m) => (m === last ? { ...m, proposal: { state: 'expired', merged: true } } : m)) }))
   const carried = how ? [] : toStored(read(id).msgs.filter((m) => m.carried))
   if (carried.length) update(id, (s) => ({ ...s, msgs: s.msgs.map((m) => (m.carried ? { ...m, carried: undefined } : m)) }))
@@ -216,6 +218,23 @@ async function send(id: string, file: string, text: string, message: string, sel
 
 const setMsg = (id: string, index: number, fn: (m: Msg) => Msg) =>
   update(id, (s) => ({ ...s, msgs: s.msgs.map((m, i) => (i === index ? fn(m) : m)) }))
+
+/** 做事途中随口交代的一句，不是回答 */
+const passing = (said: string) => said.length <= 160 && !/\n\s*\n|^\s*(?:#|\||[-*+] |\d+[.)] |```|\$\$)/m.test(said)
+/** 一轮分成两半：过程（做的事和途中随口说的）收成一行，回答留在外面。途中就说完了的长回答不收，后面再说一句「好了」也不会把它藏掉。 */
+function inTurn(m: Msg): { run: RunPart[]; says: string[] } {
+  const parts: ChatReplyPart[] = (m.parts?.length ? m.parts : [{ type: 'activity', steps: m.activity ?? [] } as const, { type: 'text', text: m.text } as const]).filter((p) => p.type === 'activity' || (p.text.trim() && !(m.stopped && p.text.trim() === '已停止')))
+  // 还在做的时候，说完又接着做事，那句就算途中说的；做完了，最后一句总是回答
+  const last = m.live && parts.at(-1)?.type !== 'text' ? -1 : parts.map((p) => p.type).lastIndexOf('text')
+  const run: RunPart[] = []
+  const says: string[] = []
+  parts.forEach((p, i) => {
+    if (p.type === 'activity') run.push({ steps: p.steps })
+    else if (i === last || !passing(p.text)) says.push(p.text)
+    else run.push({ said: p.text.trim() })
+  })
+  return { run, says }
+}
 
 const REFIGURE = '把误认成表格的图换回原图'
 /** 把误认成表格的图换回原页截图。不经过模型，结果同样先给改动，采纳了才写进稿子。 */
@@ -514,74 +533,75 @@ export function ChatPanel({ mode, docId, file, text, translated, hasPdf, onLink,
   const answer = (m: Msg, i: number) => {
     const latest = i === lastAt
     const retry = latest && !m.paused && !state.busy && text !== null && state.msgs[i - 1]?.role === 'user' ? () => again(i) : undefined
-    const doing = writing && !editing ? writing : state.doing
-    const said = (body: string, live?: boolean) => <Answer docId={docId} live={live}>{body}</Answer>
+    const { run, says } = inTurn(m)
+    const now = editing ? '' : writing
+    // 在写笔记时，正在做什么由单子上那一行说，不说两遍
+    const noting = !!m.live && !editing && (!!now || !!m.wrote?.some((w) => w.what === 'note'))
+    const talking = !!m.live && m.parts?.at(-1)?.type === 'text'
     return (
       <div key={i} className="grid w-full min-w-0 justify-items-start gap-2">
-        {m.parts?.length ? m.parts.map((part, index, parts) => {
-          const current = index === parts.length - 1 && m.live
-          return part.type === 'activity' ? <RunActivity key={index} steps={part.steps} live={current} doing={doing} />
-            : m.stopped && part.text === '已停止' ? null : <div key={index} className="w-full min-w-0">{said(part.text, current)}</div>
-        }) : (
-          <>
-            <RunActivity steps={m.activity ?? []} live={m.live} doing={doing} />
-            {m.text && !(m.stopped && m.text === '已停止') && <div className="w-full min-w-0">{said(m.text)}</div>}
-          </>
-        )}
+        {!(noting && !talking) && <RunActivity parts={run} live={m.live && !talking} doing={state.doing} />}
+        {says.map((said, k) => <div key={k} className="w-full min-w-0"><Answer docId={docId} live={talking && k === says.length - 1}>{said}</Answer></div>)}
         {m.cut && latest && !state.busy && <Button size="xs" variant="outline" disabled={text === null} onClick={() => { stuck.current = true; void send(key, file, text!, '继续', undefined, undefined, 'again', translated) }}>继续</Button>}
         {m.finished && <Finished {...m.finished} />}
-        {m.remembered?.map(({ preference, removed }) => (
-          <div key={preference.id} className="text-muted-foreground flex w-full items-start gap-2 text-xs leading-6">
-            <span className={cn('min-w-0 flex-1 break-words', removed && 'line-through')}>{removed ? '已删除偏好：' : '以后都会：'}{preference.text}</span>
-            {!removed && <Button size="xs" variant="ghost" className="text-foreground" onClick={() => void window.yi.memory.remove(preference.id).then(() => setMsg(key, i, (x) => ({ ...x, remembered: x.remembered?.map((r) => (r.preference.id === preference.id ? { ...r, removed: true } : r)) })))}>撤销</Button>}
-          </div>
-        ))}
-        {m.images?.map(({ edit, restored }, k) => (
-          <div key={k} className="bg-card flex w-full items-center gap-2.5 rounded-lg border p-2 text-xs">
-            <img src={assetUrl(docId, edit.file)} alt="" className="bg-background h-14 w-14 shrink-0 rounded object-contain" draggable={false} />
-            <div className="min-w-0 flex-1">
-              <p className="truncate font-medium">{edit.file}</p>
-              <p className="text-muted-foreground break-words">{restored ? '已还原' : edit.action}：{edit.beforeWidth}×{edit.beforeHeight} → {edit.width}×{edit.height}</p>
+        <div data-changes="" className="bg-card w-full min-w-0 divide-y overflow-hidden rounded-lg border text-sm empty:hidden">
+          <NoteChanges docId={docId} wrote={m.wrote} latest={latest} live={m.live} writing={now} doing={talking ? '正在写笔记' : doingOf(run.flatMap((p) => ('steps' in p ? p.steps : [])), state.doing)} onChange={(wrote) => setMsg(key, i, (x) => ({ ...x, wrote }))} />
+          {!!m.captures?.length && (
+            <div aria-label="从论文截的图">
+              <Line icon={ImageIcon}>从论文截了 {m.captures.length} 张图</Line>
+              <div className="flex flex-wrap gap-2 pr-3 pb-2.5 pl-[2.375rem]">
+                {m.captures.map((c) => <img key={c.file} onError={(e) => { e.currentTarget.hidden = true }} src={assetUrl(docId, c.file)} alt={`截自第 ${c.page} 页`} title={`第 ${c.page} 页`} className="h-14 w-20 rounded border bg-white object-contain" draggable={false} />)}
+              </div>
             </div>
-            {!restored && (
-              <Button size="xs" variant="ghost" onClick={() => void window.yi.images.restore(docId, edit.backup).then(() => { bumpAssets(docId); setMsg(key, i, (x) => ({ ...x, images: x.images?.map((y, n) => (n === k ? { ...y, restored: true } : y)) })) }, (e) => toast.error(errorText(e)))}>还原</Button>
-            )}
-          </div>
-        ))}
-        {!!m.captures?.length && (
-          <div className="flex max-w-full flex-wrap gap-2" aria-label="从 PDF 截的图">
-            {m.captures.map((c) => (
-              <figure key={c.file} className="w-28">
-                <img onError={(e) => { e.currentTarget.parentElement!.hidden = true }} src={assetUrl(docId, c.file)} alt="" className="h-20 w-full rounded border bg-white object-contain" draggable={false} />
-                <figcaption className="text-muted-foreground mt-0.5 text-xs">截自第 {c.page} 页</figcaption>
-              </figure>
-            ))}
-          </div>
+          )}
+          {m.images?.map(({ edit, restored }, k) => (
+            <div key={'image' + k} className="flex items-center gap-2.5 py-2 pr-2 pl-3">
+              <img src={assetUrl(docId, edit.file)} alt="" className="bg-background size-10 shrink-0 rounded object-contain" draggable={false} />
+              <div className="min-w-0 flex-1">
+                <p className="truncate">{edit.file}</p>
+                <p className="text-muted-foreground text-xs break-words">{restored ? '已还原' : edit.action}：{edit.beforeWidth}×{edit.beforeHeight} → {edit.width}×{edit.height}</p>
+              </div>
+              {!restored && (
+                <Button size="xs" variant="ghost" className="text-muted-foreground" onClick={() => void window.yi.images.restore(docId, edit.backup).then(() => { bumpAssets(docId); setMsg(key, i, (x) => ({ ...x, images: x.images?.map((y, n) => (n === k ? { ...y, restored: true } : y)) })) }, (e) => toast.error(errorText(e)))}>还原</Button>
+              )}
+            </div>
+          ))}
+          {m.remembered?.map(({ preference, removed }) => (
+            <Line key={preference.id} icon={Bookmark} quiet={removed} right={!removed && <Button size="xs" variant="ghost" className="text-muted-foreground" onClick={() => void window.yi.memory.remove(preference.id).then(() => setMsg(key, i, (x) => ({ ...x, remembered: x.remembered?.map((r) => (r.preference.id === preference.id ? { ...r, removed: true } : r)) })))}>撤销</Button>}>
+              <span className={cn(removed && 'line-through')}>{removed ? '已删除偏好：' : '以后都会：'}{preference.text}</span>
+            </Line>
+          ))}
+          {m.proposal?.base !== undefined && (
+            <ProposalCard
+              docId={docId}
+              p={m.proposal}
+              latest={latest}
+              onOff={(off) => setMsg(key, i, (x) => ({ ...x, proposal: { ...x.proposal!, off } }))}
+              onGo={(quote) => go('#quote', quote)}
+              onApply={() => void change(i, m.proposal!, true)}
+              onRevert={() => void change(i, m.proposal!, false)}
+              onDiscard={() => { const files = [...(m.captures ?? []).map((c) => c.file), ...(m.shots ?? [])]; if (files.length) void window.yi.chat.dropCaptures(docId, files); setMsg(key, i, (x) => ({ ...x, proposal: { ...x.proposal!, state: 'discarded' }, captures: undefined })) }}
+            />
+          )}
+        </div>
+        {m.proposal && m.proposal.base === undefined && <p className="text-muted-foreground text-xs">{oldProposal(m.proposal)}</p>}
+        {m.stopped && !m.paused && !m.error && (
+          <p className="text-muted-foreground flex items-center gap-1 text-xs">已停止
+            {retry && (!editing && m.wrote?.some((w) => w.what === 'note' && !w.undone) ? <Button size="xs" variant="ghost" className="text-foreground" onClick={() => ask('接着写')}>接着写</Button> : <Button size="xs" variant="ghost" className="text-foreground" onClick={retry}>重新回答</Button>)}
+          </p>
         )}
-        {!!m.wrote?.length && <div className="grid w-full min-w-0 gap-2 empty:hidden"><NoteReceipts docId={docId} wrote={m.wrote} onChange={(wrote) => setMsg(key, i, (x) => ({ ...x, wrote }))} /></div>}
-        {m.proposal && (
-          <ProposalCard
-            docId={docId}
-            p={m.proposal}
-            onGo={(quote) => go('#quote', quote)}
-            onApply={() => void change(i, m.proposal!, true)}
-            onRevert={() => void change(i, m.proposal!, false)}
-            onDiscard={() => { const files = [...(m.captures ?? []).map((c) => c.file), ...(m.shots ?? [])]; if (files.length) void window.yi.chat.dropCaptures(docId, files); setMsg(key, i, (x) => ({ ...x, proposal: { ...x.proposal!, state: 'discarded' }, captures: undefined })) }}
-          />
-        )}
-        {m.stopped && !m.paused && !m.error && <p className="text-muted-foreground flex items-center gap-1 text-xs">已停止{retry && <Button size="xs" variant="ghost" className="text-foreground" onClick={retry}>重新回答</Button>}</p>}
         {m.error && <ErrorNote text={m.error} onRetry={retry} />}
-        {!editing && !m.live && m.text && !(m.stopped && m.text === '已停止') && <CopyAnswer docId={docId} text={m.text} latest={latest} />}
+        {!editing && !m.live && says.length > 0 && <CopyAnswer docId={docId} text={says.join('\n\n')} latest={latest} />}
       </div>
     )
   }
   /** 采纳一次改动，或者把采纳了的撤回来；稿子在这之后又改过就不动 */
-  const change = async (i: number, { base, after }: Proposal, apply: boolean) => {
-    const [was, next] = apply ? [base!, after!] : [after!, base!]
+  const change = async (i: number, p: Proposal, apply: boolean) => {
+    const [was, next] = apply ? [p.base!, chosen(p)] : [p.took ?? p.after!, p.base!]
     if (!(await confirmCover({ title: apply ? '采纳这次改动？' : '撤回这次改动？', what: '有些划过的原话会被改掉。', action: apply ? '采纳' : '撤回', covered: coveredByEdit(was, next, marks) }))) return
     if (!onApply(was, next)) return void toast.error(apply ? '稿子在这之后被改动过，直接采纳会覆盖你的修改。请让 Agent 重新改一次。' : '稿子在这之后又改过，撤回会盖掉那些改动。可以在编辑页按 ⌘Z 一步步退回。')
     void window.yi.chat.adopt(docId, was, next)
-    setMsg(key, i, (x) => ({ ...x, proposal: { ...x.proposal!, state: apply ? 'applied' : 'pending' } }))
+    setMsg(key, i, (x) => ({ ...x, proposal: { ...x.proposal!, took: apply ? next : undefined, state: apply ? 'applied' : 'pending' } }))
   }
 
   return (

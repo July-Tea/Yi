@@ -1,10 +1,6 @@
 import { useLayoutEffect, type RefObject } from 'react'
+import { shrink } from '@/lib/shrink'
 import { isSliding, SLID } from '@/lib/slide'
-
-/** 字号不小于正文的这么多倍：再小就看不清了，放不下的横滚 */
-const SMALLEST = 0.62
-/** 列多的表在样式里已经小了一号（index.css） */
-const sizeOf = (table: Element) => (table.classList.contains('yi-dense') ? 0.76 : table.classList.contains('yi-wide') ? 0.86 : 0.95)
 
 /**
  * 预览：表格和正文一样宽，不往两侧伸。放不下的整张缩小一点，和论文里的大表一样；
@@ -15,15 +11,6 @@ export function useWideTables(scroller: RefObject<HTMLElement | null>, content: 
     const box = scroller.current
     if (!on || !box) return
     let last = 0
-    const shrink = (table: HTMLElement) => {
-      const inner = table.firstElementChild as HTMLElement | null
-      if (!inner) return
-      inner.style.zoom = ''
-      const ratio = table.clientWidth / table.scrollWidth
-      const zoom = ratio < 0.995 ? Math.max(Math.floor(ratio * 100) / 100, SMALLEST / sizeOf(inner)) : 1
-      if (zoom < 1) inner.style.zoom = String(zoom)
-      table.toggleAttribute('data-scrolls', ratio < zoom - 0.011)
-    }
     const shown = (e: Event) => {
       const table = e.target as HTMLElement
       if ((e as ContentVisibilityAutoStateChangeEvent).skipped || isSliding()) return

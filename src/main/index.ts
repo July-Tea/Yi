@@ -229,7 +229,7 @@ function registerIpc() {
   handle('chat:again', async (_e, id: string, req: ChatRequest, mode?: ChatMode) => (await loadChat()).resumeTurn(id, req, chatDeps, mode))
   handle('chat:cancel', (_e, id: string, mode?: ChatMode) => chat?.cancel(id, mode))
   handle('chat:work', async (_e, id: string) => { await chatRecovery; return (await loadChat()).work(id) })
-  handle('chat:resume', async (_e, id: string, req: ChatRequest, keep: boolean) => (await loadChat()).resumeWork(id, req, keep, chatDeps))
+  handle('chat:resume', async (_e, id: string, req: ChatRequest, keep: boolean | string) => (await loadChat()).resumeWork(id, req, keep, chatDeps))
   handle('chat:endWork', async (_e, id: string) => (await loadChat()).endWork(id, chatDeps))
   handle('chat:reset', async (_e, id: string, mode?: ChatMode) => (await loadChat()).reset(id, mode))
   handle('chat:dropCaptures', async (_e, id: string, files: string[]) => (await loadChat()).dropCaptures(id, files))

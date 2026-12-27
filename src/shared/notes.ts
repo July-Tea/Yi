@@ -231,6 +231,7 @@ export const imageLines = (text: string): string => text.replace(/^[ \t]*<?(asse
 /** 笔记的一处改动，只记变了的几个字和前后文；之后别处又改过也找得回来 */
 export interface NotePatch { at: number; lead: string; was: string; now: string; tail: string }
 const NEARBY = 40
+const TOUCHING = 12
 export function patchOf(before: string, after: string): NotePatch {
   const short = Math.min(before.length, after.length)
   let at = 0
@@ -251,6 +252,16 @@ export function findPatch(note: string, patch: NotePatch, undone = false): { fro
     for (let i = note.indexOf(want); i >= 0; i = want ? note.indexOf(want, i + 1) : -1) if (best < 0 || Math.abs(i + a.length - at) < Math.abs(best + a.length - at)) best = i
     if (best >= 0) return { from: best + a.length, to: best + a.length + mine.length }
   }
+  // 紧挨着的几处一起改过，前后文也变了：只看贴身的几个字，或这一处自己；笔记里得只有一个地方对得上
+  for (const size of [TOUCHING, 8]) {
+    const [near, next] = [lead.slice(-size), tail.slice(0, size)]
+    for (const [a, b] of [[near, next], [near, ''], ['', next], ['', '']]) {
+      const want = a + mine + b
+      if (want.trim().length < 6 || (!a && !b && mine.trim().length < TOUCHING)) continue
+      const i = note.indexOf(want)
+      if (i >= 0 && note.indexOf(want, i + 1) < 0) return { from: i + a.length, to: i + a.length + mine.length }
+    }
+  }
   return null
 }
 /** 撤销这处改动，或者 undone 时恢复它 */
@@ -263,4 +274,16 @@ export function headingAt(note: string, patch: NotePatch): string | undefined {
   const at = patch.at + /^\s*/.exec(patch.now)![0].length
   const [here] = noteSections(note).filter((s) => s.from <= at).slice(-1)
   return here && !(here.level === 1 && !note.slice(0, here.from).trim()) ? here.title : undefined // 开头的大标题是整份笔记的名字，说了等于没说
+}
+/** 改动落在哪一大节里：包着它的最外层标题，开头的大标题不算 */
+export function sectionAt(note: string, patch: NotePatch): string | undefined {
+  const at = patch.at + /^\s*/.exec(patch.now)![0].length
+  const open: NoteSection[] = []
+  for (const s of noteSections(note)) {
+    if (s.from > at) break
+    if (s.level === 1 && !note.slice(0, s.from).trim()) continue
+    while (open.length && open.at(-1)!.level >= s.level) open.pop()
+    open.push(s)
+  }
+  return open[0]?.title
 }
