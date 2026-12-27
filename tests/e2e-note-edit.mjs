@@ -58,7 +58,7 @@ try {
   assert.equal(await notes.locator('.katex-display').count(), 1, '里面像列表、有空行的公式也是一整个')
   assert.equal(await notes.locator('.yi-columns img').count(), 2, '并排的图')
   assert(!(await notes.locator('.cm-content').innerText()).includes('<!--'), '注释不露出来')
-  assert.deepEqual(await notes.getByRole('button').evaluateAll((l) => l.map((b) => b.getAttribute('aria-label') ?? b.textContent)), ['历史版本', '导出笔记', '铺满', '笔记目录', '发给 AI'])
+  assert.deepEqual(await notes.getByRole('button').evaluateAll((l) => l.map((b) => b.getAttribute('aria-label') ?? b.textContent)), ['历史版本', '导出笔记', '铺满', '笔记目录', '打开目录', '发给 AI'])
   await shot('shown')
 
   // ── 表格：点哪格改哪格 ──

@@ -101,7 +101,7 @@ assert.equal(await panel().getByText(/以后都|回车发送|选中一段/).coun
 assert.equal(await panel().locator('textarea').getAttribute('placeholder'), null, '输入框没有提示行')
 await page.click('role=tab[name="预览"]')
 const pin = page.locator('button[aria-label="目录"]')
-if ((await pin.getAttribute('aria-pressed')) !== 'true') await pin.click() // 把大纲固定出来：它最容易和右侧面板挤在一起
+while ((await pin.getAttribute('data-mode')) !== 'pinned') await pin.click() // 把大纲固定出来：它最容易和右侧面板挤在一起
 await wait(400)
 const geo = await page.evaluate(() => {
   const box = (el) => { const r = el.getBoundingClientRect(); return { l: r.left, t: r.top, r: r.right, b: r.bottom } }
@@ -142,6 +142,7 @@ await panel().waitFor(); await wait(400)
 assert.ok(Math.abs((await panel().boundingBox()).width - resizedWidth) <= 1, '收起停稳后再打开会恢复宽度')
 // 开合时正文宽度连续变化（文字跟着换行），不是一步跳到最终排版；停稳后不留痕迹
 for (const name of ['右侧面板', '目录', '收起侧边栏（⌘B）', '展开侧边栏（⌘B）', '右侧面板', '目录']) {
+  if (name === '目录' && (await pin.getAttribute('data-mode')) === 'off') { await pin.click(); await wait(300) } // 先过短横线那一种，再点才固定
   const widths = await page.evaluate(async (label) => {
     const body = document.querySelector('[data-doc-body]'), out = [body.getBoundingClientRect().width]
     document.querySelector(`button[aria-label="${label}"]:not([inert] *)`).click()

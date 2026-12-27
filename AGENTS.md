@@ -116,6 +116,7 @@
   - 宽表、长公式的横条停在视口底下，滚到表尾就落到表的下面，不压最后一行；指针到了表上先露一下。
   - 轨道上标什么由各处交给 `lib/scroll-marks.ts`：查找命中（`offerHits`）、长列表的分组（`offerGroup`）。指上去只让条变宽，不放标题刻度、对话刻度和预览卡片（用户要求去掉的）。位置用到才量，屏外没排版的段落用 `topOf` 估，不要直接量里面的字。
   - 测试里系统设置由 `launch.mjs` 定，`YI_BARS=Always` 按「始终」跑。改这里跑 `scrollbars`、`reading`、`search` 端到端和性能基准。
+- 目录按钮点一下换一种：不显示、正常（短横线，指上去展开）、常驻（`useOutline`，存 `off`、`rail`、`pinned`），论文和笔记各记各的；没有标题就没有按钮。图标是同一个在变形，不加文字说明。
 - 目录在正文左侧（短横线、浮层、固定栏都是），评论卡片在右侧。原文页的目录在右半边稿子的左侧，不压 PDF，也不让 PDF 变宽窄。笔记页用同一个 `Outline`，有标题才出现，固定与否单独记。
 - 合并单元格写在 Markdown 表格下一行的注释里（`<!-- table: header=2 merge=A1:A2 lines=grid -->`，`lines` 还可以是 `cols`，表头粗体写 `head=bold`，正文里的分组横线写 `rules=5,9-11`，格式见 `src/shared/table-layout.ts`），表格本身保持原生管道表。改动表格的代码要让注释跟着走。
 - 题注和附注（`src/shared/captions.ts`）：文字是普通段落，下一行写 `<!-- caption -->` 或 `<!-- note -->`，对齐写在里面（`align=center`、`right`，靠左不写），由模型照原页定，不加设置、程序也不量。没写明的（旧稿的 `>` 引用、普通段落）按开头的编号认，只换显示、不改稿子；认错了写 `<!-- caption: off -->`。判断一段是不是题注只用 `captionOf`，不要再另写正则；显示在 `lib/captions.ts`，要在 `remarkColumns` 收走并排标记之前做。题注归上面还是下面的图表，预览、拖动、悬停都只用 `sidesOf`（按段取用 `sidesIn`）。译文的注释跟着原文走（`copyCaption`），改对齐不用重译。

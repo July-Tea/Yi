@@ -183,6 +183,18 @@ assert.equal(await toc.getByRole('button', { name: /^(?!打开目录$).+/ }).cou
 const [panel, text] = [await toc.boundingBox(), await page.locator('.yi-paper').boundingBox()]
 assert(panel.x + panel.width <= text.x + 1, '固定后正文让位')
 await shot('05-outline')
+// 再点是不显示，再点回到短横线，再点又是常驻；开着哪一种都记得住
+const modes = () => toggle.evaluate((b) => [b.dataset.mode, b.getAttribute('aria-description'), localStorage.getItem('yi.outline')])
+assert.deepEqual(await modes(), ['pinned', '常驻', 'pinned'])
+await toggle.click(); await wait(500)
+assert.deepEqual(await modes(), ['off', '不显示', 'off']); assert.equal(await toc.count(), 0, '不显示时短横线也没有')
+assert((await page.locator('.yi-paper').boundingBox()).x <= panel.x + 1, '收起后正文占回来'); await shot('05-outline-off')
+await tab('编辑'); assert.equal(await toc.count(), 0, '换页签也不出来'); await tab('预览')
+await toggle.click(); await wait(400)
+assert.deepEqual(await modes(), ['rail', '正常', 'rail'])
+assert.equal(await toc.locator('[aria-hidden]').count(), 1); assert.equal(await toc.getByRole('button', { name: /^(?!打开目录$).+/ }).count(), 0, '回到短横线，不自己展开')
+await toggle.click(); await wait(500)
+assert.equal(await toc.getByRole('button', { name: /^(?!打开目录$).+/ }).count(), 6)
 
 }
 
@@ -437,7 +449,7 @@ await page.keyboard.press('Escape'); await wait(400)
 // ── 窄窗口：目录短横线不压正文 ──
 await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(900, 700))
 await tab('预览')
-await page.click('button[aria-label="目录"]'); await wait(500) // 取消固定
+await page.click('button[aria-label="目录"]'); await wait(500); await page.click('button[aria-label="目录"]'); await wait(400) // 不显示，再到短横线
 await page.mouse.move(5, 5); await wait(400)
 const gap = await page.evaluate((s) => {
   const tick = document.querySelector('nav[aria-label="目录"] [aria-hidden]').getBoundingClientRect()
@@ -456,8 +468,7 @@ await page.click('[data-sidebar="menu-button"]:has-text("Plain")'); await page.w
 await tab('预览')
 assert.equal(await toc.count(), 0, '没有标题就不显示短横线')
 assert.equal(await page.locator('button[aria-label="显示译文"]').count(), 0, '没有译文就不显示切换按钮')
-await page.click('button[aria-label="目录"]'); await wait(300)
-assert.match(await toc.innerText(), /没有标题/)
+assert.equal(await page.locator('button[aria-label="目录"]').count(), 0, '没有标题就没有目录按钮')
 await shot('20-no-headings')
 const preview = page.locator(PREVIEW)
 await preview.locator('table caption').filter({ hasText: '原始 HTML 表格' }).waitFor()

@@ -591,6 +591,17 @@
 [data-selecting="a"] [data-col="b"], [data-selecting="b"] [data-col="a"] { user-select: none; -webkit-user-select: none; }
 [data-slot="scroll-area-scrollbar"] { display: none !important; }
 
+/* 目录按钮：同一个图标在三种状态之间变形 */
+.yi-toc-icon { overflow: visible; }
+.yi-toc-icon :is(g, path) { transition: transform 220ms cubic-bezier(.4,0,.1,1), opacity 220ms, stroke-dashoffset 220ms cubic-bezier(.4,0,.1,1); }
+.yi-toc-icon g path { transform-origin: 3px 0; }
+.yi-toc-icon [data-edge] { opacity: 0; transform: translateX(5px); }
+.yi-toc-icon [data-slash] { stroke-dasharray: 1; stroke-dashoffset: 1; opacity: 0; }
+[data-mode="off"] > .yi-toc-icon g { opacity: .4; }
+[data-mode="off"] > .yi-toc-icon [data-slash] { stroke-dashoffset: 0; opacity: .7; }
+[data-mode="pinned"] > .yi-toc-icon g path { transform: scaleX(.62); }
+[data-mode="pinned"] > .yi-toc-icon [data-edge] { opacity: 1; transform: none; }
+
 /* ── 侧栏开合：见 lib/slide.ts ── 滑动期间侧栏的面板宽 0，内容溢出来显示，由正文的边距让出位置 */
 /* 选择器的最右边不能是 *：:root 上的标记一变，整页几万个元素都要重算样式 */
 [data-sliding], [data-sliding] > * { overflow: visible !important; }

@@ -22,7 +22,7 @@ import { useWideTables } from '@/hooks/use-wide-tables'
 import { useZoom, Zoomable, ZoomBadge } from '@/components/zoomable'
 import { HoverPreview } from '@/components/hover-preview'
 import { Lightbox } from '@/components/lightbox'
-import { Outline, OutlineButton, usePinned } from '@/components/outline'
+import { Outline, OutlineButton, useOutline } from '@/components/outline'
 import { usePairs } from '@/hooks/use-pairs'
 import type { DocRecord } from '@shared/types'
 import { cn } from '@/lib/utils'
@@ -90,6 +90,9 @@ function lineRow(blocks: string[], text: string, at: number): number {
   return Math.max(0, blocks.length - 1)
 }
 
+/** 有没有标题，决定要不要目录。只是粗看一眼，长文里不值得整篇解析 */
+const HEADING = /^ {0,3}#{1,3}[ \t]+\S|^[^\n|>-][^\n]*\n(?:=+|-{2,})[ \t]*$|<h[1-3]\b/m
+
 export function DocumentView({ doc, notes, chat, chatSlot, onOpenChat, onLocationSettings, ocrReady, search, target, onArrived }: {
   /** 笔记页开着时才有；slot 是它在 App 里的位置 */
   notes: (Pick<NotePageProps, 'full' | 'onFull'> & { slot: HTMLElement; /** 笔记铺满时要看论文：先让出来 */ onReveal(): void }) | null
@@ -129,7 +132,7 @@ export function DocumentView({ doc, notes, chat, chatSlot, onOpenChat, onLocatio
   const zoom = useZoom() // 预览页与翻译页共用
   // 目录是否固定在左侧（不固定时悬停左缘展开）
   const body = useRef<HTMLDivElement>(null)
-  const toc = usePinned('toc', 'yi.outline', body)
+  const toc = useOutline('toc', 'yi.outline', body)
   const textPane = useRef<HTMLDivElement>(null) // 原文页右半边的稿子：目录跟着它，不压在 PDF 上
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -644,7 +647,8 @@ export function DocumentView({ doc, notes, chat, chatSlot, onOpenChat, onLocatio
     </div>
   )
 
-  const outline = text !== null && <Outline key={rawSource ? 'raw-source' : mode} root={mode === 'source' ? textPane : content} pinned={toc.mounted} source={rawSource ? text : undefined} />
+  const titled = useMemo(() => !!text && HEADING.test(text), [text])
+  const outline = titled && <Outline key={rawSource ? 'raw-source' : mode} root={mode === 'source' ? textPane : content} mode={toc.shown} source={rawSource ? text! : undefined} />
 
   return (
     <div className="flex h-full flex-col">
@@ -677,7 +681,7 @@ export function DocumentView({ doc, notes, chat, chatSlot, onOpenChat, onLocatio
           <PairControls marks={marks} pairs={pairsView} mode={mode} linked={linked} onLinkedChange={(v) => { stay(); setLinked(v) }} onStarted={() => changeMode('pair')} translated={showTranslated} onToggleTranslated={hasTranslation ? toggleTranslated : undefined} />
           )}
           <ExportMenu doc={doc} translated={hasTranslation} before={flush} />
-          <OutlineButton label="目录" toc={toc} />
+          {titled && <OutlineButton label="目录" toc={toc} />}
         </div>
       </div>
       <div ref={body} className="relative flex min-h-0 flex-1 overflow-clip">

@@ -24,7 +24,7 @@ import { cleanNotes, flushNotes, hasCursor, keepAi, undoAi, useNote } from '@/li
 import { copyText } from '@/lib/copy'
 import { imagesIn, insertImages, insertWidgets, widgetsIn } from '@/lib/note-insert'
 import { exportNote } from '@/lib/export'
-import { Outline, OutlineButton, sourceHeadings, usePinned } from '@/components/outline'
+import { Outline, OutlineButton, sourceHeadings, useOutline } from '@/components/outline'
 import { cn } from '@/lib/utils'
 
 /** 选中笔记里的一段之后能让 AI 做的事 */
@@ -70,7 +70,7 @@ export function NotePage({ docId, title, file, text, translated, full, onFull, o
   const latest = useRef({ ai: 0, reply: '' })
   latest.current = { ai: note?.ai ?? 0, reply: [...chat.msgs].reverse().find((m) => m.role === 'agent')?.text ?? '' }
   const body = useRef<HTMLDivElement>(null)
-  const toc = usePinned('note-toc', 'yi.noteOutline', body)
+  const toc = useOutline('note-toc', 'yi.noteOutline', body)
   const layout = useRef<ArrangeActions | null>(null)
   // 拖完一段、焦点不在哪个框里时，⌘Z 撤的是笔记，不是旁边的论文
   useEffect(() => {
@@ -156,7 +156,7 @@ export function NotePage({ docId, title, file, text, translated, full, onFull, o
 
       {past && <NoteHistory docId={docId} now={note.text} onClose={() => setPast(false)} />}
       <div ref={body} className="relative flex min-h-0 flex-1 overflow-clip">
-      {titled && !past && <Outline key={docId} label="笔记目录" root={scroller} pinned={toc.mounted} source={note.text} onMove={busy || note.draft ? undefined : (from, before) => {
+      {titled && !past && <Outline key={docId} label="笔记目录" root={scroller} mode={toc.shown} source={note.text} onMove={busy || note.draft ? undefined : (from, before) => {
         const spans = noteBlocks(note.text)
         const row = (at: number) => spans.findIndex((s) => at >= s.from && at < s.to)
         layout.current?.section(row(from), before === null ? null : row(before))

@@ -121,7 +121,9 @@ try {
     await entry.click(); await page.waitForTimeout(700)
     if (!(await entry.getAttribute('aria-current'))) fails.push(kind + '点目录没跳过去')
     await page.screenshot({ path: join(data, `toc-${kind}-固定.png`) })
-    await button.click(); await page.waitForTimeout(700)
+    await button.click(); await page.waitForTimeout(700) // 不显示
+    if (await toc.count()) fails.push(kind + '关掉目录后还在')
+    await button.click(); await page.waitForTimeout(400) // 回到短横线
   }
   assert.deepEqual(fails, []); assert.deepEqual(errors, [])
   console.log('PDF 停在原处：通过', data)

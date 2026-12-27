@@ -165,7 +165,9 @@ try {
   const pinned = await toc.boundingBox()
   assert((await editor.boundingBox()).x >= pinned.x + pinned.width, '固定后笔记让位'); await shot('notes-outline-pinned')
   assert.equal(await page.locator('nav[data-toc][aria-label="目录"]').count(), 0, '不连带论文的目录')
-  await notes.getByRole('button', { name: '笔记目录' }).click(); await wait(600); await rail.waitFor()
+  await notes.getByRole('button', { name: '笔记目录' }).click(); await wait(600)
+  assert.equal(await toc.count(), 0, '再点就不显示'); assert.notEqual(await page.evaluate(() => localStorage.getItem('yi.outline')), 'off', '论文的不跟着变'); await shot('notes-outline-off')
+  await notes.getByRole('button', { name: '笔记目录' }).click(); await rail.waitFor()
 
   // ── 复制：图片写成完整路径 ──
   await page.evaluate(() => { navigator.clipboard.writeText = async (t) => { window.copied = t } })
