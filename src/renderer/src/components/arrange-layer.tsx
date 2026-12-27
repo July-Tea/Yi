@@ -1,11 +1,13 @@
 /**
- * 预览和笔记里排版面：指到一段，左侧出现把手；拖到别的段落左右并排，拖到上下换位置；拖两栏之间的缝调宽度，拖图片边缘改大小。
+ * 预览和笔记里排版面：指到一段，左侧出现把手；拖到别的段落左右并排，拖到上下换位置；拖两栏之间的缝调宽度，拖图片边缘改大小，拖表格的列边改列宽。
  * 拖动途中只改样式和提示线，松手才改稿子；React 只在换了一段时重渲染这一小层。
  */
 import { useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, type RefObject } from 'react'
 import { GripVertical } from 'lucide-react'
 import { endOf, groupAt, imageLook, isImage, markerOf, moveTo, place, removeRows, resize, sectionOf, setImageWidth, unitOf, wholeOf, type Drop } from '@shared/columns'
+import { setLooks } from '@shared/table-layout'
 import { PIECE, pieceRow } from '@/lib/place'
+import { columnRuleAt, dragColumn, type ColumnRule } from '@/lib/column-drag'
 import { template } from '@/lib/columns'
 import { layoutItems, rowItem, type LayoutItem } from '@/lib/layout-items'
 import { isSliding } from '@/lib/slide'
@@ -79,6 +81,8 @@ export function ArrangeLayer({ scroller, blocks, starts, surface, disabled, acti
   const line = useRef<HTMLDivElement>(null)
   const ghost = useRef<HTMLDivElement>(null)
   const [hover, setHover] = useState<Hover | null>(null)
+  /** 指着的那条列边；笔记里的表格自己管 */
+  const [rule, setRule] = useState<(ColumnRule & { row: number }) | null>(null)
   const latest = useRef({ hover })
   latest.current = { hover }
   const lines = useRef<{ blocks: string[]; starts: number[] } | null>(null)
@@ -87,7 +91,7 @@ export function ArrangeLayer({ scroller, blocks, starts, surface, disabled, acti
   const busy = useRef(false)
   const stopDrag = useRef<(() => void) | null>(null)
   // 稿子变了，量好的位置都作废
-  useLayoutEffect(() => { lines.current = null; setHover(null); return () => stopDrag.current?.() }, [blocks, disabled])
+  useLayoutEffect(() => { lines.current = null; setHover(null); setRule(null); return () => stopDrag.current?.() }, [blocks, disabled])
 
   const piecesOf = (row: number) => on.all().filter((el) => on.row(el) === row)
 
@@ -130,6 +134,9 @@ export function ArrangeLayer({ scroller, blocks, starts, surface, disabled, acti
       if (!el) el = on.piece(document.elementFromPoint(x + HANDLE + 14, y))
       if (!el && target?.closest('.yi-columns')) return
       const next = el && root.contains(el) ? measure(el) : null
+      const edge = on.notes || !el || !next ? null : columnRuleAt(target, x, () => blocks[next.row])
+      const base = layer.current!.getBoundingClientRect()
+      setRule((was) => (!edge ? null : was?.c === edge.c && was.table === edge.table ? was : { ...edge, row: next!.row, x: edge.x - base.left, top: edge.top - base.top }))
       const now = latest.current.hover
       if (next?.row === now?.row && next?.handle.y === now?.handle.y && next?.handle.x === now?.handle.x && next?.image?.height === now?.image?.height) return
       setHover(next)
@@ -139,7 +146,7 @@ export function ArrangeLayer({ scroller, blocks, starts, surface, disabled, acti
       at = { x: e.clientX, y: e.clientY, target: e.target as Element }
       frame ||= requestAnimationFrame(look)
     }
-    const leave = () => { if (!busy.current) setHover(null) }
+    const leave = () => { if (!busy.current) { setHover(null); setRule(null) } }
     const box = root.parentElement!
     box.addEventListener('pointermove', move, { passive: true })
     box.addEventListener('pointerleave', leave)
@@ -330,6 +337,25 @@ export function ArrangeLayer({ scroller, blocks, starts, surface, disabled, acti
     })
   }
 
+  // ── 拖表格的列边 ──
+  const slide = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!rule || e.button) return
+    const { row } = rule
+    const handle = e.currentTarget
+    const column = dragColumn(rule, blocks[row])
+    drag(e, 'col-resize', (x) => {
+      const at = column.to(x)
+      const base = layer.current!.getBoundingClientRect()
+      Object.assign(handle.style, { left: `${at.x - base.left}px`, top: `${at.top - base.top}px`, height: `${at.height}px` })
+    }, (ok, moved) => {
+      if (!moved) return // 没动就留着：双击要收得到
+      setHover(null)
+      setRule(null)
+      column.done(ok, (next) => commit(blocks.map((b, i) => (i === row ? next : b))))
+    })
+  }
+  const evenly = () => { if (rule) commit(blocks.map((b, i) => (i === rule.row ? setLooks(b, { widths: [] }) : b))) }
+
   // ── 拖图片边 ──
   const scale = (e: React.PointerEvent, side: -1 | 1) => {
     const img = hover && piecesOf(hover.row)[0]?.querySelector('img')
@@ -407,6 +433,12 @@ export function ArrangeLayer({ scroller, blocks, starts, surface, disabled, acti
             </div>
           ))}
         </>
+      )}
+      {rule && !disabled && (
+        <div data-rule={rule.c} title="拖动改列宽，双击恢复" onPointerDown={slide} onDoubleClick={evenly}
+          style={{ left: rule.x, top: rule.top, height: rule.height }} className="pointer-events-auto absolute flex w-2.5 -translate-x-1/2 cursor-col-resize justify-center">
+          <span className="bg-signal h-full w-0.5 rounded-full" />
+        </div>
       )}
       <div ref={line} hidden data-drop-line="" className="bg-signal absolute rounded-full" />
       <div ref={ghost} hidden data-ghost="" className="bg-popover text-popover-foreground absolute top-0 left-0 max-w-56 truncate rounded-md border px-2 py-1 text-xs shadow-md [&_img]:max-h-24 [&_img]:max-w-40 [&_img]:rounded-sm" />

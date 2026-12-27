@@ -16,6 +16,7 @@ import { renderedOffset } from '@/lib/caret'
 import { changed } from '@/lib/changed'
 import { isSecondary, isSelectAll } from '@/lib/keys'
 import { rememberScroll, shrinkIn } from '@/lib/shrink'
+import { columnRuleAt, dragColumn, type ColumnRule } from '@/lib/column-drag'
 import { cellIndex } from '@/lib/tables'
 
 export interface NoteHost {
@@ -129,8 +130,6 @@ export function unmountBlock(dom: HTMLElement) {
 
 const LEAST = 0.1
 interface Editing { n: number; base: string; cells: TableCell[]; caret: number; key: number; width?: number; columns?: Record<string, string> }
-/** 表格里两列之间的那条线：c 是左边那一列 */
-type Rule = { c: number; x: number; top: number; height: number }
 type Edge = { left: number; right: number; y: number; height: number }
 
 function NoteBlock({ text, dom, held }: { text: string; dom: HTMLElement; held: Held }) {
@@ -143,7 +142,7 @@ function NoteBlock({ text, dom, held }: { text: string; dom: HTMLElement; held: 
   /** 加了一行之后要接着点开的那格 */
   const want = useRef<number | null>(null)
   const dragging = useRef(false)
-  const [rule, setRule] = useState<Rule | null>(null)
+  const [rule, setRule] = useState<ColumnRule | null>(null)
   const api = () => apiOf(dom, held)
   const els = () => [...(wrap.current?.querySelectorAll<HTMLTableCellElement>('[data-cell]') ?? [])].sort((a, b) => Number(a.dataset.cell) - Number(b.dataset.cell))
 
@@ -256,57 +255,53 @@ function NoteBlock({ text, dom, held }: { text: string; dom: HTMLElement; held: 
   }
   useEffect(() => { if (!single) setEdge(null) }, [single])
 
-  /** 各列右边那条线的位置，照渲染出来的格子量 */
-  const edges = () => {
-    const width = pipeGrid(held.text)?.[0].length
-    const tds = els()
-    const table = tds[0]?.closest('table')
-    if (!width || !table || Number(table.dataset.cells) % width) return null
-    const first = Number(tds[0].dataset.cell)
-    const at: number[] = []
-    for (const td of tds) at[((Number(td.dataset.cell) - first) % width) + td.colSpan - 1] ??= td.getBoundingClientRect().right
-    const box = table.getBoundingClientRect()
-    return Array.from({ length: width }, (_, c) => at[c]).every((x) => x !== undefined) ? { at, box } : null
-  }
   const findRule = (e: React.PointerEvent) => {
-    if (dragging.current) return
-    const found = !single && !cell && !(e.target as Element).closest('[data-rule]') ? (e.target as Element).closest('table') && edges() : undefined
-    if (found === undefined) return
+    if (dragging.current || (e.target as Element).closest('[data-rule]')) return
+    const found = single || cell ? null : columnRuleAt(e.target as Element, e.clientX, () => held.text)
     const base = wrap.current!.getBoundingClientRect()
-    const c = found ? found.at.slice(0, -1).findIndex((x) => Math.abs(x - e.clientX) < 5) : -1
-    setRule((was) => (!found || c < 0 ? null : was?.c === c ? was : { c, x: found.at[c] - base.left, top: found.box.top - base.top, height: found.box.height }))
+    setRule((was) => (!found ? null : was?.c === found.c && was.table === found.table ? was : { ...found, x: found.x - base.left, top: found.top - base.top }))
   }
   const slide = (e: React.PointerEvent<HTMLDivElement>) => {
-    const found = edges()
-    if (e.button || !rule || !found) return
+    if (e.button || !rule) return
     e.preventDefault()
     e.stopPropagation()
     const handle = e.currentTarget
     handle.setPointerCapture(e.pointerId)
-    const [x0, { c }] = [e.clientX, rule]
-    const lines = [found.box.left, ...found.at]
-    const [low, high] = [lines[c] + 28, lines[c + 2] - 28]
-    let to = lines[c + 1]
+    const x0 = e.clientX
+    const column = dragColumn(rule, held.text)
+    let moved = false
+    let frame = 0
+    let x = x0
     dragging.current = true
+    const step = () => {
+      frame = 0
+      const at = column.to(x)
+      const base = wrap.current!.getBoundingClientRect()
+      Object.assign(handle.style, { left: `${at.x - base.left - 5}px`, top: `${at.top - base.top}px`, height: `${at.height}px` })
+    }
     const go = (m: PointerEvent) => {
-      to = Math.max(low, Math.min(high, lines[c + 1] + m.clientX - x0))
-      handle.style.transform = `translateX(${to - lines[c + 1]}px)`
+      x = m.clientX
+      moved ||= Math.abs(x - x0) >= 2
+      if (moved) frame ||= requestAnimationFrame(step)
     }
-    const done = (m: PointerEvent) => {
+    const end = (commit: boolean) => {
+      if (frame) { cancelAnimationFrame(frame); if (commit) step() }
       handle.removeEventListener('pointermove', go)
-      handle.removeEventListener('pointerup', done)
-      handle.removeEventListener('pointercancel', done)
+      handle.removeEventListener('pointerup', up)
+      handle.removeEventListener('pointercancel', cancel)
+      window.removeEventListener('keydown', key, true)
       dragging.current = false
-      handle.style.transform = ''
+      if (!moved) return // 留着线：双击要收得到
       setRule(null)
-      if (m.type !== 'pointerup' || Math.abs(to - lines[c + 1]) < 2) return
-      lines[c + 1] = to
-      const next = setLooks(held.text, { widths: found.at.map((_, i) => ((lines[i + 1] - lines[i]) / found.box.width) * 100) })
-      if (next) api().replace(next)
+      column.done(commit, (next) => api().replace(next))
     }
+    const up = () => end(true)
+    const cancel = () => end(false)
+    const key = (k: KeyboardEvent) => { if (k.key === 'Escape') { k.preventDefault(); k.stopPropagation(); end(false) } }
     handle.addEventListener('pointermove', go)
-    handle.addEventListener('pointerup', done)
-    handle.addEventListener('pointercancel', done)
+    handle.addEventListener('pointerup', up)
+    handle.addEventListener('pointercancel', cancel)
+    window.addEventListener('keydown', key, true)
   }
 
   return (

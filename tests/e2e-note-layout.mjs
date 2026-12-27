@@ -86,9 +86,14 @@ try {
   // ── 拖列边改宽 ──
   const c = await td(0).boundingBox()
   await page.mouse.move(c.x + c.width - 1, c.y + 10); const rule = notes.locator('[data-rule]'); await rule.waitFor(); const r = await rule.boundingBox()
-  await page.mouse.move(r.x + r.width / 2, r.y + 10); await page.mouse.down(); await page.mouse.move(r.x + 40, r.y + 10, { steps: 4 }); await shot('column-drag'); await page.mouse.up(); await wait(600)
-  const widths = /<!-- table: widths=(\d+),(\d+) -->/.exec(read()); assert(widths && Math.abs(+widths[1] + +widths[2] - 100) <= 1, read())
+  await page.mouse.move(r.x + r.width / 2, r.y + 10); await page.mouse.down(); await page.mouse.move(r.x + 40, r.y + 10, { steps: 4 }); await wait(60)
+  const live = await td(0).boundingBox(); assert(Math.abs(live.x + live.width - r.x - 40) < 2, '列边跟着指针：' + JSON.stringify([live, r])); assert.equal(read(), START, '松手前不写'); await shot('column-drag'); await page.mouse.up(); await wait(600)
+  const put = await td(0).boundingBox(); assert(Math.abs(put.width - live.width) < 1, '松手不跳'); assert.equal(await notes.locator('.yi-table colgroup').count(), 1)
+  const widths = /<!-- table: widths=([\d.]+),([\d.]+) -->/.exec(read()); assert(widths && Math.abs(+widths[1] + +widths[2] - 100) <= 1, read())
   const t = await notes.locator('.yi-table table').boundingBox(); const w = await td(0).boundingBox(); assert(Math.abs(w.width / t.width - widths[1] / 100) < 0.03, '照写的比例排'); await undo()
+  await wait(100); assert.equal(await notes.locator('.yi-table colgroup').count(), 0)
+  await page.mouse.move(c.x + c.width - 1, c.y + 10); await rule.waitFor(); await page.mouse.move(r.x + r.width / 2, r.y + 10); await page.mouse.down(); await page.mouse.move(r.x + 60, r.y + 10, { steps: 4 }); await wait(60)
+  await page.keyboard.press('Escape'); await page.mouse.up(); await wait(100); assert(Math.abs((await td(0).boundingBox()).width - c.width) < 1, 'Esc 放弃'); await same('Esc 不写', START)
   // ── 并排里的一张图：只动它自己 ──
   const pic = notes.locator('.yi-columns img').first()
   await menu(pic, '删除图片'); await same('只删这一张，剩一张就不再并排', START.replace(/<!-- columns[\s\S]*?<!-- column -->\n\n/, '').replace('\n\n<!-- /columns -->', '')); await undo()

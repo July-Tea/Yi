@@ -67,7 +67,7 @@ export const layoutComment = ({ header, merges, lines, bold, rules, widths }: Ta
     ...(lines ? [`lines=${lines}`] : []),
     ...(bold ? ['head=bold'] : []),
     ...(rules?.length ? ['rules=' + rulesText(rules)] : []),
-    ...(widths?.length ? ['widths=' + widths.map((w) => Math.max(1, Math.round(w))).join(',')] : [])
+    ...(widths?.length ? ['widths=' + widths.map((w) => Math.max(1, Math.round(w * 10) / 10)).join(',')] : [])
   ]
   return parts.length ? `<!-- table: ${parts.join(' ')} -->` : ''
 }
