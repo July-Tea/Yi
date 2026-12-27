@@ -14,6 +14,7 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { cn } from '@/lib/utils'
+import { offerHits, topOf } from '@/lib/scroll-marks'
 
 export type Unit = { key: number; text: string }
 export type Change = { key: number; text: string }
@@ -228,6 +229,28 @@ export function FindBar({ root, request, units, replacing, canReplace, note, onT
     CSS.highlights.set('yi-find-now', current)
     if (scroll.current) { scroll.current = false; scrollToRange(now) }
   }, [found, at, tick, version])
+
+  // 滚动条上标出每一处；点了滚过去，也把它设成当前一处
+  useEffect(() => {
+    const el = root.current
+    if (!el || !found.length) return
+    const view = units ? null : sourceView(el)
+    const now = (i: number) => () => { setResult({ found, at: i }); if (found[i].key !== undefined) onReveal(found[i].key!) }
+    if (view) return offerHits(found.map((h, i) => ({
+      inside: view.dom, now: i === at, pick: () => { now(i)(); view.dispatch({ selection: { anchor: h.start, head: h.end } }) },
+      top: () => view.documentTop + view.lineBlockAt(Math.min(h.start, view.state.doc.length)).top
+    })))
+    if (!units) return offerHits(found.flatMap((h, i) => (h.range ? [{ inside: h.range.startContainer, now: i === at, pick: now(i), top: () => topOf(h.range!) }] : [])))
+    const rows = new Map<string, Element>()
+    el.querySelectorAll<HTMLElement>('[data-unit], [data-block], [data-src]').forEach((r) => rows.set((r.dataset.src ?? r.dataset.block ?? r.dataset.unit)!, r))
+    const texts = new Map(units.map((u) => [u.key, u.text]))
+    return offerHits(found.flatMap((h, i) => {
+      const row = rows.get(String(h.key))
+      const text = texts.get(h.key!) ?? ''
+      const place = () => { const range = unitRange(el, h); return range ? topOf(range) : topOf(row!, h.start / Math.max(1, text.length)) }
+      return row ? [{ inside: row, now: i === at, pick: now(i), top: place }] : []
+    }))
+  }, [found, at, units, version, root, onReveal])
 
   useEffect(() => () => { CSS.highlights.delete('yi-find'); CSS.highlights.delete('yi-find-now') }, [])
 

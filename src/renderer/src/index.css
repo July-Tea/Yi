@@ -382,8 +382,45 @@
 .yi-cell:empty::before { content: "\200b"; }
 .reading :is(td, th):has(> .yi-cell) { box-shadow: inset 0 0 0 1.5px var(--signal); background: color-mix(in oklch, var(--signal) 6%, transparent); border-radius: 3px; }
 
-/* 整个应用不显示滚动条：滚动照常，边缘留给拖宽度 */
+/* 关掉系统原生滚动条；看得见的由 components/scrollbars.tsx 画在最上面单独一层，不占版面 */
 * { scrollbar-width: none; }
+.yi-scrollbar { --ink: var(--foreground); --rest: 40%; position: fixed; top: 0; left: 0; pointer-events: none; user-select: none; }
+.yi-scrollbar[hidden] { display: none; }
+.yi-scrollbar[data-axis="y"] { width: 16px; margin-left: -16px; }
+.yi-scrollbar[data-axis="x"] { height: 14px; }
+.yi-scrollbar[data-rest] { --rest: 30%; }
+/* 只有滑块，没有底槽；藏着的时候不接鼠标 */
+.yi-scroll-thumb { position: absolute; border-radius: 999px; opacity: 0; touch-action: none; -webkit-app-region: no-drag; background: color-mix(in oklab, var(--ink) var(--rest), transparent); }
+.yi-scroll-thumb::before { content: ""; position: absolute; }
+.yi-scrollbar[data-on] > .yi-scroll-thumb { opacity: 1; pointer-events: auto; }
+.yi-scrollbar[data-axis="y"] > .yi-scroll-thumb { top: 0; right: 3px; width: 4px; transition: opacity 200ms, width 150ms, background-color 150ms; }
+.yi-scrollbar[data-axis="y"] > .yi-scroll-thumb::before { inset: 0 -3px 0 -5px; }
+.yi-scrollbar[data-beside] > .yi-scroll-thumb::before { right: 0; }
+.yi-scrollbar[data-axis="x"] > .yi-scroll-thumb { left: 0; bottom: 3px; height: 4px; transition: opacity 200ms, height 150ms, background-color 150ms; }
+.yi-scrollbar[data-axis="x"] > .yi-scroll-thumb::before { inset: -5px 0 -3px; }
+.yi-scrollbar[data-axis="y"]:is([data-hot], [data-drag]) > .yi-scroll-thumb { width: 8px; }
+.yi-scrollbar[data-axis="x"]:is([data-hot], [data-drag]) > .yi-scroll-thumb { height: 8px; }
+.yi-scrollbar[data-hot] { --rest: 50%; }
+.yi-scrollbar[data-drag] { --rest: 60%; }
+/* 横条停在视口底下时压着正文：换成不透明的浅灰，外面一圈底色 */
+.yi-scrollbar[data-pinned]:not([data-hot], [data-drag]) > .yi-scroll-thumb { background: color-mix(in oklab, var(--ink) 19%, var(--background)); box-shadow: 0 0 0 2px var(--background); }
+/* 查找命中 */
+.yi-scroll-hits > i { position: absolute; pointer-events: auto; cursor: default; right: 1px; width: 12px; height: 4px; margin-top: -2px; border-radius: 999px; background: color-mix(in oklab, var(--warn) 55%, var(--background)); }
+.yi-scroll-hits > [data-now] { background: var(--warn); z-index: 1; }
+.yi-scroll-hits > [data-near] { width: 16px; }
+.yi-scroll-bubble {
+  position: fixed; top: 0; left: 0; z-index: 120; max-width: 16rem; padding: 9px 14px; border-radius: 999px; pointer-events: none; opacity: 0; transition: opacity 140ms;
+  background: var(--primary); color: var(--primary-foreground); font-size: 15px; font-weight: 600; line-height: 1.2; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.yi-scroll-bubble[data-on] { opacity: 1; }
+/* 菜单、小列表和输入框：滚得起来时右边让出条的位置 */
+[data-lane-on] { padding-right: 16px !important; }
+[data-lane="8"][data-lane-on] { padding-right: 8px !important; }
+[data-fill]:has(+ textarea[data-lane-on]) { padding-right: 16px !important; }
+@media (pointer: coarse) { .yi-scrollbar[data-axis="y"] > .yi-scroll-thumb::before { left: -20px; } }
+@media (prefers-reduced-motion: reduce) { .yi-scrollbar *, .yi-scroll-bubble { transition: none !important; animation: none !important; } }
+/* 高对比度：用系统自己的 */
+@media (forced-colors: active) { * { scrollbar-width: auto; } .yi-scrollbars { display: none; } }
 /* 悬停浮窗里的正文：比页面小一号、更紧凑；图限高，好让题注同屏（.reading 的规则不分层，这里只能写 CSS） */
 [data-card-body] .reading { font-size: calc(var(--reading-size) * .875); line-height: 1.65; }
 [data-card-body] .reading img { max-height: 30vh; }

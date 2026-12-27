@@ -44,12 +44,12 @@ try {
   await size(1500); await wait(300)
   const back = await columns(); for (const c of ['side', 'note', 'chat']) assert(Math.abs(back[c].width - wide[c].width) <= 2, '拉宽后恢复 ' + JSON.stringify([wide, back]))
 
-  // 不显示滚动条：刚滚完、指到边上都没有东西冒出来，从边缘内侧 3px 就能拖宽度
+  // 滚动条不和边缘打架：刚滚完、滑块还显示着，从边缘内侧 3px 照样是拖宽度
   for (const [id, column, side] of [['sidebar-resize', 'side', 1], ['note-resize', 'note', -1], ['agent-resize', 'chat', -1]]) {
     const before = await columns(), edge = await page.locator('#' + id).boundingBox()
     await page.mouse.move(before.doc.left + 200, 400); await page.mouse.wheel(0, 160); await wait(80)
     await page.mouse.move(edge.x - 3, 420); await wait(120)
-    assert.equal(await page.evaluate(() => document.querySelectorAll('[class*="scrollbar"]:not([data-slot])').length), 0, '指到边上不出现滚动条')
+    assert.equal(await page.evaluate((x) => { for (let y = 160; y < 700; y += 6) if (document.elementFromPoint(x, y)?.closest('.yi-scrollbars')) return y; return 0 }, edge.x - 3), 0, '边上没有滚动条挡着')
     if (id === 'note-resize') await page.screenshot({ path: join(shots, 'edge.png') })
     await page.mouse.down(); await page.mouse.move(edge.x - 3 - side * 30, 420, { steps: 5 }); await page.mouse.up(); await wait(150)
     const after = await columns()

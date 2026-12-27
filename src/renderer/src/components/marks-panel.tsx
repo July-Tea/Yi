@@ -36,7 +36,7 @@ export function MarksPanel({ docId, draftOf, onOpen, onQuote, onNote }: { onNote
           {used.length > 1 && used.map((c) => chip(c, <span data-mark-color={c} className="yi-dot size-3 rounded-full" />, `${COLOR_NAME[c]}高亮`))}
         </div>
       )}
-      <ul className="min-h-0 flex-1 overflow-auto overscroll-contain px-2 py-2" aria-label="批注">
+      <ul data-lane="" className="min-h-0 flex-1 overflow-auto overscroll-contain px-2 py-2" aria-label="批注">
         {list.map((m) => {
           const missing = (m.side === 'source' ? lostSource : lostTranslated).has(m.id)
           return (

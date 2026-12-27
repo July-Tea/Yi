@@ -18,6 +18,7 @@ const jobs = [
   ...['1', '2', '3'].map((n) => [`prompts-${n}`, 'tests/e2e-prompts.mjs', { PART: n }]),
   ['note-wide', 'tests/e2e-note-wide.mjs'],
   ['turn', 'tests/e2e-turn.mjs'],
+  ...['auto', 'always'].map((n) => [`scrollbars-${n}`, 'tests/e2e-scrollbars.mjs', { PART: n }]),
   ['column-drag', 'tests/e2e-column-drag.mjs'],
   ['web', 'tests/e2e-web.mjs'],
   ['study', 'tests/e2e-study.mjs'],
