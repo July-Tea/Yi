@@ -2,7 +2,7 @@
 import { useEffect, type RefObject } from 'react'
 import { matcher, searchable, type LibraryQuery } from '@shared/library-search'
 import { domHits, scrollToRange } from '@/components/find-bar'
-import { cardOfRange, offerHits, topOf } from '@/lib/scroll-marks'
+import { offerHits, topOf } from '@/lib/scroll-marks'
 
 const ALL = 'yi-search'
 const NOW = 'yi-search-now'
@@ -28,7 +28,7 @@ export function SearchMarks({ root, query, landing }: { root: RefObject<HTMLElem
       current.priority = 1
       CSS.highlights.set(NOW, current)
       unmark()
-      unmark = offerHits(ranges.map((r, i) => ({ inside: r.startContainer, now: now.includes(r), top: () => topOf(r), card: () => cardOfRange(r), pick: () => { picked = i; paint() } })))
+      unmark = offerHits(ranges.map((r, i) => ({ inside: r.startContainer, now: now.includes(r), top: () => topOf(r), pick: () => { picked = i; paint() } })))
     }
     const observer = new MutationObserver(() => { window.clearTimeout(timer); timer = window.setTimeout(paint, 120) })
     observer.observe(el, { childList: true, subtree: true, characterData: true })

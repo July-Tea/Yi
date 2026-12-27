@@ -388,10 +388,8 @@
   --ink: var(--foreground); --rest: 40%;
   position: fixed; top: 0; left: 0; pointer-events: auto; touch-action: none; user-select: none; -webkit-app-region: no-drag;
 }
-.yi-scrollbar[hidden], .yi-scroll-card[hidden] { display: none; }
-/* 竖的从右边缘往左长：点击区放宽时条不动 */
+.yi-scrollbar[hidden] { display: none; }
 .yi-scrollbar[data-axis="y"] { width: 16px; margin-left: -16px; }
-.yi-scrollbar[data-axis="y"][data-wide] { width: 36px; margin-left: -36px; }
 .yi-scrollbar[data-axis="x"] { height: 14px; }
 .yi-scrollbar[data-rest] { --rest: 30%; }
 .yi-scroll-track, .yi-scroll-thumb { position: absolute; border-radius: 999px; opacity: 0; transition: opacity 200ms, width 150ms, height 150ms, background-color 150ms; }
@@ -415,19 +413,6 @@
 .yi-scroll-hits > i { position: absolute; right: 1px; width: 12px; height: 4px; margin-top: -2px; border-radius: 999px; background: color-mix(in oklab, var(--warn) 55%, var(--background)); }
 .yi-scroll-hits > [data-now] { background: var(--warn); z-index: 1; }
 .yi-scroll-hits > [data-near] { width: 16px; }
-/* 标题、各轮对话：平时不画，指针到了才从上往下依次出来 */
-.yi-scroll-ticks > i { position: absolute; right: 14px; height: 3px; margin-top: -1.5px; border-radius: 999px; background: color-mix(in oklab, var(--ink) 22%, transparent); animation: yi-tick-in 180ms var(--wait) both; }
-.yi-scroll-ticks > [data-now] { background: color-mix(in oklab, var(--ink) 55%, transparent); }
-@keyframes yi-tick-in { from { opacity: 0; } }
-.yi-scroll-card {
-  position: fixed; z-index: 120; width: 330px; padding: 16px; border: 1px solid var(--border); border-radius: 18px; pointer-events: none;
-  background: var(--popover); color: var(--popover-foreground); box-shadow: 0 8px 28px rgb(0 0 0 / .1); font-size: .8125rem; line-height: 1.55; overflow-wrap: anywhere;
-}
-.yi-scroll-tag { width: fit-content; margin-bottom: .375rem; padding: 0 .4rem; border-radius: 5px; background: var(--muted); color: var(--muted-foreground); font-size: .6875rem; line-height: 1.125rem; }
-.yi-scroll-title { font-weight: 600; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
-.yi-scroll-line { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
-.yi-scroll-title + .yi-scroll-line { margin-top: .25rem; color: var(--muted-foreground); -webkit-line-clamp: 2; }
-.yi-scroll-line > mark { border-radius: 2px; background: color-mix(in oklch, var(--warn) 35%, transparent); color: inherit; }
 .yi-scroll-bubble {
   position: fixed; top: 0; left: 0; z-index: 120; max-width: 16rem; padding: 9px 14px; border-radius: 999px; pointer-events: none; opacity: 0; transition: opacity 140ms;
   background: var(--primary); color: var(--primary-foreground); font-size: 15px; font-weight: 600; line-height: 1.2; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;

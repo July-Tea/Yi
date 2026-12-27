@@ -13,10 +13,9 @@ import { jumpTo } from '@/lib/flash'
 import { Button } from '@/components/ui/button'
 import { POPOVER, useSlide } from '@/lib/slide'
 import { flashAt } from '@/lib/flash-line'
-import { lineAfter, offerLandmarks, opening } from '@/lib/scroll-marks'
 import { cn } from '@/lib/utils'
 
-type Item = { level: number; text: string; offset?: number; /** 它在页面上的哪里 */ inside: Element; /** 标题下面的第一行 */ line(): string; top(): number; jump(): void }
+type Item = { level: number; text: string; offset?: number; top(): number; jump(): void }
 
 function headings(root: HTMLElement): Item[] {
   const all = [...root.querySelectorAll<HTMLElement>('.reading :is(h1,h2,h3):not(.sr-only, [data-side-cards] *)')]
@@ -27,7 +26,6 @@ function headings(root: HTMLElement): Item[] {
     copy.querySelectorAll('.katex-mathml, sup').forEach((n) => n.remove())
     return {
       level: Number(el.tagName[1]), text: copy.textContent?.trim() ?? '',
-      inside: el, line: () => lineAfter(el),
       top: () => el.getBoundingClientRect().top,
       jump: () => jumpTo(el, 'start')
     }
@@ -103,11 +101,7 @@ export function Outline({ root, pinned, source, label = '目录', onMove }: { /*
       const view = editor && EditorView.findFromDOM(editor)
       if (parsed && view) {
         found = parsed.map(({ offset, level, text }) => ({
-          level, text, offset, inside: view.dom,
-          line: () => {
-            const next = view.state.doc.sliceString(offset, offset + 1200).split('\n').slice(1).find((l) => l.trim() && !/^\s*(<!--|[=-]+\s*$|\$\$|!\[)/.test(l)) ?? ''
-            return /^#/.test(next) ? '' : opening(next.replace(/\[([^\]]*)\]\([^)]*\)/g, '$1').replace(/[*_`>|]/g, '').trim())
-          },
+          level, text, offset,
           top: () => view.documentTop + view.lineBlockAt(Math.min(offset, view.state.doc.length)).top,
           jump: () => flashAt(view, Math.min(offset, view.state.doc.length))
         }))
@@ -120,15 +114,12 @@ export function Outline({ root, pinned, source, label = '目录', onMove }: { /*
     scan()
     const observer = new MutationObserver(() => { window.clearTimeout(timer); timer = window.setTimeout(scan, 150) })
     observer.observe(el, { childList: true, subtree: true, characterData: true })
-    // 滚动条上也标出各个标题
-    const unmark = offerLandmarks(() => (found.length < 2 ? [] : found.filter((h) => h.text).map((h) => ({ inside: h.inside, top: h.top, card: () => ({ title: h.text, after: h.line() }) }))))
     const scroll = () => { frame ||= requestAnimationFrame(locate) }
     const free = () => { chosen.current = null }
     el.addEventListener('scroll', scroll, true)
     for (const name of ['wheel', 'pointerdown', 'keydown'] as const) el.addEventListener(name, free, { capture: true, passive: true })
     return () => {
       for (const name of ['wheel', 'pointerdown', 'keydown'] as const) el.removeEventListener(name, free, true)
-      unmark()
       observer.disconnect()
       window.clearTimeout(timer)
       cancelAnimationFrame(frame)

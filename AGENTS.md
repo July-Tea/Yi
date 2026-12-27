@@ -114,7 +114,7 @@
   - 显不显示跟系统设置走（`takesRoom` 量）：「始终」一直在，「滚动时」平时藏着。滑块最长四成、最短 32px。
   - 边上 16px 归点击区：字和按钮离右边不到 16px 的列表加 `data-lane`，滚得起来时自动让出来。垫在输入框下面的那层要跟着让（`data-fill`）。
   - 宽表、长公式的横条停在视口底下，滚到表尾就落到表的下面，不压最后一行；指针到了表上先露一下。
-  - 轨道上标什么由各处交给 `lib/scroll-marks.ts`：查找命中（`offerHits`）、标题和各轮对话（`offerLandmarks`）、长列表的分组（`offerGroup`）。位置用到才量，屏外没排版的段落用 `topOf` 估，不要直接量里面的字。
+  - 轨道上标什么由各处交给 `lib/scroll-marks.ts`：查找命中（`offerHits`）、长列表的分组（`offerGroup`）。指上去只让条变宽，不放标题刻度、对话刻度和预览卡片（用户要求去掉的）。位置用到才量，屏外没排版的段落用 `topOf` 估，不要直接量里面的字。
   - 测试里系统设置由 `launch.mjs` 定，`YI_BARS=Always` 按「始终」跑。改这里跑 `scrollbars`、`reading`、`search` 端到端和性能基准。
 - 目录在正文左侧（短横线、浮层、固定栏都是），评论卡片在右侧。原文页的目录在右半边稿子的左侧，不压 PDF，也不让 PDF 变宽窄。笔记页用同一个 `Outline`，有标题才出现，固定与否单独记。
 - 合并单元格写在 Markdown 表格下一行的注释里（`<!-- table: header=2 merge=A1:A2 lines=grid -->`，`lines` 还可以是 `cols`，表头粗体写 `head=bold`，正文里的分组横线写 `rules=5,9-11`，格式见 `src/shared/table-layout.ts`），表格本身保持原生管道表。改动表格的代码要让注释跟着走。

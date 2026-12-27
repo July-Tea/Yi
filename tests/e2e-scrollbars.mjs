@@ -1,4 +1,4 @@
-// 端到端：滚动条。系统设成「滚动时」和「始终」各跑一遍；拖、点、贴底的横条、查找命中、标题和对话的位置、文档库的分组。
+// 端到端：滚动条。系统设成「滚动时」和「始终」各跑一遍；拖、点、贴底的横条、查找命中、文档库的分组。
 import { launch } from './launch.mjs'
 import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -26,8 +26,6 @@ for (let i = 0; i < 40; i++) {
   writeFileSync(join(lib, 'x' + i, 'in.md'), '# X\n')
   writeFileSync(join(lib, 'x' + i, 'document.json'), JSON.stringify({ title: `${String.fromCharCode(66 + (i >> 2))} paper ${i}`, stage: 'ready', updated: new Date(2025, i % 12, 3).toISOString() }))
 }
-const answer = (i) => (i === 1 ? '结果汇总在下面这张表里，一共比较了三种做法在两组样本上的差别，请先看最后一列。\n\n| a | b |\n|---|---|\n| 1 | 2 |\n| 3 | 4 |\n| 5 | 6 |' : `第 ${i} 问的回答。${'这里把方法和样本都交代了一遍，说明为什么要这样估计。'.repeat(8)}`)
-writeFileSync(join(folder, 'chat-ask.json'), JSON.stringify(Array.from({ length: 6 }, (_, i) => [{ role: 'user', text: `第 ${i} 个问题：样本是怎么选的？` }, { role: 'agent', text: answer(i) }]).flat()))
 
 const app = await launch(data, { LIBRARY_DIR: lib, ...(ALWAYS && { YI_BARS: 'Always' }) })
 const page = await app.firstWindow()
@@ -50,11 +48,10 @@ const bar = (sel, axis = 'y') => page.evaluate(([sel, axis]) => {
   if (!zone) return null
   const thumb = zone.querySelector('.yi-scroll-thumb')
   const [z, t] = [zone, thumb].map((e) => { const b = e.getBoundingClientRect(); return { x: b.x, y: b.y, w: b.width, h: b.height } })
-  return { zone: z, thumb: t, opacity: Number(getComputedStyle(thumb).opacity), color: getComputedStyle(thumb).backgroundColor, pinned: zone.hasAttribute('data-pinned'), hits: zone.querySelectorAll('.yi-scroll-hits > i').length, ticks: zone.querySelectorAll('.yi-scroll-ticks > i').length }
+  return { zone: z, thumb: t, opacity: Number(getComputedStyle(thumb).opacity), color: getComputedStyle(thumb).backgroundColor, pinned: zone.hasAttribute('data-pinned'), hits: zone.querySelectorAll('.yi-scroll-hits > i').length }
 }, [sel, axis])
 const PREVIEW = '[data-place="line"]'
 const top = (sel = PREVIEW) => page.locator(sel).first().evaluate((el) => el.scrollTop)
-const card = page.locator('.yi-scroll-card')
 const away = () => page.mouse.move(700, 400)
 
 await page.click('[data-sidebar="menu-button"]:has-text("Scroll Paper")')
@@ -86,20 +83,14 @@ await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSi
 await page.click('[data-sidebar="menu-button"]:has-text("Scroll Paper")')
 await page.waitForSelector(PREVIEW + ' .yi-table', { state: 'attached' }); await wait(700)
 
-// ── 指上去变宽，标题的位置露出来；点一下、拖一下 ──
+// ── 指上去只变宽，不冒出别的东西；点一下、拖一下 ──
 b = await bar(PREVIEW)
 const x = b.zone.x + b.zone.w - 6
 await page.mouse.move(x, b.zone.y + b.zone.h * 0.6); await wait(900)
 let h = await bar(PREVIEW)
-assert.deepEqual([h.thumb.w, h.opacity, h.ticks], [8, 1, 5], '指着时：' + JSON.stringify(h))
-await shot('ticks')
-const ticks = await page.locator('.yi-scroll-ticks > i').evaluateAll((l) => l.map((e) => { const r = e.getBoundingClientRect(); return r.y + r.height / 2 }))
-await page.mouse.move(x, ticks[3]); await wait(150)
-assert.match(await card.innerText(), /^Results\nParagraph 4\.1\./, '标题的卡片')
-await shot('heading-card')
-await page.mouse.click(x, ticks[3]); await wait(800)
-const gap = await page.evaluate((sel) => { const el = document.querySelector(sel); return [...el.querySelectorAll('h2')].find((n) => n.textContent === 'Results').getBoundingClientRect().top - el.getBoundingClientRect().top }, PREVIEW)
-assert(Math.abs(gap - 24) < 6, '标题停在顶上 24px：' + gap)
+assert.deepEqual([h.thumb.w, h.opacity, h.zone.w], [8, 1, 16], '指着时：' + JSON.stringify(h))
+assert.deepEqual(await page.locator('.yi-scrollbars > :not(.yi-scrollbar), .yi-scrollbar > *').evaluateAll((l) => [...new Set(l.map((e) => e.className))].sort()), ['yi-scroll-bubble', 'yi-scroll-hits', 'yi-scroll-thumb', 'yi-scroll-track'], '只有条、轨道、命中和拖动时的气泡')
+await shot('hover')
 // 点空的轨道翻九成屏
 await page.locator(PREVIEW).evaluate((el) => (el.scrollTop = 0)); await wait(200)
 const free = b.zone.y + b.zone.h - 5
@@ -136,7 +127,7 @@ const end = await page.locator(TABLE).evaluate((el) => el.getBoundingClientRect(
 assert(!hx.pinned && hx.thumb.y >= end - 1 && hx.thumb.y < end + 12, '到了表尾，横条在表下面：' + JSON.stringify([hx, end]))
 await shot('table-end')
 
-// ── 查找：每一处标在轨道上，停上去看前后文，点了滚到三分之一处 ──
+// ── 查找：每一处标在轨道上，点了滚到三分之一处 ──
 await page.locator(PREVIEW).evaluate((el) => (el.scrollTop = 0))
 await page.keyboard.press('Meta+f'); await page.keyboard.type('zebra')
 await until('命中标在轨道上', async () => (await bar(PREVIEW)).hits >= 5)
@@ -144,8 +135,7 @@ await away(); await wait(ALWAYS ? 100 : 1200)
 await shot('find')
 const hits = await page.locator('.yi-scroll-hits > i').evaluateAll((l) => l.map((e) => { const r = e.getBoundingClientRect(); return r.y + r.height / 2 }))
 await page.mouse.move(x, hits[3]); await wait(250)
-assert.match(await card.innerText(), /Here the zebra appears once/, '命中的卡片')
-await shot('find-card')
+await shot('find-hover')
 await page.mouse.click(x, hits[3]); await wait(800)
 const at = await page.evaluate((sel) => { const [r] = CSS.highlights.get('yi-find-now'); const el = document.querySelector(sel); return { y: (r.getBoundingClientRect().top - el.getBoundingClientRect().top) / el.clientHeight, text: String(r) } }, PREVIEW)
 assert(at.text === 'zebra' && Math.abs(at.y - 0.35) < 0.05, '点命中：' + JSON.stringify(at))
@@ -164,18 +154,6 @@ assert.match(await page.locator('.yi-scroll-bubble[data-on]').innerText(), /^[B-
 await shot('bubble')
 await page.mouse.up(); await wait(250)
 assert.equal(await page.locator('.yi-scroll-bubble[data-on]').count(), 0)
-
-// ── 对话：每一轮的位置 ──
-if (!(await page.locator('[data-chat-scroll]').count())) await page.click('button[aria-label="右侧面板"]')
-await page.getByRole('tab', { name: '研究' }).click().catch(() => {})
-await page.waitForSelector('[data-turn]'); await wait(900)
-b = await bar('[data-chat-scroll]')
-await page.mouse.move(b.zone.x + 10, b.zone.y + 3); await wait(500)
-const turns = await page.locator('.yi-scroll-ticks > i').evaluateAll((l) => l.map((e) => { const r = e.getBoundingClientRect(); return r.y + r.height / 2 }))
-assert.equal(turns.length, 6)
-await page.mouse.move(b.zone.x + 10, turns[1]); await wait(300)
-assert.match(await card.innerText(), /^3 行的表格\n第 1 个问题：样本是怎么选的？\n结果汇总在下面这张表里.*最后一列。$/, '对话的卡片，不带表格里的数')
-await shot('turn-card')
 
 // ── 深色；高对比度换回系统的条；减弱动态没有过渡 ──
 await page.evaluate(() => document.documentElement.classList.add('dark')); await wait(200); await shot('dark')

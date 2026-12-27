@@ -5,12 +5,10 @@
  */
 import { useEffect } from 'react'
 import { scrollToLocation } from '@/lib/location-scroll'
-import { groupIn, hitsIn, landmarksIn, onMarks, type Card, type Hit, type Landmark } from '@/lib/scroll-marks'
+import { groupIn, hitsIn, onMarks, type Hit } from '@/lib/scroll-marks'
 
 type Axis = 'y' | 'x'
 const ZONE = 16
-/** 地标伸到点击区外面，露出来时点击区跟着放宽 */
-const REACH = 36
 const END = 3
 const MIN_THUMB = 32
 const MOST = 0.4
@@ -37,15 +35,13 @@ function takesRoom() {
   return room > 0
 }
 
-interface Placed<T> { mark: T; at: number; el: HTMLElement }
+interface Placed { mark: Hit; at: number; el: HTMLElement }
 
 class Bar {
   zone: HTMLElement
   thumb: HTMLElement
   hitBox: HTMLElement
-  tickBox: HTMLElement
-  hits: Placed<Hit>[] = []
-  ticks: Placed<Landmark>[] = []
+  hits: Placed[] = []
   length = 0
   pos = 0
   track = 0
@@ -66,16 +62,15 @@ class Bar {
   markedAt = 0
   shape = ''
 
-  constructor(readonly area: Area, readonly axis: Axis, private ui: Ui) {
+  constructor(readonly area: Area, readonly axis: Axis, ui: Ui) {
     this.zone = make('yi-scrollbar', ui.host)
     this.zone.dataset.axis = axis
     make('yi-scroll-track', this.zone, 'i')
-    this.tickBox = make('yi-scroll-ticks', this.zone)
     this.thumb = make('yi-scroll-thumb', this.zone, 'i')
     this.hitBox = make('yi-scroll-hits', this.zone)
     const z = this.zone
     const at = (e: PointerEvent) => { this.pointer = axis === 'y' ? e.clientY - this.start : e.clientX - this.start; this.touch = e.pointerType === 'touch' }
-    z.addEventListener('pointerenter', (e) => { at(e); this.hot = true; if (axis === 'y' && !this.touch) this.readTicks(); ui.wake() })
+    z.addEventListener('pointerenter', (e) => { at(e); this.hot = true; ui.wake() })
     z.addEventListener('pointerleave', () => { this.hot = false; this.until = performance.now() + LINGER; ui.wake() })
     // 拦下不往外传：点滚动条不能被弹窗当成「点了外面」
     for (const name of ['pointerup', 'mousedown', 'mouseup', 'click', 'dblclick', 'contextmenu'] as const) z.addEventListener(name, (e) => { e.stopPropagation(); if (name === 'contextmenu') e.preventDefault() })
@@ -138,18 +133,16 @@ class Bar {
     this.stop = scrollToLocation(el, () => ({ top, left }), () => {}, false, 260)
   }
 
-  near(): Placed<Hit> | Placed<Landmark> | null {
+  near(): Placed | null {
     if (this.touch) return null
-    const close = <T,>(list: Placed<T>[]) => list.reduce<Placed<T> | null>((best, m) => { const d = Math.abs(m.at - this.pointer); return d <= NEAR && (!best || d < Math.abs(best.at - this.pointer)) ? m : best }, null)
-    return close(this.hits) ?? close(this.ticks)
+    return this.hits.reduce<Placed | null>((best, m) => { const d = Math.abs(m.at - this.pointer); return d <= NEAR && (!best || d < Math.abs(best.at - this.pointer)) ? m : best }, null)
   }
   private pick() {
     const it = this.near()
     if (!it) return false
     const el = this.area.el
-    const hit = 'pick' in it.mark ? it.mark : null
-    this.stop = scrollToLocation(el, () => ({ top: el.scrollTop + it.mark.top() - el.getBoundingClientRect().top - (hit ? el.clientHeight * 0.35 : 24) }), () => {}, false, 420)
-    hit?.pick()
+    this.stop = scrollToLocation(el, () => ({ top: el.scrollTop + it.mark.top() - el.getBoundingClientRect().top - el.clientHeight * 0.35 }), () => {}, false, 420)
+    it.mark.pick()
     return true
   }
 
@@ -176,26 +169,7 @@ class Bar {
       return { ...p, el }
     })
   }
-  readTicks() {
-    const box = this.area.el.getBoundingClientRect()
-    const found = landmarksIn(this.area.el)
-    this.tickBox.replaceChildren()
-    this.ticks = found.map((mark, i) => {
-      const at = this.y(mark, box)
-      const el = make('', this.tickBox, 'i')
-      el.style.top = `${at}px`
-      el.style.setProperty('--wait', `${Math.min(i, 20) * 30}ms`)
-      return { mark, at, el }
-    })
-    this.zone.toggleAttribute('data-wide', this.ticks.length > 0)
-  }
-  dropTicks() {
-    if (!this.ticks.length) return
-    this.ticks = []
-    this.zone.removeAttribute('data-wide')
-    this.tickBox.replaceChildren()
-  }
-  remove() { this.stop(); this.zone.remove(); if (this.ui.owner === this) this.ui.show(null) }
+  remove() { this.stop(); this.zone.remove() }
 }
 
 interface Area {
@@ -206,36 +180,11 @@ interface Area {
   z: number
 }
 
-/** 悬停卡片和分组气泡，全局各一个 */
+/** 所有条共用的那一层，和拖动时的分组气泡 */
 class Ui {
   host = make('yi-scrollbars', document.body)
-  card = make('yi-scroll-card', this.host)
   bubble = make('yi-scroll-bubble', this.host)
-  owner: Bar | null = null
-  private shown: unknown = null
-  constructor(readonly wake: () => void) { this.host.setAttribute('aria-hidden', 'true'); this.card.hidden = true }
-
-  show(bar: Bar | null, mark?: { card(): Card } | null, at = 0, edge = 0) {
-    this.owner = mark ? bar : null
-    if (!mark) { this.card.hidden = true; this.shown = null; return }
-    if (this.shown !== mark) {
-      const { tag, title, before, hit, after } = mark.card()
-      this.card.replaceChildren()
-      if (tag) make('yi-scroll-tag', this.card).textContent = tag
-      if (title) make('yi-scroll-title', this.card).textContent = title
-      if (before || hit || after) {
-        const line = make('yi-scroll-line', this.card)
-        line.append(before ?? '')
-        if (hit) make('', line, 'mark').textContent = hit
-        line.append(after ?? '')
-      }
-      this.shown = mark
-      this.card.hidden = !this.card.childNodes.length
-    }
-    const { offsetHeight: h, offsetWidth: w } = this.card
-    this.card.style.left = `${Math.max(8, edge - 44 - w)}px`
-    this.card.style.top = `${clamp(at - h / 2, 8, Math.max(8, innerHeight - h - 8))}px`
-  }
+  constructor(readonly wake: () => void) { this.host.setAttribute('aria-hidden', 'true') }
 }
 
 function start() {
@@ -384,8 +333,8 @@ function start() {
           zone.toggleAttribute('data-drag', !!bar.grab)
           zone.toggleAttribute('data-pinned', pinned)
         }
-        if (!isY || hide) { if (ui.owner === bar) ui.show(null); continue }
-        marks(bar, now, left + depth)
+        if (!isY || hide) continue
+        marks(bar, now)
         if (bar.marked !== bar.full) next = Math.min(next, bar.markedAt + 200)
         if (dragging) {
           const word = groupIn(el)
@@ -406,24 +355,10 @@ function start() {
   }
   let bubbling: Bar | null = null
 
-  const marks = (bar: Bar, now: number, edge: number) => {
-    if (bar.marked !== bar.full && (bar.marked < 0 || now - bar.markedAt > 180)) { bar.readHits(now); if (bar.hot && !bar.touch) bar.readTicks() }
-    const live = bar.hot || bar.grab
-    if (!live) bar.dropTicks()
-    const near = live && !bar.grab?.moved ? bar.near() : null
+  const marks = (bar: Bar, now: number) => {
+    if (bar.marked !== bar.full && (bar.marked < 0 || now - bar.markedAt > 180)) bar.readHits(now)
+    const near = bar.hot && !bar.grab?.moved ? bar.near() : null
     for (const h of bar.hits) h.el.toggleAttribute('data-near', h === near)
-    if (bar.ticks.length) {
-      const line = bar.area.el.getBoundingClientRect().top + bar.view * 0.3
-      let current = -1
-      bar.ticks.forEach((t, i) => { if (t.mark.top() <= line) current = i })
-      bar.ticks.forEach((t, i) => {
-        const k = Math.max(0, 1 - Math.abs(bar.pointer - t.at) / 100)
-        t.el.style.width = `${Math.max(8, 6 + 20 * k ** 1.6)}px`
-        t.el.toggleAttribute('data-now', i === current)
-      })
-    }
-    if (near) ui.show(bar, near.mark, bar.start + near.at, edge)
-    else if (ui.owner === bar) ui.show(null)
   }
 
   const changes = new MutationObserver((list) => {

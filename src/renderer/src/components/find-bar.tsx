@@ -14,7 +14,7 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { cn } from '@/lib/utils'
-import { cardOfRange, cardOfSource, offerHits, topOf } from '@/lib/scroll-marks'
+import { offerHits, topOf } from '@/lib/scroll-marks'
 
 export type Unit = { key: number; text: string }
 export type Change = { key: number; text: string }
@@ -238,10 +238,9 @@ export function FindBar({ root, request, units, replacing, canReplace, note, onT
     const now = (i: number) => () => { setResult({ found, at: i }); if (found[i].key !== undefined) onReveal(found[i].key!) }
     if (view) return offerHits(found.map((h, i) => ({
       inside: view.dom, now: i === at, pick: () => { now(i)(); view.dispatch({ selection: { anchor: h.start, head: h.end } }) },
-      top: () => view.documentTop + view.lineBlockAt(Math.min(h.start, view.state.doc.length)).top,
-      card: () => { const line = view.state.doc.lineAt(Math.min(h.start, view.state.doc.length)); return cardOfSource(line.text, h.start - line.from, h.end - line.from) }
+      top: () => view.documentTop + view.lineBlockAt(Math.min(h.start, view.state.doc.length)).top
     })))
-    if (!units) return offerHits(found.flatMap((h, i) => (h.range ? [{ inside: h.range.startContainer, now: i === at, pick: now(i), top: () => topOf(h.range!), card: () => cardOfRange(h.range!) }] : [])))
+    if (!units) return offerHits(found.flatMap((h, i) => (h.range ? [{ inside: h.range.startContainer, now: i === at, pick: now(i), top: () => topOf(h.range!) }] : [])))
     const rows = new Map<string, Element>()
     el.querySelectorAll<HTMLElement>('[data-unit], [data-block], [data-src]').forEach((r) => rows.set((r.dataset.src ?? r.dataset.block ?? r.dataset.unit)!, r))
     const texts = new Map(units.map((u) => [u.key, u.text]))
@@ -249,7 +248,7 @@ export function FindBar({ root, request, units, replacing, canReplace, note, onT
       const row = rows.get(String(h.key))
       const text = texts.get(h.key!) ?? ''
       const place = () => { const range = unitRange(el, h); return range ? topOf(range) : topOf(row!, h.start / Math.max(1, text.length)) }
-      return row ? [{ inside: row, now: i === at, pick: now(i), top: place, card: () => cardOfSource(text, h.start, h.end) }] : []
+      return row ? [{ inside: row, now: i === at, pick: now(i), top: place }] : []
     }))
   }, [found, at, units, version, root, onReveal])
 
