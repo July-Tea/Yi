@@ -81,14 +81,15 @@ const id = await page.evaluate((p) => window.yi.convert.start(p), join(data, 'in
 await page.waitForSelector('[data-sidebar="menu-button"]:has-text("Test Paper")', { timeout: 30000 })
 await page.click('[data-sidebar="menu-button"]:has-text("Test Paper")')
 const folder = join(lib, id)
-// PART=1 转换、翻译、文件夹、批量、日志；PART=2 长文档编辑、配色、查找替换。run-e2e.mjs 用它并行，不设则全跑
+// PART=1 转换、翻译、对照；2 长文档编辑、配色；3 侧边栏、文件夹、设置、版式；4 查找替换；5 外部链接、批量。run-e2e.mjs 用它并行，不设则全跑
 const part = process.env.PART
-if (part === '2') {
+const runs = (n) => !part || part === n
+if (part && part !== '1') {
   await page.evaluate((i) => window.yi.library.rename(i, '改名后'), id)
   await page.reload()
   await page.waitForSelector('[data-sidebar="menu-button"]:has-text("改名后")')
 }
-if (part !== '2') {
+if (runs('1')) {
 // 右键菜单：文档行弹出文档菜单，且只弹一个（不连带空白处菜单）
 await page.click('[data-sidebar="menu-button"]:has-text("Test Paper")', { button: 'right' })
 await page.waitForSelector('[data-slot="context-menu-content"]')
@@ -280,6 +281,29 @@ await page.click('role=tab[name="编辑"]'); await page.waitForTimeout(300)
 await page.keyboard.press('Meta+z'); await page.waitForTimeout(300)
 await page.click('role=tab[name="翻译"]'); await page.waitForTimeout(600)
 assert.deepEqual(await pairSources(), before, '撤销后（跨页签）对照应复原')
+await page.click('role=tab[name="翻译"]')
+await page.waitForSelector('button[aria-label="已全部翻译"]')
+await page.screenshot({ path: join(data, 'light.png') })
+// 联动滚动开关：关闭后变为两栏独立滚动
+const sw = page.locator('button[aria-label="联动滚动"]')
+assert.equal(await sw.getAttribute('aria-pressed'), 'true')
+await sw.click()
+assert.equal(await sw.getAttribute('aria-pressed'), 'false')
+assert.equal(await page.locator('.grid.min-h-0.flex-1 .overflow-auto').count(), 2)
+await page.waitForTimeout(400)
+await page.screenshot({ path: join(data, 'independent.png') })
+await sw.click()
+assert.equal(await page.locator('.grid.min-h-0.flex-1 .overflow-auto').count(), 0)
+await page.emulateMedia({ colorScheme: 'dark' })
+await page.waitForTimeout(800)
+console.log('system dark matches:', await page.evaluate(() => matchMedia('(prefers-color-scheme: dark)').matches), 'html class:', await page.evaluate(() => document.documentElement.className))
+await page.screenshot({ path: join(data, 'dark.png') })
+await page.click('role=tab[name="编辑"]'); await page.waitForTimeout(500)
+await page.screenshot({ path: join(data, 'edit-dark.png') })
+await page.emulateMedia({ colorScheme: 'light' }); await page.waitForTimeout(500)
+await page.screenshot({ path: join(data, 'edit-light.png') })
+}
+if (runs('3')) {
 // ── 侧边栏：宽度限定在 240–420；可用按钮、⌘B 或拖到底收起 ──
 const width = async () => Math.round((await page.locator('[data-slot="sidebar"]').boundingBox()).width)
 const mainLeft = () => page.evaluate(() => Math.round(document.querySelector('header').getBoundingClientRect().left))
@@ -358,27 +382,6 @@ assert.equal(st.folders.find((f) => f.id === C).parent, undefined)
 assert.equal(st.docs[0].folder, undefined)
 await page.click('[data-sidebar="menu-button"]:has-text("改名后")')
 await page.screenshot({ path: join(data, 'shot.png') })
-await page.click('role=tab[name="翻译"]')
-await page.waitForSelector('button[aria-label="已全部翻译"]')
-await page.screenshot({ path: join(data, 'light.png') })
-// 联动滚动开关：关闭后变为两栏独立滚动
-const sw = page.locator('button[aria-label="联动滚动"]')
-assert.equal(await sw.getAttribute('aria-pressed'), 'true')
-await sw.click()
-assert.equal(await sw.getAttribute('aria-pressed'), 'false')
-assert.equal(await page.locator('.grid.min-h-0.flex-1 .overflow-auto').count(), 2)
-await page.waitForTimeout(400)
-await page.screenshot({ path: join(data, 'independent.png') })
-await sw.click()
-assert.equal(await page.locator('.grid.min-h-0.flex-1 .overflow-auto').count(), 0)
-await page.emulateMedia({ colorScheme: 'dark' })
-await page.waitForTimeout(800)
-console.log('system dark matches:', await page.evaluate(() => matchMedia('(prefers-color-scheme: dark)').matches), 'html class:', await page.evaluate(() => document.documentElement.className))
-await page.screenshot({ path: join(data, 'dark.png') })
-await page.click('role=tab[name="编辑"]'); await page.waitForTimeout(500)
-await page.screenshot({ path: join(data, 'edit-dark.png') })
-await page.emulateMedia({ colorScheme: 'light' }); await page.waitForTimeout(500)
-await page.screenshot({ path: join(data, 'edit-light.png') })
 // ── 设置：三个分区、主题即时切换、关于页显示 .env 的版本号 ──
 await page.emulateMedia({ colorScheme: 'light' })
 await page.click('text=设置')
@@ -416,7 +419,7 @@ await page.click('role=tab[name="原文"]'); await page.waitForSelector('.yi-inl
 await page.waitForTimeout(800)
 await page.screenshot({ path: join(data, 'cmp-inline.png') })
 }
-if (part !== '1') {
+if (runs('2')) {
 // ── 逐段编辑（长文档）：行对齐、就地编辑、键盘跨段、独立滚动、窄屏 ──
 {
   const long = Array.from({ length: 60 }, (_, i) => `## 第 ${i + 1} 节\n\n这是第 ${i + 1} 节的正文，用来撑出滚动高度。这是第 ${i + 1} 节的正文，用来撑出滚动高度。这是第 ${i + 1} 节的正文。\n\n- 要点 ${i + 1}\n- 要点 ${i + 1}b\n`).join('\n')
@@ -514,6 +517,8 @@ if (part !== '1') {
   }
   await page.emulateMedia({ colorScheme: 'light' })
 }
+}
+if (runs('4')) {
 // ── 查找与替换 ──
 {
   const original = '# Find\n\nalpha beta [link](http://x/alpha)\n\nAlpha **alpha** 2024-03\n\nlast paragraph\n'
@@ -614,7 +619,8 @@ if (part !== '1') {
 }
 
 }
-if (part !== '2') {
+if (runs('5')) {
+if (part) await page.evaluate(() => window.yi.library.createFolder('机器学习'))
 // 外部链接交给系统浏览器，应用窗口不跳转（预加载 API 能读到密钥）
 await app.evaluate(({ shell }) => { globalThis.opened = []; shell.openExternal = async (u) => void globalThis.opened.push(u) })
 const home = page.url()
@@ -660,16 +666,16 @@ assert.deepEqual(await app.evaluate(() => globalThis.opened), ['https://example.
 
 }
 await app.close().catch(() => {})
-if (part !== '2') {
+{
 // ── 日志：记录完整、密钥不落盘、不含正文 ──
 const logText = readFileSync(join(data, 'logs', 'main.log'), 'utf8')
 const mine = logText.slice(logText.lastIndexOf('启动 Yi'))
-for (const needle of ['启动 Yi', '(ipc)', '(datalab)', '(cleaner)', '模型响应', '执行状态', '开始翻译', '翻译结束', '全部完成', '新建文件夹', '移动文档', '删除文件夹'])
+for (const needle of ['启动 Yi', '(ipc)', '(datalab)', '(cleaner)', '模型响应', '执行状态', '全部完成', ...(runs('1') ? ['开始翻译', '翻译结束'] : []), ...(runs('3') ? ['新建文件夹', '移动文档', '删除文件夹'] : [])])
   assert(mine.includes(needle), '日志缺少：' + needle)
 for (const secret of ['sk-test-secret-123456', 'dl-secret-abcdef', 'Test Paper', 'Hello $x^2$'])
   assert(!mine.includes(secret), '日志泄露：' + secret)
 const docLog = readFileSync(join(folder, 'debug.log'), 'utf8')
-assert(docLog.includes('提取完成') && docLog.includes('清洗完成') && docLog.includes('翻译结束'))
+assert(docLog.includes('提取完成') && docLog.includes('清洗完成') && (!runs('1') || docLog.includes('翻译结束')))
 }
 console.log('E2E OK; screenshot:', join(data, 'shot.png'))
 server.close()

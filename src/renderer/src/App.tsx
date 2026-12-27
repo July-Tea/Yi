@@ -21,6 +21,7 @@ import { CoverConfirm, confirmCover } from '@/components/cover-confirm'
 import { coveredByTranslation } from '@shared/covered'
 import { bindNotes } from '@/lib/note-page'
 import { reorder } from '@shared/tree'
+import { onManagePrompts } from '@/lib/prompts'
 import { cn } from '@/lib/utils'
 import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from '@/components/ui/resizable'
 import { SidebarProvider } from '@/components/ui/sidebar'
@@ -55,6 +56,8 @@ export default function App() {
   const openFound = (t: SearchTarget) => { setTarget(t); setActiveId(t.id) }
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [locationRequest, setLocationRequest] = useState(0)
+  const [promptsRequest, setPromptsRequest] = useState(0)
+  useEffect(() => onManagePrompts(() => { setPromptsRequest((n) => n + 1); setSettingsOpen(true) }), [])
   const [ocrReady, setOcrReady] = useState(0)
   const openLocationSettings = () => { setLocationRequest((n) => n + 1); setSettingsOpen(true) }
   const [settingsEverOpen, setSettingsEverOpen] = useState(false)
@@ -446,7 +449,7 @@ export default function App() {
       </ResizablePanel>
       </ResizablePanelGroup>
       {/* 第一次打开设置时才加载 */}
-      {settingsEverOpen && <Suspense fallback={null}><SettingsDialog open={settingsOpen} onOpenChange={setSettingsOpen} locationRequest={locationRequest} onOcrReady={() => setOcrReady((n) => n + 1)} /></Suspense>}
+      {settingsEverOpen && <Suspense fallback={null}><SettingsDialog open={settingsOpen} onOpenChange={setSettingsOpen} locationRequest={locationRequest} promptsRequest={promptsRequest} onOcrReady={() => setOcrReady((n) => n + 1)} /></Suspense>}
       <CoverConfirm />
       <NameDialog request={nameRequest} onClose={() => setNameRequest(null)} />
       <DeleteFolderDialog folder={deletingFolder} docs={docs.filter((d) => d.folder === deletingFolder?.id).length} subfolders={folders.filter((f) => f.parent === deletingFolder?.id).length} onClose={() => setDeletingFolder(null)} onConfirm={async (id) => { await window.yi.library.removeFolder(id); setDeletingFolder(null); void refresh() }} />

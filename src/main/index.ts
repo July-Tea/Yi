@@ -25,6 +25,7 @@ import { cancelInstall, installMarker, killAll as killMarker, markerStatus, unin
 import { logPath, logger, ms, summarize } from './log'
 import { assetFile, VIEWABLE, applyImage, restoreImage } from './images'
 import { imageEngine } from './image-engine'
+import { listPrompts, savePrompts } from './prompts'
 import { deletePreference, editPreference, listPreferences, rememberPreference } from './memory'
 
 // 编译缓存：第二次起启动时不必重新编译主进程代码
@@ -170,7 +171,7 @@ function handle(channel: string, fn: (event: Electron.IpcMainInvokeEvent, ...arg
   ipcMain.handle(channel, async (event, ...args) => {
     const t = performance.now()
     // 设置、对话、偏好、批注、笔记与查找词不进日志
-    const privateChannel = /^(?:chat|memory|locationOcr|search|marks|notes|figures|scribe):/.test(channel)
+    const privateChannel = /^(?:chat|memory|prompts|locationOcr|search|marks|notes|figures|scribe):/.test(channel)
     const shown = channel === 'settings:set' || channel === 'settings:test' || privateChannel ? `<${channel}>` : summarize(args)
     try {
       const result = await fn(event, ...args)
@@ -260,6 +261,8 @@ function registerIpc() {
   // 右键「复制图片」：由浏览器复制指针下已经显示出来的那张，不接收路径
   handle('images:copyAt', (e, x: number, y: number) => e.sender.copyImageAt(Math.round(Number(x)), Math.round(Number(y))))
   handle('images:reveal', async (_e, id: string, file: string) => shell.showItemInFolder((await assetFile(await docPath(id), file, [...VIEWABLE, '.svg'])).abs))
+  handle('prompts:list', () => listPrompts())
+  handle('prompts:save', (_e, list: unknown) => savePrompts(list))
   handle('memory:list', () => listPreferences())
   handle('memory:add', async (_e, text: string) => (await rememberPreference(text, 'manual')).list)
   handle('memory:update', (_e, id: string, patch: { text?: string; enabled?: boolean }) => editPreference(id, patch))

@@ -233,7 +233,7 @@ export function send(id: string, req: ChatRequest, deps: ChatDeps, chatMode: Cha
   const controller = new AbortController()
   controllers.set(key, controller)
   const message = resume?.ask ?? (again ? '继续' : req.message)
-  lives.set(key, { req: { ...req, message }, run: { message, quote: req.selection, doing: '思考中', reply: {} } })
+  lives.set(key, { req: { ...req, message }, run: { message, prompt: resume || again ? undefined : req.prompt, quote: req.selection, doing: '思考中', reply: {} } })
   const run = execute(id, req, deps, controller, chatMode, resume, again).finally(() => {
     running.delete(key)
     controllers.delete(key)

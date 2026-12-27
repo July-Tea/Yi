@@ -83,10 +83,13 @@ const clickText = async (text) => {
 const pdfTop = () => page.evaluate(() => document.querySelector('[data-page]').closest('.overflow-auto').scrollTop)
 const pdfPage = () => page.evaluate(() => { const box = document.querySelector('[data-page]').closest('.overflow-auto').getBoundingClientRect(); return [...document.querySelectorAll('[data-page]')].filter((p) => { const r = p.getBoundingClientRect(); return r.bottom > box.top + 5 && r.top < box.bottom - 5 }).map((p) => Number(p.dataset.page)) })
 
+// PART=1 几个视图来回切，2 PDF 跟随、源码模式、联动、重开；不设则全跑
+const runs = (n) => !process.env.PART || process.env.PART === n
 try {
   await page.getByText('Place probe', { exact: true }).click()
   await tab('编辑')
 
+  if (runs('1')) {
   // ── 编辑 → 预览 → 编辑：对应段落同样高度；只对位置，不闪高亮；回来光标在原字上，能直接打字 ──
   await scrollTo('item75x', 260)
   await clickText('item75x'); await page.waitForSelector('.yi-row-cm .cm-content'); await wait(300)
@@ -130,6 +133,8 @@ try {
   await tab('编辑')
   assert.equal(await before(), blocks[TABLE].slice(0, blocks[TABLE].indexOf('zwei')).replaceAll('\n', ''))
 
+  }
+  if (runs('2')) {
   // ── PDF 跟随：稿子动过才跟，没动过停在原处，不弹提示 ──
   await scrollTo('item121x', 240); await clickText('item121x'); await wait(200)
   await tab('原文')
@@ -168,6 +173,7 @@ try {
   await page.evaluate(() => { document.querySelector('[data-place]').scrollTop = 0 }); await wait(300)
   await tab('预览'); await wait(700)
   assert.equal(await page.evaluate(() => document.querySelector('[data-place]').scrollTop), 0, '最开头换过去仍是最开头')
+  }
   assert.deepEqual(errors, [])
   console.log('位置跟随通过', data)
 } catch (e) {

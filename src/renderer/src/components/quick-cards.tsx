@@ -4,6 +4,9 @@ import { ArrowUp, ChevronDown, Loader2, MessageSquareText, NotebookPen, PanelRig
 import { noteSections } from '@shared/notes'
 import { Answer } from '@/components/answer'
 import { CiteCard } from '@/components/cite'
+import { FillArea } from '@/components/prompt-text'
+import { PromptSaid } from '@/components/prompt-said'
+import { Origin, useAsking } from '@/components/use-asking'
 import { Button } from '@/components/ui/button'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { plainQuote } from '@shared/marks'
@@ -44,7 +47,8 @@ export function AskCard({ docId, item, docked, draftNow, onQuote, onClose, onNot
   // 答着的时候跟到底，往上翻了就不抢
   const stuck = useRef(true)
   useLayoutEffect(() => { const el = list.current; if (el && stuck.current) el.scrollTop = el.scrollHeight }, [last?.a])
-  const send = (q: string) => { if (!q.trim() || busy) return; stuck.current = item.turns.length > 0; write(''); void ask(docId, item.key, q.trim(), draftNow()) }
+  const send = (q: string, prompt?: string) => { if (!q.trim() || busy) return false; stuck.current = item.turns.length > 0; write(''); void ask(docId, item.key, q.trim(), draftNow(), prompt); return true }
+  const asking = useAsking({ keep: item.key, mode: 'ask', value: text, onValue: write, input: box, past: item.turns.map((t) => t.q), inline: true, onSay: send })
   const jump = (e: React.MouseEvent) => {
     const link = (e.target as Element).closest('a[href^="#"]')
     if (!link) return
@@ -60,12 +64,12 @@ export function AskCard({ docId, item, docked, draftNow, onQuote, onClose, onNot
           <div className="grid gap-3" onClickCapture={jump}>
             {item.turns.map((t, i) => (
               <div key={i} className="min-w-0">
-                <p className="text-sm font-medium break-words whitespace-pre-wrap select-text">{t.q}</p>
+                {t.prompt ? <div className="pr-6 font-medium"><PromptSaid name={t.prompt} text={t.q} /></div> : <p className="text-sm font-medium break-words whitespace-pre-wrap select-text">{t.q}</p>}
                 {t.a && <div className="mt-1 select-text"><Answer docId={docId} live={t.state === 'busy'}>{t.a}</Answer></div>}
                 {t.state === 'busy' && !t.a && <p className="text-muted-foreground mt-1 flex h-6 items-center gap-1.5 text-xs"><Loader2 className="size-3 animate-spin motion-reduce:animate-none" />正在看论文</p>}
                 {t.state === 'stopped' && <p className="text-muted-foreground mt-1 text-xs">已停止</p>}
                 {t.state === 'failed' && (
-                  <div role="alert" className="mt-1 text-xs"><span className="text-destructive break-words select-text">{t.error}</span>{i === item.turns.length - 1 && <Button size="xs" variant="ghost" className="ml-1" onClick={() => send(t.q)}><RotateCcw /> 重试</Button>}</div>
+                  <div role="alert" className="mt-1 text-xs"><span className="text-destructive break-words select-text">{t.error}</span>{i === item.turns.length - 1 && <Button size="xs" variant="ghost" className="ml-1" onClick={() => send(t.q, t.prompt)}><RotateCcw /> 重试</Button>}</div>
                 )}
               </div>
             ))}
@@ -73,15 +77,17 @@ export function AskCard({ docId, item, docked, draftNow, onQuote, onClose, onNot
           <CiteCard float docId={docId} scroller={list} onGo={(_, quote) => onQuote(quote)} />
         </div>
       )}
-      <div className={cn('shrink-0 p-1.5', last && 'border-t')}>
+      {asking.above && <div className={cn('flex min-h-0 flex-col', last && 'border-t')}>{asking.above}</div>}
+      {asking.origin && <div className={cn(last && 'border-t')}><Origin name={asking.origin} onDrop={asking.drop} /></div>}
+      <div className={cn('shrink-0 p-1.5', last && !asking.above && !asking.origin && 'border-t')}>
         <div className="flex items-end gap-1">
-          <textarea
-            ref={box} rows={1} aria-label={last ? '接着问' : '问这一处'} placeholder={last ? '接着问' : '问这一处'} value={text} onChange={(e) => write(e.target.value)}
-            className="placeholder:text-muted-foreground field-sizing-content max-h-32 min-h-7 min-w-0 flex-1 resize-none bg-transparent px-2 py-1 text-sm leading-5 outline-none"
-            onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); send(text) } }}
+          <FillArea
+            ref={box} fill={!!asking.origin} rows={1} {...asking.field} aria-label={last ? '接着问' : '问这一处'} placeholder={last ? '接着问' : '问这一处'} value={text} onChange={(e) => write(e.target.value)}
+            className="placeholder:text-muted-foreground field-sizing-content max-h-32 min-h-7 px-2 py-1 text-sm leading-5"
+            onKeyDown={(e) => { if (!asking.onKey(e) && e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); asking.send() } }}
           />
           {busy ? <Button size="icon-xs" variant="ghost" className="mb-0.5" aria-label="停止" onClick={() => stopQuick(docId, item.key)}><Square /></Button>
-            : <Button size="icon-xs" className="mb-0.5 rounded-full" aria-label="发出" disabled={!text.trim()} onClick={() => send(text)}><ArrowUp /></Button>}
+            : <Button size="icon-xs" className="mb-0.5 rounded-full" aria-label="发出" disabled={!text.trim()} onClick={asking.send}><ArrowUp /></Button>}
         </div>
       </div>
       {!busy && answered(item).length > 0 && (
@@ -104,7 +110,7 @@ export function AskGlance({ item }: { item: Ask }) {
     <span className="block min-w-0">
       <span className="flex items-start gap-1.5 pr-5 text-sm">
         <Sparkles className="text-muted-foreground mt-[3px] size-3.5 shrink-0" />
-        <span className="line-clamp-2 min-w-0 font-medium break-words">{last.q}</span>
+        <span className="line-clamp-2 min-w-0 font-medium break-words">{last.prompt ?? last.q}</span>
       </span>
       {last.a && <span className="text-muted-foreground mt-0.5 line-clamp-3 text-sm leading-relaxed break-words">{plainQuote(last.a)}</span>}
       {last.state === 'busy' ? <span className="text-muted-foreground mt-1 flex items-center gap-1.5 text-xs"><Loader2 className="size-3 animate-spin motion-reduce:animate-none" />{last.a ? '正在回答' : '正在看论文'}</span>

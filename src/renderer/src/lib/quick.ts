@@ -5,7 +5,7 @@ import type { QuickRequest } from '@shared/types'
 import { errorText, type Draft } from '@/lib/marks'
 
 export type Anchor = Pick<Mark, 'side' | 'quote' | 'prefix' | 'suffix' | 'pos'>
-export interface Turn { q: string; a: string; state: 'busy' | 'done' | 'stopped' | 'failed'; error?: string }
+export interface Turn { q: string; /** 用提示词问的：它的名字 */ prompt?: string; a: string; state: 'busy' | 'done' | 'stopped' | 'failed'; error?: string }
 export interface Ask { key: string; anchor: Anchor; turns: Turn[] }
 
 /** 每篇只留最近几处，免得页边攒满图标 */
@@ -44,13 +44,13 @@ export const dropEmpty = (id: string) => { const old = asks.get(id) ?? NONE; if 
 /** 答出来的那几句 */
 export const answered = (a: Ask) => a.turns.filter((t) => t.a.trim() && t.state !== 'busy')
 
-export async function ask(id: string, key: string, q: string, draft: Draft) {
+export async function ask(id: string, key: string, q: string, draft: Draft, prompt?: string) {
   const now = (asks.get(id) ?? NONE).find((a) => a.key === key)
   if (!now || now.turns.at(-1)?.state === 'busy') return
   const before = answered(now).map(({ q, a }) => ({ q, a }))
   const last = (part: Partial<Turn>) => patch(id, key, (a) => ({ ...a, turns: a.turns.map((t, i) => (i === a.turns.length - 1 ? { ...t, ...part } : t)) }))
   // 没答成的那句换掉，不留两遍
-  patch(id, key, (a) => ({ ...a, turns: [...a.turns.filter((t) => t.a.trim()), { q, a: '', state: 'busy' }] }))
+  patch(id, key, (a) => ({ ...a, turns: [...a.turns.filter((t) => t.a.trim()), { q, prompt, a: '', state: 'busy' }] }))
   try {
     const { side: _, ...anchor } = now.anchor
     const a = await quick(id, { key, anchor, turns: before, message: q, ...draft }, (a) => last({ a }))

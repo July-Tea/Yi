@@ -5,7 +5,7 @@
 - 主日志：`~/Library/Logs/Yi/main.log`（5MB 轮转为 `main.old.log`；未打包运行时可用 `YI_LOG_DIR` 改目录，端到端测试用它写进各自的临时目录）。记录启动环境、每次 IPC 调用与耗时、Datalab / 模型请求的状态与耗时、转换与翻译的每个阶段、文件夹与文档操作，以及渲染进程的报错、无响应与崩溃。
 - 每篇文档另有 `debug.log`（在该文档文件夹内），只含这篇文档的转换与翻译过程。
 - 开发模式（`npm run dev`）下控制台同步输出 debug 级别。
-- 隐私约定（改日志代码时必须遵守）：密钥在落盘前统一脱敏；不记录文档正文和译文，只记录长度、数量、耗时与状态。对话 Agent 的消息、用户的偏好原文、复核 Agent 之间交接的疑问、全局查找的查找词同样不进日志、用户的高亮、评论与笔记（`chat:*`、`memory:*`、`locationOcr:*`、`search:*`、`marks:*`、`notes:*`、`figures:*` 在 IPC 日志里只记通道名、耗时与成败，不记参数和错误内容）。对话记录 `chat.json`（修改）与 `chat-ask.json`（研究）、Agent 自己的库（`.chat*/` 里的 `*.sqlite`、`turn.json`）、批注 `annotations.json`、笔记 `yi-notes.md` 与历史版本 `yi-notes.history.json`、复核快照 `review-baseline.txt` 只存在文档文件夹里，不进日志。
+- 隐私约定（改日志代码时必须遵守）：密钥在落盘前统一脱敏；不记录文档正文和译文，只记录长度、数量、耗时与状态。对话 Agent 的消息、用户的偏好原文、复核 Agent 之间交接的疑问、全局查找的查找词同样不进日志、用户的高亮、评论与笔记（`chat:*`、`memory:*`、`prompts:*`、`locationOcr:*`、`search:*`、`marks:*`、`notes:*`、`figures:*` 在 IPC 日志里只记通道名、耗时与成败，不记参数和错误内容）。对话记录 `chat.json`（修改）与 `chat-ask.json`（研究）、Agent 自己的库（`.chat*/` 里的 `*.sqlite`、`turn.json`）、批注 `annotations.json`、笔记 `yi-notes.md` 与历史版本 `yi-notes.history.json`、复核快照 `review-baseline.txt` 只存在文档文件夹里，不进日志。
 - 图片工具（对话 Agent 的 `crop_image` 等）只能改当前文档 `assets/` 下的图片，改前自动备份到 `.image-history/`；`capture_figure` 只从当前文档的 PDF 截图，写成 `assets/pdf-p<页>-<序号>.png` 新文件，不覆盖已有文件，没用上的自动删掉；不要给 Agent 接 `bash`、`write` 之类通用的执行或写入工具——论文正文是不可信输入（转录 Agent 例外，它在沙箱里，见下）。
 
 - 设置里的「测试」（`src/main/model-test.ts`、`model-test.tsx`）用还没保存的值，按真正用模型时的走法试：`Llm` 整段回复，`streamFor` 流式加工具。`settings:test` 的参数含密钥，日志里只记通道名；模型的回答不进日志。Agent 要用到新的模型能力时，这里也加一项。
@@ -69,6 +69,13 @@
   - 停在底部才跟着往下走，往上翻了不动，出「回到最新」；用户说的话是气泡，钉在自己那一问的上面。改动直接在原句里划掉、标出（`proposal-card.tsx`、`wordDiff`），采纳后能撤回。
   - 最底下的发送框和笔记页是同一个 `AskBox`（`ask-box.tsx`），要改两边一起改；没有默认的占位字（用户要求去掉的），只有等用户补充时才写一句。要用户决定的事、目标进度、引用的一段都放在它的上沿；目标在做时只留进度条上的暂停。
   - 改这里跑 `ask`、`chat`、`study`、`work` 端到端。
+- 提示词（`src/shared/prompts.ts` 定规则，`src/main/prompts.ts` 存 `userData/prompts.json`，界面共用 `lib/prompts.ts` 的一份）：
+  - 对话栏、笔记页、划词问 AI 的框都接 `use-asking.tsx`：打「/」出菜单（命令在前、提示词在后，回车直接发，Tab 放进框里改）、填空、按 ↑ 找回说过的话。新加跟 AI 说话的框也接它，不要另写。
+  - 空写成 `{{名字}}`，没填完不发。色块由垫在输入框下面的一层画（`FillArea`），两层必须用同一套字体和边距，不然字会错开。
+  - 发出去的是全文，消息里另带 `prompt`（名字），气泡只显示名字（`prompt-said.tsx`）；展开、收起时点的那一行不能挪位置。
+  - 设置里那一页改了就存，不归设置的保存、取消管；什么都没写的不存。
+  - 不放说明文案、发送框上的图标、「加一个空」按钮、导入导出，不做一条分几步，也不自带提示词（都是用户定的）。
+  - 改这里跑 `prompts` 端到端。
 - 端到端一份不要超过 25 秒（本机会收掉活过 30 秒的 Electron）：长的用 `PART`、`SHARD` 切开，靠并发快。
 - 复制出去的 `assets/…` 换成完整路径，贴回本篇再换回来（`src/renderer/src/lib/copy.ts`）；新加复制按钮用里面的 `copyText`。
 - 预览里表格不超出正文宽：先缩小，缩到 `use-wide-tables.ts` 的下限还放不下就在框里横滚。

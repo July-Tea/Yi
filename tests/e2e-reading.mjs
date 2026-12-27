@@ -85,10 +85,10 @@ await open()
 await tab('预览')
 await shot('01-preview')
 
-// 三段互不依赖，PART=1 / 2 / 3 只跑其中一段（run-e2e.mjs 用它并行），不设则全跑
+// 五段互不依赖，PART=1 到 6 只跑其中一段（run-e2e.mjs 用它并行），不设则全跑
 const part = process.env.PART
 const runs = (n) => !part || part === n
-if (part && part !== '1') { await page.click('button[aria-label="目录"]'); await wait(500) } // 第 1 段结束时目录是固定展开的
+if (part && part !== '1' && part !== '6') { await page.click('button[aria-label="目录"]'); await wait(500) } // 第 1 段结束时目录是固定展开的，第 5 段末尾取消
 if (runs('1')) {
 // ── 悬停预览 ──
 await page.hover('a[data-footnote-ref]'); await wait(450)
@@ -184,6 +184,9 @@ const [panel, text] = [await toc.boundingBox(), await page.locator('.yi-paper').
 assert(panel.x + panel.width <= text.x + 1, '固定后正文让位')
 await shot('05-outline')
 
+}
+
+if (runs('4')) {
 // ── 记住阅读位置 ──
 await page.mouse.move(700, 400); await page.mouse.wheel(0, 300); await wait(700)
 const at = (await metrics(PREVIEW)).top
@@ -403,6 +406,9 @@ await remembers(PAIR, '翻译')
 await tab('原文'); await page.waitForSelector('.yi-inline [data-block]')
 await remembers('.yi-inline', '原文')
 
+}
+
+if (runs('5')) {
 // ── 放大状态下查找：计数正确，能滚到匹配处 ──
 await tab('预览')
 await pinch(PREVIEW, -10); await wait(500)
@@ -442,6 +448,9 @@ assert(gap >= 4, `短横线压到正文：${gap}`)
 await shot('19-narrow-rail')
 await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1280, 820))
 
+}
+
+if (runs('6')) {
 // ── 没有标题、没有译文的文档 ──
 await page.click('[data-sidebar="menu-button"]:has-text("Plain")'); await page.waitForSelector('role=tab[name="编辑"]')
 await tab('预览')
@@ -480,7 +489,8 @@ const yAfter = await lineY()
 assert.ok(Math.abs(yAfter - yBefore) < 3, '长文智能缩放纵向跳动 ' + (yAfter - yBefore) + 'px')
 await page.keyboard.press('Meta+0')
 
-await open()
+copyFileSync(new URL('./fixtures/sample.pdf', import.meta.url), join(folder, '00_original.pdf'))
+await page.reload(); await open()
 for (const mode of ['预览', '编辑', '原文', '翻译']) {
   await tab(mode)
   if (mode === '预览' && await page.getByRole('button', { name: '显示译文' }).getAttribute('aria-pressed') === 'true') {

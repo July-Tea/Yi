@@ -1,11 +1,12 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import { useTheme } from 'next-themes'
 import { toast } from 'sonner'
-import { BookOpen, Check, Info, Sparkles, SlidersHorizontal, Waypoints, X } from 'lucide-react'
+import { BookOpen, Check, Info, Sparkles, SlidersHorizontal, SquareSlash, Waypoints, X } from 'lucide-react'
 import type { AppInfo, Settings } from '@shared/types'
 import { OcrSettings } from '@/components/ocr-settings'
 import { ReadingSettings } from '@/components/reading-settings'
 import { PreferenceSettings } from '@/components/preference-settings'
+import { PromptSettings } from '@/components/prompt-settings'
 import { ModelSource } from '@/components/claude-settings'
 import { ModelTest } from '@/components/model-test'
 import { Group, Row } from '@/components/settings-row'
@@ -21,7 +22,7 @@ import { Switch } from '@/components/ui/switch'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 
-type Section = 'general' | 'reading' | 'services' | 'memory' | 'about'
+type Section = 'general' | 'reading' | 'services' | 'memory' | 'prompts' | 'about'
 /** 改了这些就是换了模型 */
 const MODEL_KEYS = ['agentClaude', 'agentCodex', 'workerClaude', 'workerCodex', 'agentBaseUrl', 'agentModel', 'agentKey', 'baseUrl', 'model', 'apiKey'] as const
 const languages = ['简体中文', '繁體中文', 'English', '日本語', '한국어', 'Français', 'Deutsch', 'Español']
@@ -100,7 +101,7 @@ function ThemePicker({ value, onChange }: { value: string; onChange(v: string): 
 
 /* ── 对话框 ── */
 
-export function SettingsDialog({ open, onOpenChange, locationRequest, onOcrReady }: { open: boolean; onOpenChange(open: boolean): void; locationRequest: number; onOcrReady(): void }) {
+export function SettingsDialog({ open, onOpenChange, locationRequest, promptsRequest, onOcrReady }: { open: boolean; onOpenChange(open: boolean): void; locationRequest: number; /** 从「/」菜单来管理提示词 */ promptsRequest: number; onOcrReady(): void }) {
   const [value, setValue] = useState<Settings | null>(null)
   const [initial, setInitial] = useState('')
   const [info, setInfo] = useState<AppInfo | null>(null)
@@ -110,6 +111,7 @@ export function SettingsDialog({ open, onOpenChange, locationRequest, onOcrReady
   const codex = useCodex(open && section === 'services')
   const seenRequest = useRef(0)
   useEffect(() => { if (locationRequest) setSection('services') }, [locationRequest])
+  useEffect(() => { if (promptsRequest) setSection('prompts') }, [promptsRequest])
 
   useEffect(() => {
     if (!open) return
@@ -202,6 +204,7 @@ export function SettingsDialog({ open, onOpenChange, locationRequest, onOcrReady
             {nav('services', '服务', Waypoints)}
             {nav('reading', '阅读', BookOpen)}
             {nav('memory', '偏好', Sparkles)}
+            {nav('prompts', '提示词', SquareSlash)}
             <div className="flex-1" />
             {nav('about', '关于', Info)}
           </TabsList>
@@ -209,12 +212,12 @@ export function SettingsDialog({ open, onOpenChange, locationRequest, onOcrReady
           <div className="flex h-full min-h-0 min-w-0 flex-1 flex-col">
             {/* 固定标题栏：与左侧「设置」同一条 48px 横带，关闭按钮垂直居中，不随内容滚动 */}
             <header className="flex h-12 shrink-0 items-center justify-between border-b pr-3 pl-8">
-              <h3 className="text-sm font-semibold">{{ general: '通用', reading: '阅读', services: '服务', memory: '偏好', about: '关于' }[section]}</h3>
+              <h3 className="text-sm font-semibold">{{ general: '通用', reading: '阅读', services: '服务', memory: '偏好', prompts: '提示词', about: '关于' }[section]}</h3>
               <DialogClose asChild>
                 <Button variant="ghost" size="icon" className="text-muted-foreground hover:text-foreground size-7" aria-label="关闭设置"><X className="size-4" /></Button>
               </DialogClose>
             </header>
-            <ScrollArea className="min-h-0 flex-1">
+            {section === 'prompts' ? <PromptSettings /> : <ScrollArea className="min-h-0 flex-1">
               <div className="grid gap-6 px-8 pt-5 pb-8">
                 {section === 'general' && (
                   <>
@@ -301,9 +304,9 @@ export function SettingsDialog({ open, onOpenChange, locationRequest, onOcrReady
                   </>
                 )}
               </div>
-            </ScrollArea>
+            </ScrollArea>}
 
-            {section !== 'about' && (section !== 'reading' || dirty) && (
+            {section !== 'about' && ((section !== 'reading' && section !== 'prompts') || dirty) && (
               <footer className="flex h-14 shrink-0 items-center justify-between gap-2 border-t px-8">
                 <span className="text-muted-foreground text-xs">{dirty ? '有未保存的更改' : ''}</span>
                 <div className="flex gap-2">

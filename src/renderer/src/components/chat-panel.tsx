@@ -1,9 +1,10 @@
-import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
-import { ArrowDown, Check, Copy, CornerUpLeft, Loader2, Target } from 'lucide-react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import { ArrowDown, Bookmark, Check, Copy, CornerUpLeft, Loader2, Target } from 'lucide-react'
 import { toast } from 'sonner'
 import type { Capture, ChatActivity, ChatEvent, ChatMode, ChatReplyPart, ChatResult, ImageEdit, Preference, StoredChatMessage, Wrote } from '@shared/types'
 import { RunActivity } from '@/components/run-activity'
-import { SlashMenu, useSlashMenu } from '@/components/slash-menu'
+import { PromptSaid } from '@/components/prompt-said'
+import { Origin, useAsking } from '@/components/use-asking'
 import { WorkBar } from '@/components/work-bar'
 import { commandTag, commandsFor, parseCommand, type PauseReason, type SlashCommand, type WorkDone, type WorkView } from '@shared/work'
 import { appendReply, grow } from '@shared/live'
@@ -30,6 +31,8 @@ import { showingChat } from '@/lib/panel'
 interface Msg {
   role: 'user' | 'agent'
   text: string
+  /** 用提示词说的：它的名字 */
+  prompt?: string
   quote?: string
   remembered?: { preference: Preference; removed?: boolean }[]
   images?: { edit: ImageEdit; restored?: boolean }[]
@@ -84,7 +87,7 @@ const toStored = (msgs: Msg[]): StoredChatMessage[] =>
   msgs
     .filter((m) => !m.live)
     .map((m) => ({
-      role: m.role, text: m.text, quote: m.quote, remembered: m.remembered, images: m.images, captures: m.captures, wrote: m.wrote, error: m.error, activity: m.activity, parts: m.parts, stopped: m.stopped, paused: m.paused, finished: m.finished, cut: m.cut, carried: m.carried,
+      role: m.role, text: m.text, prompt: m.prompt, quote: m.quote, remembered: m.remembered, images: m.images, captures: m.captures, wrote: m.wrote, error: m.error, activity: m.activity, parts: m.parts, stopped: m.stopped, paused: m.paused, finished: m.finished, cut: m.cut, carried: m.carried,
       proposal: m.proposal ? { state: m.proposal.state === 'pending' ? 'expired' : m.proposal.state } : undefined
     }))
 function saveSoon(id: string) {
@@ -131,9 +134,9 @@ function wire() {
       if (e.type === 'work') return { ...s, work: e.work ?? undefined }
       if (e.type === 'step') return { ...s, doing: e.doing }
       if (e.type === 'live') {
-        const { message, quote, doing, reply } = e.run
+        const { message, prompt, quote, doing, reply } = e.run
         const before = s.msgs.at(-1)?.live ? s.msgs.slice(0, -2) : s.msgs
-        return { ...s, busy: true, doing, msgs: [...before, { role: 'user', text: message, quote }, { role: 'agent', text: '', live: true, ...reply }] }
+        return { ...s, busy: true, doing, msgs: [...before, { role: 'user', text: message, prompt, quote }, { role: 'agent', text: '', live: true, ...reply }] }
       }
       if (e.type === 'image') bumpAssets(e.id) // 文档里这张图要重新加载
       return lastAgent(s, (m) => grow(m, e))
@@ -143,19 +146,19 @@ function wire() {
 
 export const useChatState = (id: string, mode: ChatMode) => useSyncExternalStore(subscribe, () => read(chatKey(id, mode)))
 /** 从别处（笔记、批注页、表格的右键菜单）替用户说一句；正忙时返回 false。 */
-export async function askFrom(id: string, file: string, text: string, message: string, mode: ChatMode = 'ask', selection?: string, note?: NoteView, translated?: string): Promise<boolean> {
+export async function askFrom(id: string, file: string, text: string, message: string, mode: ChatMode = 'ask', selection?: string, note?: NoteView, translated?: string, prompt?: string): Promise<boolean> {
   const key = chatKey(id, mode)
   if (read(key).busy) return false
   await ensureLoaded(key)
-  await send(key, file, text, message, selection, note, undefined, translated)
+  await send(key, file, text, message, selection, note, undefined, translated, prompt)
   return !read(key).msgs.at(-1)?.error
 }
 
 /** 就地问过的几句转到「研究」里接着聊；正答着别的，就插在那一条前面 */
-export async function carryOver(id: string, quote: string, turns: { q: string; a: string }[]) {
+export async function carryOver(id: string, quote: string, turns: { q: string; a: string; prompt?: string }[]) {
   const key = chatKey(id, 'ask')
   await ensureLoaded(key)
-  const add = turns.flatMap((t, i): Msg[] => [{ role: 'user', text: t.q, quote: i ? undefined : quote, carried: true }, { role: 'agent', text: t.a, carried: true }])
+  const add = turns.flatMap((t, i): Msg[] => [{ role: 'user', text: t.q, prompt: t.prompt, quote: i ? undefined : quote, carried: true }, { role: 'agent', text: t.a, carried: true }])
   update(key, (s) => { const at = s.msgs.at(-1)?.live ? s.msgs.length - 2 : s.msgs.length; return { ...s, msgs: [...s.msgs.slice(0, at), ...add, ...s.msgs.slice(at)] } })
   await window.yi.chat.save(id, toStored(read(key).msgs), 'ask').catch(() => {})
 }
@@ -184,7 +187,7 @@ function finished(m: Msg, r: ChatResult, base: string): Msg {
 }
 
 /** how：resume 是接着做停下的目标或任务，again 是接着答退出时没答完的 */
-async function send(id: string, file: string, text: string, message: string, selection?: string, note?: NoteView, how?: 'resume' | 'again', translated?: string) {
+async function send(id: string, file: string, text: string, message: string, selection?: string, note?: NoteView, how?: 'resume' | 'again', translated?: string, prompt?: string) {
   wire()
   // 停下时给过的改动：放弃了就不再要；还没处理的并进接下来的改动里
   const last = read(id).msgs.filter((m) => m.paused).at(-1)
@@ -192,10 +195,10 @@ async function send(id: string, file: string, text: string, message: string, sel
   if (how === 'resume' && last?.proposal?.state === 'pending') update(id, (s) => ({ ...s, msgs: s.msgs.map((m) => (m === last ? { ...m, proposal: { state: 'expired', merged: true } } : m)) }))
   const carried = how ? [] : toStored(read(id).msgs.filter((m) => m.carried))
   if (carried.length) update(id, (s) => ({ ...s, msgs: s.msgs.map((m) => (m.carried ? { ...m, carried: undefined } : m)) }))
-  update(id, (s) => ({ ...s, msgs: [...s.msgs, { role: 'user', text: message, quote: selection }, { role: 'agent', text: '', live: true }], busy: true, doing: '思考中' }))
+  update(id, (s) => ({ ...s, msgs: [...s.msgs, { role: 'user', text: message, prompt, quote: selection }, { role: 'agent', text: '', live: true }], busy: true, doing: '思考中' }))
   const end = ending(id)
   try {
-    const request = { file, text, translated, selection, note, message, ...(carried.length && { carried }) }
+    const request = { file, text, translated, selection, note, message, prompt, ...(carried.length && { carried }) }
     const r = await (how === 'resume' ? window.yi.chat.resume(split(id)[0], request, keep) : how === 'again' ? window.yi.chat.again(split(id)[0], request, split(id)[1]) : window.yi.chat.send(split(id)[0], request, split(id)[1]))
     await settled(end)
     update(id, (s) => ({
@@ -252,7 +255,7 @@ async function restore(doc: string, file: string, mode: ChatMode) {
     if (!saved || (!attached && (read(id).busy || saved.request.file !== file))) return
     const { request, result } = saved
     update(id, (s) => {
-      const msgs: Msg[] = s.msgs.at(-1)?.live ? s.msgs : [...s.msgs, { role: 'user', text: request.message, quote: request.selection }, { role: 'agent', text: '', live: true }]
+      const msgs: Msg[] = s.msgs.at(-1)?.live ? s.msgs : [...s.msgs, { role: 'user', text: request.message, prompt: request.prompt, quote: request.selection }, { role: 'agent', text: '', live: true }]
       return { ...lastAgent({ ...s, msgs }, (m) => finished(m, result, request.text)), busy: false, doing: '' }
     })
     if (read(id).loaded) await window.yi.chat.save(doc, toStored(read(id).msgs), mode).then(() => window.yi.chat.acknowledge(doc, mode))
@@ -301,7 +304,7 @@ function Finished({ goal, tasks }: WorkDone) {
 }
 
 /** 用户说的一句：气泡；往下读回答时钉在上面，知道这段答的是哪一问。太长的先收着，点一下展开 */
-function Asked({ text, quote, editing, onReuse }: { text: string; quote?: string; editing: boolean; onReuse(): void }) {
+function Asked({ text, prompt, quote, editing, onReuse, onSave }: { text: string; prompt?: string; quote?: string; editing: boolean; onReuse(): void; onSave?(): void }) {
   const [open, setOpen] = useState(false)
   const [long, setLong] = useState(false)
   const said = useRef<HTMLDivElement>(null)
@@ -316,15 +319,19 @@ function Asked({ text, quote, editing, onReuse }: { text: string; quote?: string
   }, [text, open])
   return (
     <div data-asked="" className={cn('bg-background z-[2] -mx-0.5 flex items-start justify-end gap-1 px-0.5 pt-3 pb-1.5', !open && 'sticky -top-px')}>
+      {onSave && <Button size="icon-xs" variant="ghost" className="text-muted-foreground mt-1 opacity-0 group-hover/turn:opacity-100 focus-visible:opacity-100" aria-label="存成提示词" title="存成提示词" onClick={onSave}><Bookmark /></Button>}
       <Button size="icon-xs" variant="ghost" className="text-muted-foreground mt-1 opacity-0 group-hover/turn:opacity-100 focus-visible:opacity-100" aria-label="放回输入框" title="放回输入框" onClick={onReuse}><CornerUpLeft /></Button>
       <div data-bubble-said="" className="grid max-w-[18.75rem] min-w-0 gap-0.5 rounded-[14px] bg-[#ededed] px-3 py-[7px] dark:bg-[#2b2b2b]">
         {quote && <Quoted text={quote} />}
-        <div ref={said} className={cn('text-sm leading-[1.375rem] break-words whitespace-pre-wrap select-text', !open && 'line-clamp-3')}>{editing ? <Said text={text} /> : text}</div>
+        {prompt ? <PromptSaid end name={prompt} text={text} /> : <div ref={said} className={cn('text-sm leading-[1.375rem] break-words whitespace-pre-wrap select-text', !open && 'line-clamp-3')}>{editing ? <Said text={text} /> : text}</div>}
         {(long || open) && <button type="button" className="text-muted-foreground hover:text-foreground w-fit text-xs leading-5" aria-expanded={open} onClick={() => setOpen(!open)}>{open ? '收起' : '展开'}</button>}
       </div>
     </div>
   )
 }
+
+/** 按 ↑ 能找回的：自己说过的话，连着重复的只算一句 */
+export const pastOf = (msgs: Pick<Msg, 'role' | 'text'>[]) => msgs.filter((m) => m.role === 'user' && m.text !== REFIGURE && commandTag(m.text)?.goal !== false).map((m) => m.text).filter((t, i, all) => t !== all[i - 1])
 
 const STARTERS = ['它要解决什么问题，得出了什么结论？', '方法是怎么一步步做的？', '证据撑得住结论吗，有哪些局限？']
 
@@ -442,10 +449,10 @@ export function ChatPanel({ mode, docId, file, text, translated, hasPdf, onLink,
   }
   const writing = useWriting(docId)
 
-  const ask = (message: string) => {
+  const ask = (message: string, prompt?: string) => {
     if (!message || state.busy || text === null) return
     stuck.current = true
-    void send(key, file, text, message, picked || undefined, undefined, undefined, translated)
+    void send(key, file, text, message, picked || undefined, undefined, undefined, translated, prompt)
     setPicked('')
   }
   // 目标和任务只在「修改」里有；在另一份稿子上做的，这里不显示
@@ -456,7 +463,7 @@ export function ChatPanel({ mode, docId, file, text, translated, hasPdf, onLink,
   const end = () => void window.yi.chat.endWork(docId).catch((e) => toast.error(errorText(e)))
   const resume = (message = '/resume') => { if (!state.busy && text !== null) void send(key, file, text, message, undefined, undefined, 'resume', translated) }
   /** 是命令就照做；返回 false 表示还不能发 */
-  const run = (message: string): boolean => {
+  const run = (message: string, prompt?: string): boolean => {
     const command = editing ? parseCommand(message) : null
     if (command && command.do !== 'start') {
       if (!work || (command.do === 'pause' && work.state !== 'running') || (command.do === 'resume' && (work.state !== 'paused' || text === null))) { toast('没有可以' + { pause: '暂停', resume: '继续', stop: '结束' }[command.do] + '的目标或任务'); return true }
@@ -467,7 +474,7 @@ export function ChatPanel({ mode, docId, file, text, translated, hasPdf, onLink,
     }
     if (state.busy || text === null || (command && !command.text)) return false
     if (waiting && !command) resume(picked ? `关于「${picked}」：${message}` : message)
-    else return ask(command ? message.replace(/^[／、]/, '/') : message), true
+    else return ask(command ? message.replace(/^[／、]/, '/') : message, prompt), true
     setPicked('')
     return true
   }
@@ -478,7 +485,7 @@ export function ChatPanel({ mode, docId, file, text, translated, hasPdf, onLink,
     stuck.current = true
     if (!a.wrote?.length && !a.images?.length && !a.captures?.length && !a.remembered?.length) update(key, (s) => ({ ...s, msgs: s.msgs.filter((m) => m !== q && m !== a) }))
     if (q.text === REFIGURE) void refigure(docId, text)
-    else void send(key, file, text, q.text, q.quote, undefined, undefined, translated)
+    else void send(key, file, text, q.text, q.quote, undefined, undefined, translated, q.prompt)
   }
   const reuse = (m: Msg) => {
     setInput(m.text)
@@ -486,17 +493,13 @@ export function ChatPanel({ mode, docId, file, text, translated, hasPdf, onLink,
     requestAnimationFrame(() => { const el = input$.current; el?.focus({ preventScroll: true }); el?.setSelectionRange(el.value.length, el.value.length) })
   }
   const go = (href: string, quote: string) => { const a = document.createElement('a'); a.setAttribute('href', href); a.title = quote; onLink(a) }
-  const submit = () => {
-    const message = input.trim()
-    if (message && run(message)) setInput('')
-  }
-  const menuId = useId()
   const pick = (command: SlashCommand) => {
     if (command.argument) setInput(`/${command.name} `)
     else if (run('/' + command.name)) setInput('')
     input$.current?.focus({ preventScroll: true })
   }
-  const menu = useSlashMenu(commands, input, pick)
+  const past = useMemo(() => pastOf(state.msgs), [state.msgs])
+  const asking = useAsking({ keep: key, mode, value: input, onValue: setInput, input: input$, past, commands, onCommand: pick, onSay: run })
   const typed = editing ? parseCommand(input) : null
   const sendable = !!input.trim() && text !== null && !(typed?.do === 'start' && !typed.text)
 
@@ -602,7 +605,7 @@ export function ChatPanel({ mode, docId, file, text, translated, hasPdf, onLink,
             {from > 0 && <div className="grid pt-3"><Button size="xs" variant="ghost" className="text-muted-foreground justify-self-center" onClick={() => { stuck.current = false; setShown((n) => n + PAGE * 2) }}>更早的对话</Button></div>}
             {turns.map((turn) => (
               <section key={turn[0].i} data-turn="" className={cn('group/turn -mx-1 grid min-w-0 gap-2 px-1 pb-3', !turn.some(({ m }) => m.live) && '[content-visibility:auto] [contain-intrinsic-size:auto_12rem]')}>
-                {turn.map(({ m, i }) => (m.role === 'agent' ? answer(m, i) : <Asked key={i} text={m.text} quote={m.quote} editing={editing} onReuse={() => reuse(m)} />))}
+                {turn.map(({ m, i }) => (m.role === 'agent' ? answer(m, i) : <Asked key={i} text={m.text} quote={m.quote} editing={editing} prompt={m.prompt} onReuse={() => reuse(m)} onSave={m.prompt || (editing && commandTag(m.text)) || m.text === REFIGURE ? undefined : () => asking.save(m.text)} />))}
               </section>
             ))}
           </div>
@@ -611,16 +614,12 @@ export function ChatPanel({ mode, docId, file, text, translated, hasPdf, onLink,
         <CiteCard docId={docId} scroller={scroller} onGo={go} />
       </div>
       <AskBox
-        input={input$} value={input} onValue={setInput} onSend={submit} sendable={sendable && !state.busy}
+        input={input$} value={input} onValue={setInput} onSend={asking.send} fill={!!asking.origin} sendable={sendable && !state.busy}
         onStop={state.busy && !running /* 目标、任务在做时，上面那行有暂停 */ ? () => void window.yi.chat.cancel(docId, mode) : undefined}
         quote={picked} onUnquote={() => setPicked('')}
-        menu={<SlashMenu id={menuId} items={menu.items} active={menu.active} onHover={menu.setAt} onPick={pick} />}
-        onKey={menu.onKeyDown} onBlur={menu.close}
+        menu={asking.above} onKey={asking.onKey} {...asking.field}
         placeholder={waiting ? '补充说明，发送后接着做' : undefined}
         aria-label={editing ? '告诉 Agent 怎么改' : '问关于这篇论文的问题'}
-        aria-haspopup={editing ? 'listbox' : undefined}
-        aria-controls={menu.items.length ? menuId : undefined}
-        aria-activedescendant={menu.items.length ? `${menuId}-${menu.active}` : undefined}
       >
         {fakes > 0 && !state.busy && state.msgs.at(-1)?.proposal?.state !== 'pending' && (
           <Notice><span className="min-w-0 flex-1">有 {fakes} 处图被误认成了表格</span><Button type="button" size="xs" variant="ghost" onClick={() => { stuck.current = true; void refigure(docId, text!) }}>换回原图</Button></Notice>
@@ -633,6 +632,7 @@ export function ChatPanel({ mode, docId, file, text, translated, hasPdf, onLink,
           </Notice>
         )}
         {work && <WorkBar view={work} onPause={pause} onResume={() => resume()} onEnd={end} />}
+        {asking.origin && <Origin name={asking.origin} onDrop={asking.drop} />}
       </AskBox>
     </div>
   )

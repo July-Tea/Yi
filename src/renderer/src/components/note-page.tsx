@@ -8,6 +8,7 @@ import { readingLang } from '@/components/markdown'
 import type { ArrangeActions } from '@/components/arrange-layer'
 import { NoteArrange } from '@/components/note-arrange'
 import { AskBox, Notice } from '@/components/ask-box'
+import { Origin, useAsking } from '@/components/use-asking'
 import { Answer } from '@/components/answer'
 import { CiteCard } from '@/components/cite'
 import { NoteEditor } from '@/components/note-editor'
@@ -18,7 +19,7 @@ import { blockAt } from '@/components/note-block'
 import { noteBlocks } from '@shared/note-blocks'
 import { NoteMenu } from '@/components/note-menu'
 import { NoteHistory } from '@/components/note-history'
-import { askFrom, useChatState } from '@/components/chat-panel'
+import { askFrom, pastOf, useChatState } from '@/components/chat-panel'
 import { cleanNotes, flushNotes, hasCursor, keepAi, undoAi, useNote } from '@/lib/notes'
 import { copyText } from '@/lib/copy'
 import { imagesIn, insertImages, insertWidgets, widgetsIn } from '@/lib/note-insert'
@@ -87,10 +88,13 @@ export function NotePage({ docId, title, file, text, translated, full, onFull, o
     window.addEventListener('keydown', key, true)
     return () => { document.removeEventListener('pointerdown', press, true); window.removeEventListener('keydown', key, true) }
   }, [])
+  const said$ = useMemo(() => pastOf(chat.msgs), [chat.msgs])
+  const say = useRef<(message: string, prompt?: string) => boolean>(() => false)
+  const asking = useAsking({ keep: `${docId}|note`, mode: 'ask', value: wish, onValue: setWish, input, past: said$, onSay: (message, prompt) => say.current(message, prompt) })
   const titled = useMemo(() => sourceHeadings(note?.text ?? '').length > 0, [note?.text])
   if (note === null) return null
 
-  const write = async (message: string, picked?: { text: string; from: number }) => {
+  const write = async (message: string, picked?: { text: string; from: number }, prompt?: string) => {
     if (text === null || chat.busy) return
     // 光标和选区一起给：AI 才知道「这里」是哪里。附上那一段之后又改过笔记，就按原话重新找
     const from = picked ? (note.text.startsWith(picked.text, picked.from) ? picked.from : note.text.indexOf(picked.text)) : hasCursor(docId) ? view.current?.state.selection.main.head ?? -1 : -1
@@ -104,11 +108,12 @@ export function NotePage({ docId, title, file, text, translated, full, onFull, o
     keepAi(docId)
     flushNotes(docId) // AI 读到的要是眼前这份
     setWriting(true)
-    const ok = await askFrom(docId, file, text, message, 'ask', picked?.text, seen, translated)
+    const ok = await askFrom(docId, file, text, message, 'ask', picked?.text, seen, translated, prompt)
     if (!ok) onTrouble()
     else if (latest.current.ai === wrote) setSaid(latest.current.reply || null)
     setWriting(false)
   }
+  say.current = (message, prompt) => { if (chat.busy || text === null) return false; void write(message, quote ?? undefined, prompt); return true }
   const pickedText = () => ({ text: picked && view.current ? view.current.state.sliceDoc(picked.from, picked.to) : '', from: picked?.from ?? 0 })
   const follow = (href: string, label: string) => {
     if (/^https?:/.test(href)) { window.open(href, '_blank'); return }
@@ -196,7 +201,7 @@ export function NotePage({ docId, title, file, text, translated, full, onFull, o
         </div>
       )}
       <AskBox
-        input={input} value={wish} onValue={setWish} onSend={() => { if (wish.trim() && !chat.busy && text !== null) void write(wish.trim(), quote ?? undefined) }}
+        input={input} value={wish} onValue={setWish} onSend={asking.send} menu={asking.above} onKey={asking.onKey} fill={!!asking.origin} {...asking.field}
         sendable={!!wish.trim() && !chat.busy && text !== null} sendLabel="发给 AI" onStop={busy ? () => void window.yi.chat.cancel(docId, 'ask') : undefined}
         quote={quote?.text} onUnquote={() => setQuote(null)} aria-label="让 AI 改笔记"
       >
@@ -208,6 +213,7 @@ export function NotePage({ docId, title, file, text, translated, full, onFull, o
               <Button type="button" size="xs" variant="ghost" onClick={() => keepAi(docId)}>留下</Button>
             </Notice>
           )}
+        {asking.origin && <Origin name={asking.origin} onDrop={asking.drop} />}
       </AskBox>
     <Lightbox root={scroller} enabled={false} view={viewing} />
     </aside>

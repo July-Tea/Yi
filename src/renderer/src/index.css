@@ -572,3 +572,9 @@
   animation: yi-fade linear both;
 }
 .yi-lines:not([hidden]) { animation-timeline: scroll(self block); }
+
+/* 提示词里的空：一个色块，写法本身的括号留着占位、不显示 */
+.yi-blank { border-radius: .35em; background: color-mix(in oklch, var(--signal) 17%, transparent); color: color-mix(in oklch, var(--signal) 80%, var(--foreground)); -webkit-box-decoration-break: clone; box-decoration-break: clone; }
+.yi-blank > i { color: transparent; font-style: normal; }
+textarea.yi-fill { color: transparent; caret-color: var(--foreground); }
+textarea.yi-fill::selection { color: transparent; background: color-mix(in oklch, var(--signal) 24%, transparent); }

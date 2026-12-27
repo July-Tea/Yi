@@ -9,7 +9,7 @@ export interface LiveReply {
   wrote?: Wrote[]
 }
 /** 正在处理的这一轮：用户说的话和到目前为止的过程。窗口关掉再打开时补给界面 */
-export interface LiveRun { message: string; quote?: string; doing: string; reply: LiveReply }
+export interface LiveRun { message: string; prompt?: string; quote?: string; doing: string; reply: LiveReply }
 
 export function appendReply(parts: ChatReplyPart[], delta: string): ChatReplyPart[] {
   const last = parts.at(-1)

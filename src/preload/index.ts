@@ -86,6 +86,10 @@ const api: YiApi = {
     copyAt: (x, y) => invoke('images:copyAt', x, y),
     reveal: (id, file) => invoke('images:reveal', id, file)
   },
+  prompts: {
+    list: () => invoke('prompts:list'),
+    save: (list) => invoke('prompts:save', list)
+  },
   memory: {
     list: () => invoke('memory:list'),
     add: (text) => invoke('memory:add', text),

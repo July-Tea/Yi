@@ -2,6 +2,7 @@
 import type { ComponentProps, ReactNode, RefObject } from 'react'
 import { ArrowUp, Square, X } from 'lucide-react'
 import { Button } from '@/components/ui/button'
+import { FillArea } from '@/components/prompt-text'
 import { mathHtml } from '@/lib/inline-math'
 
 const clean = (s: string) => s.replace(/\s+/g, ' ').trim()
@@ -13,7 +14,7 @@ export function Quoted({ text }: { text: string }) {
 /** 上沿的一行 */
 export const Notice = ({ children }: { children: ReactNode }) => <div className="flex min-h-9 items-center gap-1 border-b py-1 pr-1.5 pl-3 text-xs">{children}</div>
 
-export function AskBox({ input, value, onValue, onSend, sendable, sendLabel = '发送', onStop, quote, onUnquote, menu, onKey, children, ...field }: {
+export function AskBox({ input, value, onValue, onSend, sendable, sendLabel = '发送', onStop, quote, onUnquote, menu, fill = false, onKey, children, ...field }: {
   input: RefObject<HTMLTextAreaElement | null>
   value: string
   onValue(value: string): void
@@ -26,6 +27,8 @@ export function AskBox({ input, value, onValue, onSend, sendable, sendLabel = '�
   onUnquote?(): void
   /** 框上面弹出来的命令菜单 */
   menu?: ReactNode
+  /** 框里是提示词：空显示成色块 */
+  fill?: boolean
   /** 按键先问它；用掉了返回 true */
   onKey?(e: React.KeyboardEvent): boolean
   /** 上沿的几行 */
@@ -44,14 +47,14 @@ export function AskBox({ input, value, onValue, onSend, sendable, sendLabel = '�
             </div>
           )}
           <div className="flex items-end p-1">
-            <textarea
-              ref={input} rows={1} value={value} onChange={(e) => onValue(e.target.value)}
+            <FillArea
+              ref={input} fill={fill} rows={1} value={value} onChange={(e) => onValue(e.target.value)}
               onKeyDown={(e) => {
                 if (onKey?.(e)) return
                 // 输入法选词时的回车不算发送
                 if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); onSend() }
               }}
-              className="placeholder:text-muted-foreground field-sizing-content max-h-36 min-h-8 min-w-0 flex-1 resize-none bg-transparent py-1.5 pr-1 pl-2 text-sm leading-5 outline-none"
+              className="placeholder:text-muted-foreground field-sizing-content max-h-36 min-h-8 py-1.5 pr-1 pl-2 text-sm leading-5"
               {...field}
             />
             {onStop

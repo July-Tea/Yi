@@ -3,6 +3,7 @@ import type { ScribeEvent, ScribeSnapshot } from './scribe'
 import type { PauseReason, WorkDone, WorkView } from './work'
 import type { NoteDraft, NoteView } from './notes'
 import type { FoundDoc, LibraryQuery } from './library-search'
+import type { Prompt } from './prompts'
 import type { Mark, MarkOp } from './marks'
 import type { NoteEdit, NotePatch, NoteVersion } from './notes'
 import type { OcrLanguage, OcrOptions, OcrStatus, PdfTextPage } from './pdf-location'
@@ -289,6 +290,8 @@ export interface QuickRequest {
 export interface StoredChatMessage {
   role: 'user' | 'agent'
   text: string
+  /** 用提示词说的：它的名字；text 仍是全文 */
+  prompt?: string
   quote?: string
   remembered?: { preference: Preference; removed?: boolean }[]
   images?: { edit: ImageEdit; restored?: boolean }[]
@@ -376,6 +379,8 @@ export interface ChatRequest {
   /** 就地问过、转来接着聊的那几句 */
   carried?: StoredChatMessage[]
   message: string
+  /** 用提示词说的：它的名字，只给界面显示 */
+  prompt?: string
 }
 
 /** 从 PDF 截下来的图 */
@@ -511,6 +516,11 @@ export interface YiApi {
     copyAt(x: number, y: number): Promise<void>
     /** 在访达中显示；只认当前文档 assets/ 下的图片 */
     reveal(id: string, file: string): Promise<void>
+  }
+  prompts: {
+    list(): Promise<Prompt[]>
+    /** 整份存；什么都没写的不留 */
+    save(list: Prompt[]): Promise<void>
   }
   memory: {
     list(): Promise<Preference[]>

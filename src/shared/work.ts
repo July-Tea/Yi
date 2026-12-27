@@ -84,7 +84,7 @@ export function commandsFor(view: WorkView | undefined): SlashCommand[] {
 }
 
 // 中文输入法按斜杠键常常出「、」或「／」
-const LEAD = /^[/／、]/
+export const LEAD = /^[/／、]/
 
 /** 菜单里该列哪些；空的就是不开菜单。 */
 export function matchCommands(commands: readonly SlashCommand[], draft: string): SlashCommand[] {

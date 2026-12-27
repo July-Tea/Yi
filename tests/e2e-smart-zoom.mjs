@@ -49,8 +49,11 @@ const probe = async (name, target, keep) => {
   console.log(bad.length ? '✗' : '✓', name, bad.join('；'))
   if (bad.length) fails.push(name)
 }
+// PART=1 原文页，2 其余几页；不设则全跑
+const runs = (n) => !process.env.PART || process.env.PART === n
 try {
   await page.locator('[data-doc="d1"] button').click()
+  if (runs('1')) {
   await page.getByRole('tab', { name: '原文' }).click()
   await page.locator('[data-page="1"] .textLayer span').first().waitFor()
   const block = (i) => page.locator(`.yi-inline [data-block="${i}"]`)
@@ -72,6 +75,8 @@ try {
   await smart()
   if (await badge.count()) fails.push('原文页 留白处没有复原')
 
+  }
+  if (runs('2')) {
   await page.getByRole('tab', { name: '编辑' }).click(); await page.waitForSelector('[data-row="1"]'); await wait(400)
   const row = page.locator('[data-row="1"]')
   await probe('编辑页 没在编辑的段', page.locator('[data-row="2"] [data-col="a"] pre'))
@@ -91,6 +96,7 @@ try {
   await probe('翻译页 原文栏', page.locator('[data-col="a"] .reading p').first())
   await zh.locator('.reading p').first().dblclick(); const area = page.locator('textarea.reading'); await area.waitFor(); await wait(150)
   await probe('翻译页 正在编辑的译文', area, area)
+  }
   assert.deepEqual(errors, []); assert.deepEqual(fails, [])
   console.log('智能缩放：通过', data)
 } catch (e) { await page.screenshot({ path: join(data, 'failed.png') }).catch(() => {}); console.error('现场：' + data, errors); throw e }

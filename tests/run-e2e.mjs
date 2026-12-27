@@ -11,10 +11,11 @@ const jobs = [
   ['e2e-1', 'tests/e2e.mjs', { PART: '1' }],
   ...Array.from({ length: CLIPS }, (_, i) => [`selection-clip-${i + 1}`, 'tests/e2e-selection.mjs', { SHARD: `1/${SHARDS}`, CLIP: `${i + 1}/${CLIPS}` }, 'clipboard']),
   ...Array.from({ length: SHARDS - 1 }, (_, i) => [`selection-${i + 2}`, 'tests/e2e-selection.mjs', { SHARD: `${i + 2}/${SHARDS}` }]),
-  ['e2e-2', 'tests/e2e.mjs', { PART: '2' }],
-  ...['1', '2', '3'].map((n) => [`reading-${n}`, 'tests/e2e-reading.mjs', { PART: n }]),
+  ...['2', '3', '4', '5'].map((n) => [`e2e-${n}`, 'tests/e2e.mjs', { PART: n }]),
+  ...['1', '2', '3', '4', '5', '6'].map((n) => [`reading-${n}`, 'tests/e2e-reading.mjs', { PART: n }]),
   ['chat', 'tests/e2e-chat.mjs'],
   ...['1', '2'].map((n) => [`ask-${n}`, 'tests/e2e-ask.mjs', { PART: n }]),
+  ...['1', '2', '3'].map((n) => [`prompts-${n}`, 'tests/e2e-prompts.mjs', { PART: n }]),
   ['study', 'tests/e2e-study.mjs'],
   ['view', 'tests/e2e-view.mjs'],
   ['layout', 'tests/e2e-layout.mjs'],
@@ -30,7 +31,7 @@ const jobs = [
   ['tables', 'tests/e2e-tables.mjs'],
   ['clean', 'tests/e2e-clean.mjs'],
   ...['1', '2', '3'].map((n) => [`inline-${n}`, 'tests/e2e-inline.mjs', { PART: n }]),
-  ['place', 'tests/e2e-place.mjs'],
+  ...['1', '2'].map((n) => [`place-${n}`, 'tests/e2e-place.mjs', { PART: n }]),
   ['footnotes', 'tests/e2e-footnotes.mjs'],
   ['sidebar', 'tests/e2e-sidebar.mjs'],
   ['search', 'tests/e2e-search.mjs'],
@@ -43,7 +44,7 @@ const jobs = [
   ['pdf-resize', 'tests/e2e-pdf-resize.mjs'],
   ['review-resume', 'tests/e2e-review-resume.mjs'],
   ['live-draft', 'tests/e2e-live-draft.mjs'],
-  ['smart-zoom', 'tests/e2e-smart-zoom.mjs'],
+  ...['1', '2'].map((n) => [`smart-zoom-${n}`, 'tests/e2e-smart-zoom.mjs', { PART: n }]),
   ['export', 'tests/e2e-export.mjs'],
   ['pdf-location', 'tests/e2e-pdf-location.mjs'],
   ['pi-workflow', 'tests/e2e-pi-workflow.mjs'],
@@ -57,6 +58,9 @@ const jobs = [
 const wanted = process.argv.slice(2)
 const queue = jobs.filter(([name]) => !wanted.length || wanted.some((w) => name.includes(w)))
 if (!queue.length) { console.error('没有匹配的测试：' + wanted.join(' ')); process.exit(1) }
+// 最长的几份先跑，免得最后只剩它们在跑
+const LONG = ['study', 'codex', 'claude', 'model-test', 'place', 'chat', 'scribe']
+queue.sort((a, b) => Number(LONG.some((n) => b[0].startsWith(n))) - Number(LONG.some((n) => a[0].startsWith(n))))
 const parallel = Number(process.env.E2E_JOBS) || Math.max(2, Math.min(10, availableParallelism() - 2)) // 多数时间在等界面，不怎么吃 CPU
 
 const run = ([name, file, env]) => new Promise((done) => {
