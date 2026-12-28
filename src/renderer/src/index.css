@@ -189,6 +189,11 @@
 .reading { overflow-wrap: break-word; }
 .reading a { overflow-wrap: anywhere; }
 .reading .katex-display { overflow-x: auto; overflow-y: hidden; }
+/* 公式编号钉在框的右边：横滚时公式从它底下过。两边的空位一样宽，公式照旧居中，放不下时左边的先让掉 */
+.reading .katex-display > .katex:has(> .katex-html > .katex-tag) { width: max-content; min-width: 100%; }
+.reading .katex-display > .katex > .katex-html:has(> .katex-tag) { display: flex; align-items: baseline; }
+.reading .katex-display > .katex > .katex-html:has(> .katex-tag)::before { content: ''; flex: 1 1 0; padding-left: .8em; }
+.reading .katex-display > .katex > .katex-html > .katex-tag { position: sticky; right: 0; flex: 1 1 0; min-width: max-content; padding-left: .8em; text-align: right; background: var(--background); }
 .reading.footnote-def { font-size: .85em; color: var(--muted-foreground); }
 .reading .footnotes { font-size: .85em; color: var(--muted-foreground); border-top: 1px solid var(--border); margin-top: 2rem; }
 .reading > :last-child { margin-bottom: 0; }
