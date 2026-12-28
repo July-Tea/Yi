@@ -15,9 +15,13 @@ let task: ReturnType<typeof pdfjs.getDocument> | null = null
 
 const api = {
   async open(id: string): Promise<number> {
-    const bytes = await window.yi.library.readPdf(id)
+    return api.load(new Uint8Array(await window.yi.library.readPdf(id)))
+  },
+  /** 不在库里的 PDF（研究时下载的），内容直接给 */
+  openData: (base64: string): Promise<number> => api.load(Uint8Array.from(atob(base64), (c) => c.charCodeAt(0))),
+  async load(data: Uint8Array): Promise<number> {
     // 要字体的真名才认得出粗体
-    task = pdfjs.getDocument({ ...pdfOptions, fontExtraProperties: true, data: new Uint8Array(bytes) })
+    task = pdfjs.getDocument({ ...pdfOptions, fontExtraProperties: true, data })
     doc = await task.promise
     return doc.numPages
   },

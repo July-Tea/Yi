@@ -12,7 +12,16 @@ export class PdfPages {
     readonly pages: number
   ) {}
 
-  static async open(docId: string): Promise<PdfPages> {
+  static open(docId: string): Promise<PdfPages> {
+    return PdfPages.load(`window.__yiPdf.open(${JSON.stringify(docId)})`)
+  }
+
+  /** 不在库里的 PDF */
+  static openData(data: Buffer): Promise<PdfPages> {
+    return PdfPages.load(`window.__yiPdf.openData(${JSON.stringify(data.toString('base64'))})`)
+  }
+
+  private static async load(script: string): Promise<PdfPages> {
     const win = new BrowserWindow({
       show: false,
       width: 1200,
@@ -22,7 +31,7 @@ export class PdfPages {
     try {
       if (process.env.ELECTRON_RENDERER_URL) await win.loadURL(process.env.ELECTRON_RENDERER_URL + '/pdfrender.html')
       else await win.loadFile(join(__dirname, '../renderer/pdfrender.html'))
-      const pages = (await win.webContents.executeJavaScript(`window.__yiPdf.open(${JSON.stringify(docId)})`)) as number
+      const pages = (await win.webContents.executeJavaScript(script)) as number
       log.info(`PDF 已载入渲染器，共 ${pages} 页`)
       return new PdfPages(win, pages)
     } catch (e) {
