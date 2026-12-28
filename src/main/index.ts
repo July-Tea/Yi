@@ -1,5 +1,6 @@
 import { cancelLocationOcr, ocrStatus, readOcrPages, recognizePages, saveOcrPages } from './location-ocr'
 import { app, BrowserWindow, dialog, ipcMain, nativeTheme, net, protocol, shell } from 'electron'
+import { readFileSync, writeFileSync } from 'node:fs'
 import { access, readFile, readdir } from 'node:fs/promises'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -43,7 +44,14 @@ let mainWindow: BrowserWindow | null = null
 const hidden = !app.isPackaged && !!process.env.YI_E2E_HIDDEN
 if (hidden) app.setActivationPolicy?.('accessory')
 
-/** 关窗口时看着的那一页、窗口的位置。只在内存里：退出应用后从头开始 */
+/** 看着的那一页：退出应用时存盘，下次打开接着看。窗口的位置只在内存里 */
+const pageFile = () => join(app.getPath('userData'), 'last-page.json')
+function savedPage(): LastPage | null {
+  try {
+    const page = JSON.parse(readFileSync(pageFile(), 'utf8'))
+    return typeof page?.id === 'string' ? page : null
+  } catch { return null }
+}
 let lastPage: LastPage | null = null
 let lastBounds: Electron.Rectangle | null = null
 
@@ -402,7 +410,12 @@ app.on('before-quit', (e) => {
 })
 app.on('child-process-gone', (_e, d) => log.error(`子进程异常：${d.type} ${d.reason} exitCode=${d.exitCode}`))
 
+app.on('will-quit', () => {
+  try { writeFileSync(pageFile(), JSON.stringify(lastPage)) } catch (e) { log.warn(`没记下退出前的页面：${String(e)}`) }
+})
+
 app.whenReady().then(() => {
+  lastPage = savedPage()
   // yi-asset://doc/<文档id>/<相对路径>：仅提供文档文件夹内的本地图片。
   protocol.handle('yi-asset', async (request) => {
     try {

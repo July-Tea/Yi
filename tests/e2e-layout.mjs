@@ -1,4 +1,4 @@
-// 端到端：分屏时缩小窗口、⌘W 只关设置、关窗口再开回到原来那一页、退出后从头开始、划词条的次序。
+// 端到端：分屏时缩小窗口、⌘W 只关设置、关窗口再开回到原来那一页、退出后接着看、划词条的次序。
 import { launch } from './launch.mjs'
 import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -116,8 +116,8 @@ try {
   await wait(600); beside(await columns(), '重开后'); assert.equal((await panes()).length, 2, '重开后还是分着屏')
   await app.close()
 
-  // 退出应用再开：回到首页
-  await start(); await page.getByText('把 PDF 拖到这里').waitFor()
+  // 退出应用再开：还是原来那一页
+  await start(); await page.locator('.reading-column .reading h1', { hasText: 'Title doc2' }).waitFor()
   assert.deepEqual(errors, [])
   console.log('通过')
 } catch (e) { await page?.screenshot({ path: join(shots, 'failed.png') }).catch(() => {}); console.error('截图在 ' + shots); throw e } finally { await app?.close().catch(() => {}) }
