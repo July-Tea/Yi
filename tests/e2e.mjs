@@ -304,7 +304,7 @@ await page.emulateMedia({ colorScheme: 'light' }); await page.waitForTimeout(500
 await page.screenshot({ path: join(data, 'edit-light.png') })
 }
 if (runs('3')) {
-// ── 侧边栏：宽度限定在 240–420；可用按钮、⌘B 或拖到底收起 ──
+// ── 侧边栏：宽度限定在 240–420；可用按钮或拖到底收起 ──
 const width = async () => Math.round((await page.locator('[data-slot="sidebar"]').boundingBox()).width)
 const mainLeft = () => page.evaluate(() => Math.round(document.querySelector('header').getBoundingClientRect().left))
 assert((await width()) >= 240 && (await width()) <= 420, '默认宽度越界')
@@ -335,10 +335,8 @@ const spot = await page.locator('role=button[name=/收起侧边栏/]').boundingB
 assert(Math.abs(spot.x + spot.width + 8 - kept) <= 3, '收起按钮应在侧边栏右上角')
 await page.click('role=button[name=/收起侧边栏/]'); await shown(false, '点按钮收起')
 await page.click('role=button[name=/展开侧边栏/]'); await shown(true, '点按钮展开')
-await page.keyboard.press('Meta+b'); await shown(false, '⌘B 收起')
-await page.keyboard.press('Meta+b'); await shown(true, '⌘B 展开')
 await dragGrip(-kept); await shown(false, '拖到底收起')
-await page.keyboard.press('Meta+b'); await shown(true, '拖拽收起后展开')
+await page.click('role=button[name=/展开侧边栏/]'); await shown(true, '拖拽收起后展开')
 // ── 文件夹（嵌套）──
 const call = (fn, ...args) => page.evaluate(([f, a]) => window.yi.library[f](...a), [fn, args])
 const list = () => page.evaluate(() => window.yi.library.list())

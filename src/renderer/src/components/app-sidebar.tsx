@@ -327,7 +327,7 @@ export function SidebarToggle({ className }: { className?: string }) {
   const { open, toggleSidebar } = useSidebar()
   return (
     <Button
-      size="icon" variant="ghost" aria-label={open ? '收起侧边栏（⌘B）' : '展开侧边栏（⌘B）'} aria-expanded={open}
+      size="icon" variant="ghost" aria-label={open ? '收起侧边栏' : '展开侧边栏'} aria-expanded={open}
       className={cn('text-muted-foreground hover:text-foreground size-8 shrink-0 [-webkit-app-region:no-drag]', className)}
       onClick={toggleSidebar}
     >

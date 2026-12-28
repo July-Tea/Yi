@@ -141,7 +141,7 @@ await chatToggle.click()
 await panel().waitFor(); await wait(400)
 assert.ok(Math.abs((await panel().boundingBox()).width - resizedWidth) <= 1, '收起停稳后再打开会恢复宽度')
 // 开合时正文宽度连续变化（文字跟着换行），不是一步跳到最终排版；停稳后不留痕迹
-for (const name of ['右侧面板', '目录', '收起侧边栏（⌘B）', '展开侧边栏（⌘B）', '右侧面板', '目录']) {
+for (const name of ['右侧面板', '目录', '收起侧边栏', '展开侧边栏', '右侧面板', '目录']) {
   if (name === '目录' && (await pin.getAttribute('data-mode')) === 'off') { await pin.click(); await wait(300) } // 先过短横线那一种，再点才固定
   const widths = await page.evaluate(async (label) => {
     const body = document.querySelector('[data-doc-body]'), out = [body.getBoundingClientRect().width]

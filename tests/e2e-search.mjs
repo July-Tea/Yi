@@ -59,7 +59,7 @@ try {
   await page.locator('[data-doc="d1"]').waitFor()
 
   // ── 侧边栏收着时按 ⌘⇧F：展开并聚焦 ──
-  await page.keyboard.press('Meta+b'); await wait(500)
+  await page.click('role=button[name=/收起侧边栏/]'); await wait(500)
   await page.keyboard.press('Meta+Shift+f')
   assert.equal(await box.evaluate((el) => el === document.activeElement), true, '光标在搜索框')
   await page.keyboard.type('homophily')
