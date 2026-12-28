@@ -19,6 +19,8 @@ const CONFIG = {
   searchRouting: { providers: ['exa', 'parallel-mcp', 'duckduckgo'], fallbackOn: ['transient', 'quota', 'network', 'invalid-response', 'empty'] },
   webSearch: { allowedProviders: ['exa', 'parallel-mcp', 'duckduckgo'] },
   tools: { sourceCheck: { enabled: false } }, fetch: { allowedModes: ['readable'] }, pdf: { provider: 'unpdf' },
+  // 它默认自称 OpenAI File Downloader，有的网站（data.nber.org）见了就 403；如实说自己是谁
+  fetchContent: { userAgent: 'Yi/1.0' },
   githubClone: { enabled: false }, youtube: { enabled: false }, video: { enabled: false }, image: { enabled: false },
   maxInlineContentChars: 16_000
 }
