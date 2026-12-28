@@ -330,7 +330,10 @@ function registerIpc() {
   handle('library:rename', (_e, id: string, title: string) => renameDoc(id, title))
   handle('library:remove', async (_e, id: string) => { cancelLocationOcr(id); translator.cancelDoc(id, emitTranslate); await chat?.dispose(id); await scribe?.dispose(id); await convert.cancel(id); await trashDoc(id) }) // 在翻译或排队的先停掉，免得往已删的文件夹里写
   handle('library:path', (_e, id: string) => docPath(id))
-  handle('library:reveal', async (_e, id: string) => shell.showItemInFolder(await docPath(id)))
+  handle('library:reveal', async (_e, id: string) => { // 直接打开这一篇的文件夹
+    const failed = await shell.openPath(await docPath(id))
+    if (failed) throw new Error(failed)
+  })
   handle('library:importMarkdown', async () => {
     const r = await dialog.showOpenDialog({ properties: ['openFile'], filters: [{ name: 'Markdown', extensions: ['md', 'markdown'] }] })
     return r.canceled ? null : importMarkdownFile(r.filePaths[0])
