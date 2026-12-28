@@ -16,6 +16,7 @@ import { Quota } from '../quota'
 
 const log = logger('codex')
 const spot = finder('codex', 'YI_CODEX_BIN')
+export const codexBin = spot.get
 const quota = new Quota('codex')
 /** 没人用了留多久 */
 const IDLE = 60_000
