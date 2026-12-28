@@ -1,4 +1,4 @@
-/** 划一处之后就地出来的两张小纸条：问 AI、记笔记。看完就关，不打开侧栏。 */
+/** 划一处之后就地出来的两张小纸条：问 AI、记笔记。看完就收，不打开侧栏。 */
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { ArrowUp, ChevronDown, Loader2, MessageSquareText, NotebookPen, PanelRight, RotateCcw, Sparkles, Square, X } from 'lucide-react'
 import { noteSections } from '@shared/notes'
@@ -22,7 +22,7 @@ const CARD = 'bg-popover flex flex-col rounded-xl border'
 /** 问到一半、写到一半关掉的，再打开还在 */
 const unsent = new Map<string, string>()
 
-export function AskCard({ docId, item, docked, draftNow, onQuote, onClose, onNote, onKeep, onCarry, onTyping }: {
+export function AskCard({ docId, item, docked, draftNow, onQuote, onClose, onDrop, onNote, onKeep, onCarry, onTyping }: {
   docId: string
   item: Ask
   /** 在正文右侧那一列里展开，不是浮在文字旁边 */
@@ -31,6 +31,8 @@ export function AskCard({ docId, item, docked, draftNow, onQuote, onClose, onNot
   /** 点了回答里的出处 */
   onQuote(quote: string): void
   onClose(): void
+  /** 这一问不要了 */
+  onDrop(): void
   onNote(): void
   onKeep(): void
   onCarry(): void
@@ -60,7 +62,7 @@ export function AskCard({ docId, item, docked, draftNow, onQuote, onClose, onNot
     <div role="dialog" aria-label="问 AI" data-ask="" className={cn(CARD, docked ? 'max-h-[min(30rem,70vh)] shadow-md' : 'max-h-(--room) shadow-lg')} style={docked ? undefined : { width: 'min(28rem, var(--wide))' }}>
       {last && (
         <div data-lane="" ref={list} className="min-h-0 flex-1 overflow-auto overscroll-contain px-3.5 pt-3 pb-2" onScroll={(e) => { const el = e.currentTarget; stuck.current = el.scrollHeight - el.scrollTop - el.clientHeight < 24 }}>
-          <Button size="icon-xs" variant="ghost" className="text-muted-foreground sticky top-0 z-10 float-right -mt-1 -mr-1.5" aria-label="关掉" onClick={onClose}><X /></Button>
+          <Button size="icon-xs" variant="ghost" className="text-muted-foreground sticky top-0 z-10 float-right -mt-1 -mr-1.5" aria-label="不留这一问" title="不留这一问" onClick={onDrop}><X /></Button>
           <div className="grid gap-3" onClickCapture={jump}>
             {item.turns.map((t, i) => (
               <div key={i} className="min-w-0">

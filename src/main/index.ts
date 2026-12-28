@@ -4,12 +4,12 @@ import { access, readFile, readdir } from 'node:fs/promises'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import type { ScribeEvent } from '@shared/scribe'
-import type { ModelCheck, ChatEvent, ChatMode, ChatRequest, ConvertEvent, ExportKind, LastPage, LibraryState, MarkEvent, MarkerEvent, QuickRequest, Settings, StoredChatMessage, TranslateEvent } from '@shared/types'
+import type { Ask, ModelCheck, ChatEvent, ChatMode, ChatRequest, ConvertEvent, ExportKind, LastPage, LibraryState, MarkEvent, MarkerEvent, QuickRequest, Settings, StoredChatMessage, TranslateEvent } from '@shared/types'
 import * as convert from './convert'
 import * as translator from './translator'
 import { addWidget, serveWidget, widgetFile } from './widgets'
 import { citePages, pageStart } from './cite-pages'
-import { addNoteImage, changeMarks, listMarks, noteVersions, readNotes, writeNotes } from './marks'
+import { addNoteImage, changeMarks, listMarks, noteVersions, readNotes, writeNotes, listAsks, saveAsks } from './marks'
 import type { MarkOp } from '@shared/marks'
 import { refigure } from './refigure'
 import { searchLibrary, warmSearch } from './search'
@@ -244,6 +244,8 @@ function registerIpc() {
   handle('marks:change', async (_e, id: string, op: MarkOp) => { await changeMarks(id, op) })
   handle('marks:ask', async (_e, id: string, mark: string, text: string, translated?: string) => (await loadChat()).reply(id, mark, text, chatDeps, translated))
   handle('marks:quick', async (_e, id: string, req: QuickRequest) => (await loadChat()).quick(id, req, chatDeps))
+  handle('marks:asks', (_e, id: string) => listAsks(id))
+  handle('marks:saveAsks', (_e, id: string, asks: Ask[]) => saveAsks(id, asks))
   handle('marks:stop', (_e, id: string, mark: string) => chat?.stopReply(id, mark))
   handle('notes:read', (_e, id: string) => readNotes(id))
   handle('notes:write', (_e, id: string, text: string, fresh?: boolean) => writeNotes(id, text, !!fresh))

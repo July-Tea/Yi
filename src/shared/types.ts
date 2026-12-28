@@ -275,6 +275,10 @@ export interface ReviewQuestion {
   question: string
 }
 
+export interface AskTurn { q: string; /** 用提示词问的：它的名字 */ prompt?: string; a: string; state: 'busy' | 'done' | 'stopped' | 'failed'; error?: string }
+/** 划一处就地问的几句 */
+export interface Ask { key: string; anchor: Pick<Mark, 'side' | 'quote' | 'prefix' | 'suffix' | 'pos'>; turns: AskTurn[] }
+
 /** 落盘的对话记录（界面状态的精简版：提议只留状态，不留整篇稿子） */
 /** 划一处就地问 */
 export interface QuickRequest {
@@ -498,6 +502,9 @@ export interface YiApi {
     stop(id: string, mark: string): Promise<void>
     /** 划一处就地问一句，或请 AI 代拟一句笔记；边写边发 reply 事件（mark 是 key），停下了返回空的 */
     quick(id: string, req: QuickRequest): Promise<string>
+    /** 就地问过的几处，跟着文档存 */
+    asks(id: string): Promise<Ask[]>
+    saveAsks(id: string, asks: Ask[]): Promise<void>
     onEvent(listener: (event: MarkEvent) => void): () => void
   }
   notes: {

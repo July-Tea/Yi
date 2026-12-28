@@ -1,6 +1,18 @@
 /** 划一处就地问：交给模型的话。 */
 import { haystack, locateMark } from './marks'
-import type { QuickRequest } from './types'
+import type { Ask, QuickRequest } from './types'
+
+/** 读存下来的问答：不成样子的丢掉；关应用时还在答的，算停下了 */
+export function readAsks(value: unknown): Ask[] {
+  if (!Array.isArray(value)) return []
+  return value.flatMap((a) => {
+    if (typeof a?.key !== 'string' || typeof a.anchor?.quote !== 'string' || typeof a.anchor.pos !== 'number' || !Array.isArray(a.turns)) return []
+    const turns = (a.turns as Ask['turns'])
+      .filter((t) => typeof t?.q === 'string' && typeof t.a === 'string')
+      .map((t) => (t.state === 'busy' ? { ...t, state: 'stopped' as const } : t))
+    return turns.length ? [{ ...a, turns } as Ask] : []
+  })
+}
 
 const AROUND = 1200
 /** 划中的那句前后各一截，到段落边上为止；找不到就是空的 */

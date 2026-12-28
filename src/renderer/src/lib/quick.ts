@@ -1,21 +1,43 @@
-/** 划一处就地问的几句：只在内存里，换页签、换文档都还在，关窗口就没了；要留就记进笔记、留成评论。 */
-import { useSyncExternalStore } from 'react'
-import type { Mark } from '@shared/marks'
-import type { QuickRequest } from '@shared/types'
+/** 划一处就地问的几句：跟着文档存，重开应用还在；删掉、留成评论、转到侧栏后才没有。 */
+import { useEffect, useSyncExternalStore } from 'react'
+import type { Ask, AskTurn, QuickRequest } from '@shared/types'
 import { errorText, type Draft } from '@/lib/marks'
 
-export type Anchor = Pick<Mark, 'side' | 'quote' | 'prefix' | 'suffix' | 'pos'>
-export interface Turn { q: string; /** 用提示词问的：它的名字 */ prompt?: string; a: string; state: 'busy' | 'done' | 'stopped' | 'failed'; error?: string }
-export interface Ask { key: string; anchor: Anchor; turns: Turn[] }
+export type { Ask }
+export type Anchor = Ask['anchor']
 
-/** 每篇只留最近几处，免得页边攒满图标 */
-const KEEP = 5
 const NONE: Ask[] = []
 const asks = new Map<string, Ask[]>()
 const listeners = new Set<() => void>()
-const put = (id: string, list: Ask[]) => { asks.set(id, list); listeners.forEach((l) => l()) }
+const show = (id: string, list: Ask[]) => { asks.set(id, list); listeners.forEach((l) => l()) }
+
+/** 每篇只读一次；读到之前不写，免得把存着的盖掉 */
+const loading = new Map<string, Promise<boolean>>()
+function load(id: string): Promise<boolean> {
+  let done = loading.get(id)
+  if (!done) loading.set(id, (done = window.yi.marks.asks(id).then(
+    (saved) => { const now = asks.get(id) ?? NONE; show(id, [...saved.filter((s) => !now.some((a) => a.key === s.key)), ...now]); return true },
+    () => { loading.delete(id); return false }
+  )))
+  return done
+}
+const waiting = new Map<string, number>()
+function save(id: string) {
+  window.clearTimeout(waiting.get(id))
+  waiting.delete(id)
+  void load(id).then((ok) => { if (ok) return window.yi.marks.saveAsks(id, (asks.get(id) ?? NONE).filter((a) => a.turns.length)) }).catch(() => {}) // 文档删了之类
+}
+const put = (id: string, list: Ask[]) => {
+  show(id, list)
+  // 正在答：一秒存一次；其余马上存
+  if (!list.some((a) => a.turns.at(-1)?.state === 'busy')) save(id)
+  else if (!waiting.has(id)) waiting.set(id, window.setTimeout(() => save(id), 1000))
+}
 const patch = (id: string, key: string, fn: (a: Ask) => Ask) => put(id, (asks.get(id) ?? NONE).map((a) => (a.key === key ? fn(a) : a)))
-export const useAsks = (id: string) => useSyncExternalStore((l) => (listeners.add(l), () => void listeners.delete(l)), () => asks.get(id) ?? NONE)
+export function useAsks(id: string): Ask[] {
+  useEffect(() => void load(id), [id])
+  return useSyncExternalStore((l) => (listeners.add(l), () => void listeners.delete(l)), () => asks.get(id) ?? NONE)
+}
 
 /** 正在写的：key → 收到一截怎么办，空的一截是清掉重来 */
 const hearing = new Map<string, (delta: string) => void>()
@@ -31,10 +53,7 @@ export const stopQuick = (id: string, key: string) => void window.yi.marks.stop(
 
 export function startAsk(id: string, anchor: Anchor): string {
   const key = 'quick-' + crypto.randomUUID()
-  const old = asks.get(id) ?? NONE
-  const idle = old.filter((a) => a.turns.at(-1)?.state !== 'busy')
-  const drop = new Set(idle.slice(0, Math.max(0, old.length - KEEP + 1)))
-  put(id, [...old.filter((a) => !drop.has(a)), { key, anchor, turns: [] }])
+  put(id, [...(asks.get(id) ?? NONE), { key, anchor, turns: [] }])
   return key
 }
 export const dropAsk = (id: string, key: string) => { const old = asks.get(id) ?? NONE; if (old.some((a) => a.key === key)) put(id, old.filter((a) => a.key !== key)) }
@@ -48,7 +67,7 @@ export async function ask(id: string, key: string, q: string, draft: Draft, prom
   const now = (asks.get(id) ?? NONE).find((a) => a.key === key)
   if (!now || now.turns.at(-1)?.state === 'busy') return
   const before = answered(now).map(({ q, a }) => ({ q, a }))
-  const last = (part: Partial<Turn>) => patch(id, key, (a) => ({ ...a, turns: a.turns.map((t, i) => (i === a.turns.length - 1 ? { ...t, ...part } : t)) }))
+  const last = (part: Partial<AskTurn>) => patch(id, key, (a) => ({ ...a, turns: a.turns.map((t, i) => (i === a.turns.length - 1 ? { ...t, ...part } : t)) }))
   // 没答成的那句换掉，不留两遍
   patch(id, key, (a) => ({ ...a, turns: [...a.turns.filter((t) => t.a.trim()), { q, prompt, a: '', state: 'busy' }] }))
   try {

@@ -31,8 +31,9 @@ const server = createServer(async (req, res) => {
 })
 await new Promise((r) => server.listen(0, '127.0.0.1', r))
 const url = `http://127.0.0.1:${server.address().port}/v1`
-const app = await launch(data, { LIBRARY_DIR: join(data, 'lib'), LLM_API_KEY: 'fake', LLM_MODEL: 'mock', LLM_BASE_URL: url, AGENT_API_KEY: 'fake', AGENT_MODEL: 'mock', AGENT_BASE_URL: url })
-const page = await app.firstWindow()
+const start = () => launch(data, { LIBRARY_DIR: join(data, 'lib'), LLM_API_KEY: 'fake', LLM_MODEL: 'mock', LLM_BASE_URL: url, AGENT_API_KEY: 'fake', AGENT_MODEL: 'mock', AGENT_BASE_URL: url })
+let app = await start()
+let page = await app.firstWindow()
 page.setDefaultTimeout(6000)
 const errors = []
 page.on('pageerror', (e) => errors.push(e.message))
@@ -191,6 +192,27 @@ try {
   await select('Older cohorts'); await bar().getByRole('button', { name: '记笔记' }).click(); await slip().waitFor(); await placed(slip(), 'Older cohorts')
   const [sb, db] = [await slip().boundingBox(), await page.locator('#page').boundingBox()]
   assert(sb.x >= db.x && sb.x + sb.width <= db.x + db.width + 1, JSON.stringify({ sb, db })); await shot('narrow')
+
+  // ── 关掉应用再开：问过的还在；点叉才删 ──
+  await page.keyboard.press('Escape'); await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1280, 820))
+  await select('Older cohorts'); await bar().getByRole('button', { name: '问 AI' }).click()
+  if (await ask().count() === 0) { await page.locator('button[aria-label="右侧面板"]').click(); await wait(500); await select('Older cohorts'); await bar().getByRole('button', { name: '问 AI' }).click() }
+  script = [{ text: '重开也在。' }]
+  await ask().getByRole('textbox').fill('留着吗'); await page.keyboard.press('Enter'); await ask().getByRole('button', { name: '留成评论' }).waitFor()
+  const saved = () => existsSync(join(folder, 'yi-asks.json')) ? readFileSync(join(folder, 'yi-asks.json'), 'utf8') : ''
+  await until('问答落盘', () => saved().includes('重开也在'))
+  const reopenApp = async () => {
+    await app.close(); app = await start(); page = await app.firstWindow(); page.setDefaultTimeout(6000); page.on('pageerror', (e) => errors.push(e.message))
+    await page.locator('[data-doc="doc1"] button').first().click(); await page.click('role=tab[name="预览"]'); await page.waitForSelector('.reading-column .reading h1'); await wait(800)
+  }
+  await reopenApp()
+  const openAsk = async () => { await again().last().click(); await ask().waitFor() }
+  await openAsk(); await ask().getByText('重开也在').waitFor(); await shot('reopened')
+  const before = JSON.parse(saved()).length
+  await ask().getByRole('button', { name: '不留这一问' }).click(); await ask().waitFor({ state: 'detached' })
+  await until('删掉后落盘', () => !saved().includes('重开也在'))
+  assert.equal(saved() ? JSON.parse(saved()).length : 0, before - 1)
+  await reopenApp(); assert.equal(await again().count(), before - 1, '删掉的不再回来')
 
   assert(!/logistic|我先写的|重试成功/.test(readFileSync(join(data, 'logs', 'main.log'), 'utf8')), '内容不进日志')
   assert.deepEqual(errors, [])

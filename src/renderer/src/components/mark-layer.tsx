@@ -373,6 +373,7 @@ export function MarkLayer({ docId, scroller, content, side, draftNow, beside, zo
     toast(typeof place === 'object' ? `记在了「${place.under}」下` : '记进了笔记', { id: 'noted', duration: 5000, action: { label: '打开', onClick: openNotes } })
   }
   const askActions = (item: Ask) => ({
+    onDrop: () => { stopQuick(docId, item.key); close(); dropAsk(docId, item.key); setHovered(null) },
     onNote: () => { const { whole, label } = citePicked(docId, item.anchor); const text = noteOfTurns(answered(item), whole ?? item.anchor.quote, marked(item.anchor).id, label); void keepNote(text, 'end'); close() },
     onKeep: () => {
       const comments = answered(item).flatMap((t) => [newComment(t.q), { ...newComment(t.a), by: 'ai' as const }])
