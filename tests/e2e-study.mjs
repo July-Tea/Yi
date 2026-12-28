@@ -237,12 +237,16 @@ try {
   const notePage = () => page.locator('[data-note-page]')
   const noteText = () => page.evaluate(() => document.querySelector('[data-note-page] .cm-content')?.innerText ?? '')
   const noteFile = () => (existsSync(join(folder, 'yi-notes.md')) ? readFileSync(join(folder, 'yi-notes.md'), 'utf8') : '')
-  const boxes = () => page.evaluate(() => { const b = (s) => { const r = document.querySelector(s)?.getBoundingClientRect(); return r && { left: Math.round(r.left), right: Math.round(r.right), width: Math.round(r.width) } }; return { doc: b('[data-doc-body]'), note: b('[data-note-box]'), full: document.querySelector('[data-note-box]').hasAttribute('data-full') } })
+  const boxes = () => page.evaluate(() => { const b = (s) => { const r = document.querySelector(s)?.getBoundingClientRect(); return r && { left: Math.round(r.left), right: Math.round(r.right), width: Math.round(r.width) } }; return { doc: b('[data-doc-body]'), note: b('[data-dock-box]'), full: document.querySelector('[data-dock-box]').hasAttribute('data-full') } })
   await resize(1500, 860); await wait(400)
   await panel().getByRole('button', { name: '复制回答' }).waitFor()
   assert.equal(await panel().getByRole('button', { name: '记进笔记' }).count(), 0)
-  await page.getByRole('button', { name: '笔记', exact: true }).click()
+  await page.keyboard.press('Meta+Shift+KeyN')
   await notePage().locator('.cm-content').waitFor(); await wait(500)
+  // 把笔记页签拖到左半边：和研究并排
+  await panel().getByRole('tab', { name: '研究' }).click(); await panel().getByRole('tab', { name: '笔记' }).dragTo(panel(), { targetPosition: { x: 30, y: 140 } })
+  await panel().locator('[data-tab-body="ask"] textarea').waitFor(); await wait(500)
+  assert.equal(await panel().getByRole('separator', { name: '调整分屏' }).count(), 1, '分成两栏')
   let at = await boxes()
   assert(!at.full && at.doc.right <= at.note.left + 1 && at.note.width >= 320 && at.doc.width >= 300, '论文和笔记并排：' + JSON.stringify(at))
   await notePage().locator('.cm-content').click()
@@ -292,7 +296,7 @@ try {
   await notePage().getByRole('status').getByText('你写了两部分').waitFor(); await shot('note-answer')
   await notePage().getByRole('button', { name: '收起回答' }).click()
   // 历史：在笔记页里就地看，标出改动，再恢复；恢复错了能撤销
-  await notePage().getByRole('button', { name: '历史版本' }).click()
+  await page.getByRole('button', { name: '历史版本', exact: true }).click()
   const past = page.getByRole('region', { name: '历史版本' })
   const versions = past.locator('[data-version]')
   await versions.nth(1).waitFor()
@@ -314,12 +318,15 @@ try {
   assert.equal(readFileSync(join(folder, 'in.md'), 'utf8'), manuscript)
   assert(!(await page.evaluate(() => window.yi.library.list())).docs?.find?.((d) => d.id === 'doc1')?.files.includes('yi-notes.md'), '笔记不算稿子')
   // 铺满、并排、关掉
-  await notePage().getByRole('button', { name: '铺满' }).click(); await wait(500)
+  await page.getByRole('button', { name: '铺满', exact: true }).click(); await wait(500)
   at = await boxes(); assert(at.full && at.note.width > 700, '铺满：' + JSON.stringify(at)); await shot('note-full')
-  await notePage().getByRole('button', { name: '和论文并排' }).click(); await wait(500)
+  await page.getByRole('button', { name: '和论文并排', exact: true }).click(); await wait(500)
   at = await boxes(); assert(!at.full && at.doc.right <= at.note.left + 1, '回到并排：' + JSON.stringify(at))
+  // 拖回另一栏就并起来
+  await panel().getByRole('tab', { name: '笔记' }).dragTo(panel(), { targetPosition: { x: (await panel().boundingBox()).width - 30, y: 140 } })
+  await panel().getByRole('separator', { name: '调整分屏' }).waitFor({ state: 'detached' }); await wait(300)
   await page.keyboard.press('Meta+Shift+N'); await wait(600)
-  assert.equal(await notePage().count(), 0)
+  assert.equal(await notePage().count(), 0, '眼前是笔记时 ⌘⇧N 收起右侧栏')
 
   // ── 划字直接记笔记，笔记里的「原文」点回去 ──
   await select('Older cohorts recover more')
@@ -336,7 +343,7 @@ try {
   await resize(1000, 800); await wait(400)
   at = await boxes(); assert(!at.full && at.doc.right <= at.note.left + 1 && at.doc.width >= 219, '窄窗口也并排：' + JSON.stringify(at)); await shot('note-narrow')
   await resize(...usual); await wait(500)
-  if (await notePage().count()) await page.keyboard.press('Meta+Shift+N')
+  if (await notePage().count()) await page.locator('button[aria-label="右侧面板"]').click()
   await wait(600)
   if (!(await panel().count()) || !(await panel().isVisible())) await page.locator('button[aria-label="右侧面板"]').click()
   await wait(500)
@@ -438,6 +445,7 @@ try {
   const draft = [`# Second`, words, fake, caption, 'Table 1: Wide labels', broad].join('\n\n') + '\n'
   writeFileSync(join(doc2, 'in.md'), draft)
   writeFileSync(join(doc2, 'document.json'), JSON.stringify({ title: 'Second probe', stage: 'ready', updated: new Date(0).toISOString() }))
+  await page.evaluate(() => localStorage.setItem('yi.dock.width', '352')) // 下面要量宽表：正文得有这么宽
   await app.close(); await launch()
   await page.locator('[data-doc="doc2"] button').click()
   await page.getByRole('tab', { name: '预览' }).click()

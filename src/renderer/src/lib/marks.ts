@@ -117,3 +117,12 @@ export const timeText = (iso: string) => {
   if (d.toDateString() === new Date().toDateString()) return time
   return `${d.getFullYear() === new Date().getFullYear() ? '' : d.getFullYear() + ' 年 '}${d.getMonth() + 1} 月 ${d.getDate()} 日`
 }
+
+/** 从别处点过来的那条批注：批注页把它展开 */
+let focused: { id: string; n: number } | null = null
+const watchers = new Set<() => void>()
+export function focusMark(id: string) {
+  focused = { id, n: (focused?.n ?? 0) + 1 }
+  watchers.forEach((l) => l())
+}
+export const useFocusedMark = () => useSyncExternalStore((l) => (watchers.add(l), () => void watchers.delete(l)), () => focused)

@@ -3,6 +3,7 @@ import { stat } from 'node:fs/promises'
 import { citeDoc, citeSpot, placeLabel, sourceOf, wholeOf, type CiteDoc, type CiteSpot } from '@shared/cite'
 import { docPath } from './library'
 import { logger } from './log'
+import { matchPages } from './page-match'
 import { PdfPages } from './pdfpages'
 import { tokens } from './verify'
 
@@ -53,6 +54,18 @@ async function pageIndex(id: string): Promise<PageIndex | null> {
 export async function citePages(id: string, texts: string[]): Promise<(number | null)[]> {
   const on = await Promise.race([pageIndex(id), new Promise<null>((r) => setTimeout(r, 20_000, null))])
   return texts.map((t) => (on ? pageOfText(on, t) : null))
+}
+
+/** 第几页开头的是稿子的第几段；没有 PDF、读不出、对不上就是 null */
+export async function pageStart(id: string, page: number, markdown: string): Promise<number | null> {
+  let pdf: PdfPages | undefined
+  try {
+    pdf = await PdfPages.open(id)
+    if (page < 1 || page > pdf.pages) return null
+    const texts: string[] = []
+    for (let n = 1; n <= pdf.pages; n++) texts.push(await pdf.text(n).catch(() => ''))
+    return matchPages(markdown, texts)[page - 1]?.rows[0] ?? null
+  } catch { log.warn('没有读出 PDF 的文字，页码找不到段落'); return null } finally { await pdf?.close() }
 }
 
 /** AI 引的一句原话 → 整句和出处。docs 先放它眼前的那一份；对着译文时，页码从另一份的同一段找。 */

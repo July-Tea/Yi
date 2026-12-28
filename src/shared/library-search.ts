@@ -1,9 +1,9 @@
 /** 全局查找的匹配与摘句（纯函数，主进程与界面共用）。 */
 import { compile, type Hit, type SearchOptions } from './search'
 
-export type Side = 'source' | 'translated'
+export type Side = 'source' | 'translated' | 'note' | 'comment'
 /** 命中的一段。parts 是去掉标记后的摘句：普通文字与命中文字交替，奇数项是命中的。 */
-export interface FoundPlace { side: Side; row: number; count: number; parts: string[] }
+export interface FoundPlace { side: Side; row: number; count: number; parts: string[]; /** 命中在评论里时是哪条批注 */ mark?: string }
 export interface FoundDoc {
   id: string
   /** 命中多少处 */
@@ -22,8 +22,8 @@ export const matcher = (q: LibraryQuery) => compile(q.query, options(q)).find
 /** 单个字母、数字到处都是，不值得翻全文；单个汉字可以。 */
 export const searchable = (query: string) => query.length > 1 || /[^\x00-\x7f]/.test(query)
 
-/** 读者看不见的部分：HTML 标签、图片和链接的地址。 */
-const HIDDEN = /<\/?[a-z][^>]*>|\]\([^)\n]*\)/gi
+/** 读者看不见的部分：HTML 标签、图片和链接的地址（连同笔记出处带着的原话）。 */
+const HIDDEN = /<\/?[a-z][^>]*>|\]\((?:"[^"\n]*"|[^)"\n])*\)/gi
 
 /** 一段里的命中，不算标签名和地址里的。 */
 export function hitsIn(block: string, find: (text: string) => Hit[]): Hit[] {
@@ -49,7 +49,7 @@ export function excerpt(block: string, hits: Hit[]): string[] {
   }
   marked += block.slice(at, at + LENGTH * 4)
   const plain = marked
-    .replace(/!\[([^\]]*)\]\([^)\n]*\)/g, '$1').replace(/\[([^\]]*)\]\([^)\n]*\)/g, '$1')
+    .replace(/!?\[([^\]]*)\]\((?:"[^"\n]*"|[^)"\n])*\)/g, '$1')
     .replace(/<\/?[a-z][^>]*>/gi, ' ')
     .replace(/^\s*(?:#{1,6}\s+|>\s?|[-*+]\s+(?=\S))/gm, '')
     .replace(/^[\s|:-]+$/gm, ' ').replace(/\*\*|__|`|\$\$?/g, '').replace(/\|/g, ' ')

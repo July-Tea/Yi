@@ -44,30 +44,25 @@ import { haystack, locateMark, type Mark } from '@shared/marks'
 import { quoteNote } from '@shared/notes'
 import { findQuote } from '@shared/cite'
 import { citePicked, useCiteSource } from '@/lib/cites'
-import { putInNotes } from '@/lib/notes'
-import { openNotes } from '@/lib/note-page'
-import type { NotePageProps } from '@/components/note-page'
-import { panelTab, setPanelTab } from '@/lib/panel'
+import { putInNotes, revealInNotes } from '@/lib/notes'
+import { getDock, isShown, showTab } from '@/lib/panel'
+import { shownIn } from '@shared/dock'
+import { citeDoc, inShown, wholeOf } from '@shared/cite'
+import { notesOpen, openNotes } from '@/lib/note-page'
+import { focusMark } from '@/lib/marks'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Skeleton } from '@/components/ui/skeleton'
 
 // PDF 渲染库很大，打开「原文」页时才加载
 const SourceEditor = lazy(() => import('@/components/source-editor').then((m) => ({ default: m.SourceEditor })))
-type ChatPanelType = typeof import('@/components/side-panel').SidePanel
-let chatReady: ChatPanelType | null = null
-const loadChat = () => import('@/components/side-panel').then((m) => { chatReady = m.SidePanel; return { default: m.SidePanel } })
-const LazyChatPanel = lazy(loadChat)
+type DockType = typeof import('@/components/dock').DockPanel
+let dockReady: DockType | null = null
+const loadDock = () => import('@/components/dock').then((m) => { dockReady = m.DockPanel; return { default: m.DockPanel } })
+const LazyDock = lazy(loadDock)
 /** 预加载好了就直接渲染：lazy 第一次总要先显示占位，面板会空着滑出来。 */
-function SidePanel(props: React.ComponentProps<ChatPanelType>) {
-  const [Panel] = useState<ChatPanelType | typeof LazyChatPanel>(() => chatReady ?? LazyChatPanel)
+function Dock(props: React.ComponentProps<DockType>) {
+  const [Panel] = useState<DockType | typeof LazyDock>(() => dockReady ?? LazyDock)
   return <Panel {...props} />
-}
-let noteReady: typeof import('@/components/note-page').NotePage | null = null
-const loadNote = () => import('@/components/note-page').then((m) => { noteReady = m.NotePage; return { default: m.NotePage } })
-const LazyNotePage = lazy(loadNote)
-function NotePage(props: NotePageProps) {
-  const [Page] = useState<typeof LazyNotePage | NonNullable<typeof noteReady>>(() => noteReady ?? LazyNotePage)
-  return <Page {...props} />
 }
 const loadPdf = () => import('@/components/pdf-viewer').then((m) => ({ default: m.PdfViewer }))
 const PdfViewer = lazy(loadPdf)
@@ -77,7 +72,7 @@ type Mode = 'source' | 'edit' | 'preview' | 'pair'
 let reopened = false
 type SaveState = 'saved' | 'dirty' | 'saving'
 /** 从全局查找的结果点过来：去哪一篇的哪一段 */
-export interface SearchTarget extends LibraryQuery { id: string; side: Side; row: number }
+export interface SearchTarget extends LibraryQuery { id: string; side: Side; row: number; /** 命中在评论里时是哪条批注 */ mark?: string }
 
 /** 全文里的这个位置在第几段 */
 function lineRow(blocks: string[], text: string, at: number): number {
@@ -93,14 +88,16 @@ function lineRow(blocks: string[], text: string, at: number): number {
 /** 有没有标题，决定要不要目录。只是粗看一眼，长文里不值得整篇解析 */
 const HEADING = /^ {0,3}#{1,3}[ \t]+\S|^[^\n|>-][^\n]*\n(?:=+|-{2,})[ \t]*$|<h[1-3]\b/m
 
-export function DocumentView({ doc, notes, chat, chatSlot, onOpenChat, onLocationSettings, ocrReady, search, target, onArrived }: {
-  /** 笔记页开着时才有；slot 是它在 App 里的位置 */
-  notes: (Pick<NotePageProps, 'full' | 'onFull'> & { slot: HTMLElement; /** 笔记铺满时要看论文：先让出来 */ onReveal(): void }) | null
+export function DocumentView({ doc, dock, onLocationSettings, ocrReady, search, target, onArrived }: {
   /** 侧边栏正在查找的词 */
   search: LibraryQuery | null
   target: SearchTarget | null
   onArrived(): void
-  onOpenChat(): void; doc: DocRecord; chat: boolean; chatSlot: HTMLElement | null; onLocationSettings(): void; ocrReady: number }) {
+  doc: DocRecord
+  /** 右侧栏摆在哪；收着时为 null */
+  dock: { slot: HTMLElement; full: boolean; onFull(full: boolean): void } | null; onLocationSettings(): void
+  ocrReady: number
+}) {
   const [file, setFile] = useState(doc.primary ?? '')
   const [text, setText] = useState<string | null>(null)
   const [pickedMode, setMode] = useState<Mode>(() => {
@@ -127,7 +124,7 @@ export function DocumentView({ doc, notes, chat, chatSlot, onOpenChat, onLocatio
   const rowActions = useRef<RowActions | null>(null)
   const pairActions = useRef<PairActions | null>(null)
   const [viewing, setViewing] = useState<{ src: string } | null>(null)
-  const [quote, setQuote] = useState<string | null>(null)
+  const [quote, setQuote] = useState<{ text: string; to: 'ask' | 'edit' } | null>(null)
   const [openBlock, setOpenBlock] = useState<string | null>(null) // 翻译页「去编辑页改原文」的那一段
   const zoom = useZoom() // 预览页与翻译页共用
   // 目录是否固定在左侧（不固定时悬停左缘展开）
@@ -184,7 +181,7 @@ export function DocumentView({ doc, notes, chat, chatSlot, onOpenChat, onLocatio
   const mode: Mode = modes.includes(pickedMode) ? pickedMode : 'edit'
   const modeRef = useRef(mode)
   modeRef.current = mode
-  useEffect(() => { const t = window.setTimeout(() => { void loadChat(); void loadNote() }, 1000); return () => window.clearTimeout(t) }, []) // 先备好，第一次滑出来时就有内容
+  useEffect(() => { const t = window.setTimeout(() => void loadDock(), 1000); return () => window.clearTimeout(t) }, []) // 先备好，第一次滑出来时就有内容
   const { clickLocation } = useReading()
   const location = usePdfLocation(doc.id, text ?? '', clickLocation && mode === 'source')
   const { showPdf, showText } = location
@@ -204,29 +201,40 @@ export function DocumentView({ doc, notes, chat, chatSlot, onOpenChat, onLocatio
   }
   const markActions = useRef<MarkActions | null>(null)
   const [markTarget, setMarkTarget] = useState<MarkTarget | null>(null)
-  const showInPreview = (target: MarkTarget, translated: boolean) => {
-    if (translated !== showTranslated) setWantTranslated(translated)
+  /** 出处一律到预览里看，用预览现在选的语言；别的页签、另一种语言都不带过去 */
+  const showInPreview = (target: MarkTarget) => {
+    if (dock?.full) dock.onFull(false)
     if (mode !== 'preview') go.current('preview', true)
     setMarkTarget(target)
   }
+  const shownNow = () => (showTranslated ? translated : (text ?? ''))
+  const notFound = () => void toast.info('在稿子里没有找到这句话', { id: 'quote-lost' })
+  const openSource = (q: string, near?: Partial<Pick<Mark, 'prefix' | 'suffix' | 'pos'>>) => {
+    const shown = citeDoc(shownNow())
+    const other = showTranslated ? (text ?? '') : translation()
+    const spot = inShown(shown, other ? citeDoc(other) : null, q, near)
+    if (!spot) return notFound()
+    showInPreview({ quote: findQuote(shown.hay, q) ? q : wholeOf(spot.sentences), at: shown.blocks[spot.block].from })
+  }
   const openMark = (mark: Mark, quiet = false) => {
     if (mark.side === 'translated' && !hasTranslation) { toast.info('这条批注划在译文上，现在没有译文'); return }
-    showInPreview({ mark: mark.id, quiet }, mark.side === 'translated')
+    if ((mark.side === 'translated') === showTranslated) showInPreview({ mark: mark.id, quiet })
+    else openSource(mark.quote, mark)
   }
-  const takeNote = (m: Mark) => { openNotes(); const { whole, label } = citePicked(doc.id, m); void putInNotes(doc.id, quoteNote(whole ?? m.quote, m.id, label)) }
-  /** 到原文里的这句话。能改稿子的页面留在原地，别处在预览里看。 */
-  const openSource = (q: string) => {
-    const has = (draft: string) => !!draft && !!findQuote(haystack(draft), q)
-    const editing = mode === 'source' || mode === 'edit'
-    // 先在眼前这一种文字里找，没有再看另一种：AI 引的可能是译文，也可能是原文
-    const inTranslation = !editing && showTranslated ? has(translated) || !has(text ?? '') : !has(text ?? '') && has(translation())
-    if (!editing || inTranslation) { showInPreview({ quote: q }, inTranslation); return }
-    const hit = findQuote(haystack(text ?? ''), q)
-    if (!hit) { notFound(); return }
-    const row = lineRow(sourceBlocks, text ?? '', hit.start)
-    showText({ row, screenY: window.innerHeight * 0.35 })
+  const takeNote = (m: Mark) => {
+    const { whole, label } = citePicked(doc.id, m)
+    // 停在批注页，不替用户切走
+    void putInNotes(doc.id, quoteNote(whole ?? m.quote, m.id, label)).then((ok) => { if (ok && !notesOpen()) toast('已记入笔记', { id: 'noted', action: { label: '打开', onClick: openNotes } }) })
   }
-  const notFound = () => void toast.info('在稿子里没有找到这句话', { id: 'quote-lost' })
+  /** 第几页开头的那一段 */
+  const openPage = async (page: number) => {
+    const row = await window.yi.notes.pageRow(doc.id, page, text ?? '')
+    const shown = citeDoc(shownNow())
+    // 两种语言段数一样，段号通用
+    const at = row === null ? undefined : shown.blocks[row]?.from
+    if (at === undefined) toast.info(`没能在稿子里找到第 ${page} 页`, { id: 'quote-lost' })
+    else showInPreview({ quote: null, at })
+  }
   /** 对话、笔记里的链接：#quote 原话、#page-3 页码、#mark-… 批注 */
   const followLink = (link: HTMLAnchorElement) => {
     const href = link.getAttribute('href') ?? ''
@@ -235,9 +243,7 @@ export function DocumentView({ doc, notes, chat, chatSlot, onOpenChat, onLocatio
     const page = Number(/^#page-(\d+)$/.exec(href)?.[1])
     if (page) {
       if (!doc.hasPdf) return void toast.info('这篇没有 PDF 原文')
-      go.current('source', true)
-      showPdf({ page, rect: { x: 0, y: 0, w: 1, h: 0.02 }, screenY: window.innerHeight * 0.2 })
-      return
+      return void openPage(page)
     }
     const id = /^#mark-(.+)$/.exec(href)?.[1]
     // 模型偶尔会把 #quote 写成 #method 之类：照原话去找
@@ -256,9 +262,9 @@ export function DocumentView({ doc, notes, chat, chatSlot, onOpenChat, onLocatio
     [showTranslated, pairs.rows]
   )
   const translation = () => translated || (hasTranslation ? pairs.rows!.map((r) => (r.status !== 'pending' && r.translation) || r.source).join('\n\n') : '')
-  useCiteSource(doc.id, text, useMemo(translation, [translated, hasTranslation, pairs.rows]))
-  /** 眼前正显示译文：问 AI 时给它译文，引用的话才对得上 */
-  const reading = mode === 'preview' && showTranslated ? translated : undefined
+  useCiteSource(doc.id, text, useMemo(translation, [translated, hasTranslation, pairs.rows]), showTranslated)
+  /** 预览选的是译文：人在哪个页签，问 AI 时都给它译文，引用的话才是那种语言 */
+  const reading = showTranslated ? translated : undefined
   const draftOf = (side: Mark['side']) => ({ text: text ?? '', translated: (side === 'translated' && translation()) || undefined })
   const toggleTranslated = () => { stay(); setWantTranslated(!showTranslated) }
   const pending = useRef<{ id: string; file: string; text: string } | null>(null)
@@ -287,6 +293,11 @@ export function DocumentView({ doc, notes, chat, chatSlot, onOpenChat, onLocatio
   useEffect(() => {
     if ((mode === 'pair' || (mode === 'preview' && wantTranslated)) && !running) void flush().then(reload)
   }, [mode, wantTranslated, running, flush, reload])
+  // 在别的页签改了稿子、右侧栏开着：存好以后重新对一遍，AI 读到的译文才跟得上
+  const docked = !!dock
+  useEffect(() => {
+    if (wantTranslated && docked && save === 'saved' && !running) void reload()
+  }, [save === 'saved', docked])
   const pairsView = { ...pairs, start: async (indices?: number[]) => { await flush(); await reload(); await pairs.start(indices) } }
 
   // 文档或文件切换：先落盘未保存内容，再载入。
@@ -534,42 +545,48 @@ export function DocumentView({ doc, notes, chat, chatSlot, onOpenChat, onLocatio
     return () => { stops.forEach((stop) => stop()); cancelAnimationFrame(frame) }
   }, [arrival, ready])
 
-  // 从全局查找的结果点过来：留在当前视图，只有眼前这页没有那种文字时才换
-  const [landed, setLanded] = useState<{ row: number; at: number; text: string; translated: boolean } | null>(null)
+  // 从全局查找的结果点过来
+  const [landed, setLanded] = useState<{ row: number; at: number; text: string } | null>(null)
   const rowsReady = !!pairs.rows
   useLayoutEffect(() => {
-    if (!target || target.id !== doc.id || text === null || (target.side === 'translated' && !pairs.rows)) return
+    if (!target || target.id !== doc.id || text === null || (wantTranslated && !pairs.rows)) return
     onArrived()
-    const translated = target.side === 'translated' && hasPair
-    const blocks = translated ? pairs.rows!.map((r) => (r.verbatim ? null : r.translation)) : sourceBlocks.map((b) => (markerOf(b) ? null : b))
+    // 笔记、评论里的命中：打开右侧栏那一页，论文停在原处
+    if (target.side === 'note') { showTab('note'); void revealInNotes(doc.id, target.row, target); return }
+    if (target.side === 'comment') {
+      showTab('marks')
+      focusMark(target.mark!)
+      void window.yi.marks.list(doc.id).then((all) => { const mark = all.find((m) => m.id === target.mark); if (mark) openMark(mark, true) })
+      return
+    }
+    // 正文里的命中：到预览里看，语言不换
+    const blocks = shownPieces().map((b) => (markerOf(b) ? null : b))
     const find = matcher(target)
-    const row = nearestRow(blocks, target.row, find)
-    if (row < 0) { toast.info('这一处已经改动过，找不到原来的位置'); return }
+    const here = !!blocks[target.row] && hitsIn(blocks[target.row]!, find).length > 0
+    const sameSide = (target.side === 'translated') === showTranslated
+    const row = here || !sameSide ? target.row : nearestRow(blocks, target.row, find)
+    if (row < 0 || !blocks[row]) { toast.info('这一处已经改动过，找不到原来的位置'); return }
     closeFind()
+    // 命中只在另一种语言里：标出对应的那一段
+    if (!hitsIn(blocks[row]!, find).length) return showInPreview({ quote: null, at: citeDoc(shownNow()).blocks[row]?.from ?? 0 })
+    if (dock?.full) dock.onFull(false)
     const off = hitsIn(blocks[row]!, find)[0].start
-    const inPreview = mode === 'preview'
-    const next: Mode = translated && !(inPreview && showTranslated) ? 'pair' : mode
     const height = content.current?.clientHeight ?? 0
-    // 译文的字和原文对不上，只到段内的大概位置
-    const place: Place = { row, d: off / Math.max(1, blocks[row]!.length), y: height * 0.35, cursor: false, ...(!translated && { off }) }
+    // 译文的字和预览里排出来的对不上，只到段内的大概位置
+    const place: Place = { row, d: off / Math.max(1, blocks[row]!.length), y: height * 0.35, cursor: false, ...(!showTranslated && { off }) }
     lastScrolled.current = null
     caret.current = null
     setArrival({ place, rest: new Map(), text })
-    setLanded({ row, at: performance.now(), text, translated })
-    if (next === 'source') location.follow({ row, fraction: place.d, screenY: (content.current?.getBoundingClientRect().top ?? 0) + place.y, mark: true }, pdfOpen.current)
-    else location.follow(null)
-    if (next !== mode) setMode(next)
-    if (!translated && inPreview && showTranslated) setWantTranslated(false)
+    setLanded({ row, at: performance.now(), text })
+    location.follow(null)
+    if (mode !== 'preview') setMode('preview')
   }, [target, text === null, rowsReady])
   const landing = useMemo<Landing | null>(() => {
     if (!landed || landed.text !== text) return null
     const lines = starts()
     return {
       at: landed.at,
-      locate: (scroller) => {
-        const el = placeElement(scroller, landed.row, lines)
-        return (landed.translated && el?.querySelector('[data-col="b"]')) || el
-      }
+      locate: (scroller) => placeElement(scroller, landed.row, lines)
     }
   }, [landed, text, mode, showTranslated, translated])
 
@@ -618,11 +635,17 @@ export function DocumentView({ doc, notes, chat, chatSlot, onOpenChat, onLocatio
   }, [doc.hasPdf])
   useWideTables(previewRef, shown, mode === 'preview' && text !== null && zoom.zoom === 1)
   const redoTable = async (source: string) => {
-    setPanelTab('edit')
-    onOpenChat()
+    showTab('edit')
     const { askFrom } = await import('@/components/chat-panel')
     const sent = askFrom(doc.id, file, text ?? '', '对照 PDF 重做这张表：行、列、合并的格子和表头都照原页来。如果原页面上它其实是一张图，就把这段换成从 PDF 截的图。', 'edit', source)
     if (!(await Promise.race([sent, new Promise((r) => setTimeout(r, 300, true))]))) toast.info('AI 正在处理别的修改，等它做完再试')
+  }
+  /** 引用到对话：眼下摆着研究或修改就给它，两个都摆着看现在在读还是在改 */
+  const quoteToChat = (t: string) => {
+    const [first, other] = mode === 'preview' ? (['ask', 'edit'] as const) : (['edit', 'ask'] as const)
+    const to = shownIn(getDock(), first) || !shownIn(getDock(), other) ? first : other
+    showTab(to)
+    setQuote({ text: t, to })
   }
   const arrangeActions = useRef<ArrangeActions | null>(null)
   // 看译文时版面照样能排：段落一一对应，改的是稿子
@@ -639,8 +662,8 @@ export function DocumentView({ doc, notes, chat, chatSlot, onOpenChat, onLocatio
       {text !== null && (
         <MarkLayer
           docId={doc.id} scroller={previewRef} content={shown} side={showTranslated ? 'translated' : 'source'} draftNow={() => draftOf(showTranslated ? 'translated' : 'source')} beside={beside} zoomed={zoom.zoom !== 1} target={markTarget} actions={markActions}
-          onAsk={(q) => { if (!chat || panelTab() !== 'ask') return false; setQuote(q); return true }}
-          onCarry={(q, turns) => { setPanelTab('ask'); onOpenChat(); void import('@/components/chat-panel').then((m) => m.carryOver(doc.id, q, turns)) }}
+          onAsk={(q) => { if (!isShown('ask')) return false; setQuote({ text: q, to: 'ask' }); return true }}
+          onCarry={(q, turns) => { showTab('ask'); void import('@/components/chat-panel').then((m) => m.carryOver(doc.id, q, turns)) }}
           onQuote={openSource} onMissing={notFound} onReached={() => setMarkTarget(null)}
         />
       )}
@@ -702,7 +725,7 @@ export function DocumentView({ doc, notes, chat, chatSlot, onOpenChat, onLocatio
         <TextMenu
           root={content} rows={rowActions} pairs={pairActions} pairRows={pairs.rows} running={pairs.running}
           marks={mode === 'preview' ? markActions : undefined} arrange={mode === 'preview' ? arrangeActions : undefined}
-          onQuote={(t) => { if (panelTab() !== 'ask' && panelTab() !== 'edit') setPanelTab(mode === 'preview' ? 'ask' : 'edit'); setQuote(t); onOpenChat() }} onFind={(seed) => setFind((f) => ({ n: (f?.n ?? 0) + 1, seed }))}
+          onQuote={quoteToChat} onFind={(seed) => setFind((f) => ({ n: (f?.n ?? 0) + 1, seed }))}
           onRedoTable={doc.hasPdf && text !== null && mode !== 'pair' && !(mode === 'preview' && showTranslated) ? redoTable : undefined}
           docId={doc.id} onViewImage={(src) => setViewing({ src })}
           onEditSource={(row) => { setOpenBlock(row.source); changeMode('edit', true) }}
@@ -736,10 +759,15 @@ export function DocumentView({ doc, notes, chat, chatSlot, onOpenChat, onLocatio
         </div>
         </TextMenu>
       </div>
-        {/* 面板在 App 里右侧独立的一栏；翻译页改的是译文，不开对话 */}
-        {chat && chatSlot && createPortal(<Suspense fallback={null}><SidePanel onNote={takeNote} onMark={(m) => openMark(m, true)} onSource={openSource} onLink={followLink} quote={quote} onQuoted={() => setQuote(null)} docId={doc.id} file={file} text={text} translated={reading} draftOf={draftOf} hasPdf={doc.hasPdf} onApply={applyProposal} /></Suspense>, chatSlot)}
-        {/* 笔记是和论文并排的一页，同样放到 App 里自己的那一栏 */}
-        {notes && createPortal(<Suspense fallback={null}><NotePage docId={doc.id} title={doc.title} file={file} text={text} translated={reading} {...notes} onLink={(a) => { notes.onReveal(); followLink(a) }} onTrouble={() => { setPanelTab('ask'); onOpenChat() }} /></Suspense>, notes.slot)}
+        {/* 右侧栏在 App 里自己的那一层 */}
+        {dock && createPortal(
+          <Suspense fallback={null}>
+            <Dock
+              docId={doc.id} file={file} text={text} translated={reading} quote={quote} onQuoted={() => setQuote(null)} hasPdf={doc.hasPdf} onApply={applyProposal}
+              onNote={takeNote} onMark={(m) => openMark(m, true)} onSource={openSource} onLink={followLink} draftOf={draftOf}
+              note={{ full: dock.full, onFull: dock.onFull, onLink: followLink, onTrouble: () => showTab('ask') }}
+            />
+          </Suspense>, dock.slot)}
       </div>
       <HoverPreview root={content} docId={doc.id} blocks={blocksFor} references={mode === 'pair' ? pairSourceBlocks : sourceBlocks} />
       <Lightbox root={content} enabled={readingMode} view={viewing} />

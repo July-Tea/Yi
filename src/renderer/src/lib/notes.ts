@@ -2,6 +2,8 @@
 import { useEffect, useSyncExternalStore } from 'react'
 import { toast } from 'sonner'
 import { citesToText } from '@shared/cite'
+import { matcher, type LibraryQuery } from '@shared/library-search'
+import { noteBlocks } from '@shared/note-blocks'
 import { editNote, findPatch, flipPatch, insertBlock, insertUnder, type NoteDraft, type NotePatch } from '@shared/notes'
 import type { Wrote } from '@shared/types'
 import { notesOpen, openNotes } from '@/lib/note-page'
@@ -127,6 +129,19 @@ export async function flipWrote(id: string, changes: NotePatch[], undone: boolea
   if (text === null) { toast.info(undone ? '笔记里那一处后来改过了，放不回去' : '笔记里这一段后来改过了，可以在「历史版本」里找回原来的', { id: 'note-moved' }); return false }
   await restoreNotes(id, text)
   return true
+}
+
+/** 从全局查找点过来：滚到笔记的第几段 */
+export async function revealInNotes(id: string, row: number, query: LibraryQuery) {
+  try { await loadNotes(id) } catch { return }
+  const text = notes.get(id)!.text
+  const spans = noteBlocks(text)
+  const found = matcher(query)
+  const ok = (i: number) => !!spans[i] && found(text.slice(spans[i].from, spans[i].to)).length > 0
+  // 笔记在查过之后又改过：找离原来最近的那一处
+  const near = spans.map((_, i) => i).filter(ok).sort((a, b) => Math.abs(a - row) - Math.abs(b - row))[0]
+  if (near === undefined) toast.info('笔记里这一处已经改动过', { id: 'note-moved' })
+  else reveal(id, spans[near].from, spans[near].to)
 }
 
 /** 放在哪：光标所在那一段后面（没有光标就是末尾）、笔记末尾，或某个标题下面 */

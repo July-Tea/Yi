@@ -9,7 +9,7 @@ const ease = (k: number) => (k < 0.5 ? 4 * k ** 3 : 1 - (2 - 2 * k) ** 3 / 2)
 export const SLID = 'yi:slid'
 let running = 0
 /** 滑动时内容可以伸出面板之外 */
-const PANELS: Record<string, string> = { left: 'sidebar-panel', agent: 'agent-panel' }
+const PANELS: Record<string, string> = { left: 'sidebar-panel' }
 export const isSliding = () => running > 0
 
 /**

@@ -64,7 +64,7 @@ const until = async (what, test) => { for (let i = 0; i < 100; i++) { if (await 
 const shot = (name) => page.screenshot({ path: join(shots, `ask-${name}.png`) })
 const panel = page.locator('aside[aria-label="右侧面板"]')
 const card = page.getByRole('dialog', { name: '原文出处' })
-const say = async (text) => { await panel.locator('textarea').fill(text); await page.keyboard.press('Enter') }
+const say = async (text) => { await panel.locator('textarea:visible').fill(text); await page.keyboard.press('Enter') }
 const idle = () => panel.getByRole('button', { name: '发送' }).waitFor()
 const now = () => page.evaluate(() => [...(CSS.highlights.get('yi-mark-now') ?? [])].map(String).join(''))
 // 两份各跑一半，都不长：PART=1 研究，2 笔记页和修改
@@ -77,7 +77,7 @@ try {
   await page.waitForSelector('.reading-column .reading h1')
   if (!(await panel.count())) await page.locator('button[aria-label="右侧面板"]').click()
   await panel.getByRole('tab', { name: '研究' }).click()
-  assert.equal(await panel.locator('textarea').getAttribute('placeholder'), null, '没有默认的占位字')
+  assert.equal(await panel.locator('textarea:visible').getAttribute('placeholder'), null, '没有默认的占位字')
 
   if (runs('1')) {
     // ── 出处：边写边看不到半截原话，写完是页码 ──
@@ -115,7 +115,7 @@ try {
     await panel.getByRole('button', { name: '恢复' }).click(); await until('恢复', () => notes() === written)
     await receipt.getByRole('button').first().click(); await receipt.getByRole('button', { name: '在笔记里看' }).click()
     await page.locator('[data-note-page] .yi-note-flash').first().waitFor(); await shot('see')
-    await page.getByRole('button', { name: '笔记', exact: true }).click(); await page.locator('[data-note-page]').waitFor({ state: 'detached' })
+    await panel.getByRole('tab', { name: '研究' }).click(); await page.locator('[data-note-page]').waitFor({ state: 'hidden' })
 
     // ── 滚动：在底部就跟着，往上翻了不拉走；问的那句钉在上面 ──
     script = [{ slow: 12, content: Array.from({ length: 70 }, (_, i) => `第 ${i} 段，说得长一点好让它滚起来。`).join('\n\n') }]
@@ -133,12 +133,12 @@ try {
     await panel.getByRole('button', { name: '重新回答' }).click(); await panel.getByText('这次答完了').waitFor()
     assert.equal(await panel.getByText('慢慢讲').count(), 1, '换掉没答完的那一条')
     await panel.getByText('慢慢讲').hover(); await panel.getByRole('button', { name: '放回输入框' }).last().click()
-    assert.equal(await panel.locator('textarea').inputValue(), '慢慢讲'); await panel.locator('textarea').fill('')
+    assert.equal(await panel.locator('textarea:visible').inputValue(), '慢慢讲'); await panel.locator('textarea:visible').fill('')
   }
 
   if (runs('2')) {
     // ── 研究没显示时 AI 写了笔记：弹提示；笔记页的发送框和对话栏同一个 ──
-    await page.getByRole('button', { name: '笔记', exact: true }).click()
+    await page.keyboard.press('Meta+Shift+KeyN')
     const note = page.locator('[data-note-page]')
     await note.locator('.cm-content').waitFor(); await wait(400)
     const frame = async (root) => { const [b, t, g] = [await root.locator('[data-ask-box]').boundingBox(), await root.locator('[data-ask-box] textarea').boundingBox(), await root.locator('[data-ask-box] button[type=submit]').boundingBox()]; return { bottom: b.y + b.height, height: b.height, inset: t.x - b.x, button: [g.width, g.height, b.x + b.width - g.x - g.width] } }
@@ -148,7 +148,7 @@ try {
     await note.locator('textarea').fill('我写了什么'); await page.keyboard.press('Enter')
     await note.getByRole('button', { name: '停止' }).waitFor(); assert.equal(await note.locator('textarea').count(), 1, '忙的时候框还在'); await shot('note-busy')
     await note.getByRole('status').getByText('你写了一段开头').waitFor(); await shot('note-said')
-    await page.getByRole('button', { name: '笔记', exact: true }).click(); await note.waitFor({ state: 'detached' })
+    await panel.getByRole('tab', { name: '研究' }).click(); await note.waitFor({ state: 'hidden' })
     script = [{ slow: 60, ...call('write_notes', { text: '后台写的一段。' }), content: '先想一想，再动笔写。' }, { content: '写好了。' }]
     await say('记一笔'); await panel.getByRole('tab', { name: '修改' }).click()
     await page.getByText('AI 写进笔记', { exact: true }).waitFor()

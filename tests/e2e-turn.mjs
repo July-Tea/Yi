@@ -45,7 +45,7 @@ const draft = () => readFileSync(join(folder, 'in.md'), 'utf8')
 const until = async (what, test) => { for (let i = 0; i < 100; i++) { if (await test()) return; await wait(50) } throw new Error('等不到：' + what + '\n' + notes()) }
 const shot = (name) => page.screenshot({ path: join(shots, `turn-${name}.png`) })
 const panel = page.locator('aside[aria-label="右侧面板"]')
-const say = async (text) => { await panel.locator('textarea').fill(text); await page.keyboard.press('Enter') }
+const say = async (text) => { await panel.locator('textarea:visible').fill(text); await page.keyboard.press('Enter') }
 const idle = () => panel.getByRole('button', { name: '发送' }).waitFor()
 
 try {
@@ -96,7 +96,7 @@ try {
   // 点文字去笔记里看
   await sheet.locator('[data-change="words"]').click(); await page.locator('[data-note-page] .yi-note-flash').first().waitFor(); await wait(300); await shot('see')
   await page.emulateMedia({ colorScheme: 'dark' }); await wait(500); await shot('dark'); await page.emulateMedia({ colorScheme: 'light' })
-  await page.getByRole('button', { name: '笔记', exact: true }).click(); await page.locator('[data-note-page]').waitFor({ state: 'detached' })
+  await panel.getByRole('tab', { name: '研究' }).click(); await page.locator('[data-note-page]').waitFor({ state: 'hidden' })
 
   // ── 全部撤销、恢复 ──
   await sheet.getByRole('button', { name: '全部撤销' }).click(); await panel.getByText('已从笔记撤销').waitFor()

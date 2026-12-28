@@ -46,7 +46,7 @@ let now = START
 const edit = async (what, from, to) => { assert(now.includes(from), what); now = now.replace(from, () => to); await same(what, now) }
 try {
   await page.locator('[data-doc="doc1"] button').first().click()
-  await page.getByRole('button', { name: '笔记', exact: true }).click()
+  await page.keyboard.press('Meta+Shift+KeyN')
   await block.first().waitFor(); await wait(600)
   await page.evaluate(() => { navigator.clipboard.writeText = async (t) => { window.copied = t } })
 
@@ -58,7 +58,8 @@ try {
   assert.equal(await notes.locator('.katex-display').count(), 1, '里面像列表、有空行的公式也是一整个')
   assert.equal(await notes.locator('.yi-columns img').count(), 2, '并排的图')
   assert(!(await notes.locator('.cm-content').innerText()).includes('<!--'), '注释不露出来')
-  assert.deepEqual(await notes.getByRole('button').evaluateAll((l) => l.map((b) => b.getAttribute('aria-label') ?? b.textContent)), ['历史版本', '导出笔记', '铺满', '笔记目录', '打开目录', '发给 AI'])
+  assert.deepEqual(await notes.getByRole('button').evaluateAll((l) => l.map((b) => b.getAttribute('aria-label') ?? b.textContent)), ['打开目录', '发给 AI'])
+  for (const name of ['历史版本', '导出笔记', '铺满', '笔记目录']) assert.equal(await page.getByRole('button', { name, exact: true }).count(), 1, '页签那一排有' + name)
   await shot('shown')
 
   // ── 表格：点哪格改哪格 ──
@@ -141,7 +142,7 @@ try {
     for (const type of ['dragenter', 'dragover', 'drop']) el.dispatchEvent(new DragEvent(type, { dataTransfer: d, bubbles: true, cancelable: true, clientX: r.left + 20, clientY: r.top + 8 }))
   }, [selector, PNG])
   await drop('[data-note-page] .yi-note-h2'); await until('拖到标题上', () => read().startsWith('## 图\n\n![](assets/note-3.png)\n'))
-  await drop('[data-note-page] h2'); await until('拖到空白处', () => read().trimEnd().endsWith('![](assets/note-4.png)'))
+  await drop('[data-note-page]'); await until('拖到空白处', () => read().trimEnd().endsWith('![](assets/note-4.png)'))
   await wait(300); await shot('inserted')
   assert.deepEqual((await page.locator('[data-sonner-toast]').allInnerTexts()).map((t) => t.split('\n')[0]), ['这张图片没放进来'])
 
@@ -157,19 +158,19 @@ try {
 
   // ── 复制和导出在同一个按钮里 ──
   assert.equal(await notes.getByRole('button', { name: '复制笔记' }).count(), 0)
-  await notes.getByRole('button', { name: '导出笔记' }).click(); await wait(200); await shot('export'); await page.getByRole('menuitem', { name: '复制 Markdown' }).click()
+  await page.getByRole('button', { name: '导出笔记', exact: true }).click(); await wait(200); await shot('export'); await page.getByRole('menuitem', { name: '复制 Markdown' }).click()
   await until('复制带完整路径', async () => (await page.evaluate(() => window.copied ?? '')).includes(folder + '/assets/note-1.png'))
   await page.getByRole('menu').waitFor({ state: 'detached' })
   const to = join(data, 'out.md')
   await app.evaluate(({ dialog }, to) => { dialog.showSaveDialog = async () => ({ canceled: false, filePath: to }) }, to)
-  await notes.getByRole('button', { name: '导出笔记' }).click(); await page.getByRole('menuitem', { name: '导出 Markdown…' }).click()
+  await page.getByRole('button', { name: '导出笔记', exact: true }).click(); await page.getByRole('menuitem', { name: '导出 Markdown…' }).click()
   await until('写出文件和图片', () => existsSync(to) && existsSync(join(data, 'out.assets', 'note-1.png')) && existsSync(join(data, 'out.assets', 'a.svg')))
   assert(readFileSync(to, 'utf8').includes('![](out.assets/note-1.png)'))
   // ── 空笔记：有批注也没有别的按钮；空白处右键能插入 ──
   await page.locator('[data-doc="doc2"] button').first().click(); await until('空笔记', async () => (await notes.locator('.cm-content').innerText()).trim() === '开始写'); await wait(300)
-  assert.deepEqual(await notes.getByRole('button').evaluateAll((l) => l.map((b) => b.getAttribute('aria-label') ?? b.textContent)), ['铺满', '发给 AI']); await shot('empty')
+  assert.deepEqual(await notes.getByRole('button').evaluateAll((l) => l.map((b) => b.getAttribute('aria-label') ?? b.textContent)), ['发给 AI']); assert.equal(await page.getByRole('button', { name: '铺满', exact: true }).count(), 1); await shot('empty')
   const blank = await notes.locator('[data-note-sheet]').boundingBox()
-  await page.mouse.click(blank.x + 80, blank.y + blank.height - 60, { button: 'right' }); await page.getByRole('menuitem', { name: '插入表格' }).click(); await cell.waitFor(); await page.keyboard.type('空')
+  await page.mouse.click(blank.x + 80, blank.y + 200, { button: 'right' }); await page.getByRole('menuitem', { name: '插入表格' }).click(); await cell.waitFor(); await page.keyboard.type('空')
   await until('插进空笔记', () => existsSync(join(data, 'lib', 'doc2', 'yi-notes.md')) && readFileSync(join(data, 'lib', 'doc2', 'yi-notes.md'), 'utf8').startsWith('| 空 |'))
   assert(!/后话|frac/.test(readFileSync(join(data, 'logs', 'main.log'), 'utf8')), '笔记内容不进日志')
   assert.deepEqual(errors, [])

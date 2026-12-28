@@ -1,5 +1,6 @@
-/** 笔记页：和论文并排的一篇文档。你直接写，AI 也直接写在同一页上；底下一行说要它做什么。 */
+/** 笔记页（右侧栏的一页）：和论文并排的一篇文档。你直接写，AI 也直接写在同一页上；底下一行说要它做什么。 */
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 import { History, Maximize2, Minimize2, X } from 'lucide-react'
 import { toast } from 'sonner'
 import { redo, undo } from '@codemirror/commands'
@@ -37,11 +38,12 @@ const REWORK = [
 
 export interface NotePageProps {
   docId: string
-  title: string
   file: string
   text: string | null
   /** 旁边的论文正显示译文时才有 */
   translated?: string
+  /** 页签那一排右端：历史、导出、铺满放在那里；没在眼前时为 null */
+  actions: HTMLElement | null
   /** 铺满整个阅读区 */
   full: boolean
   onFull(full: boolean): void
@@ -51,7 +53,7 @@ export interface NotePageProps {
   onTrouble(): void
 }
 
-export function NotePage({ docId, title, file, text, translated, full, onFull, onLink, onTrouble }: NotePageProps) {
+export function NotePage({ docId, file, text, translated, actions, full, onFull, onLink, onTrouble }: NotePageProps) {
   const note = useNote(docId)
   const chat = useChatState(docId, 'ask')
   const [wish, setWish] = useState('')
@@ -142,17 +144,15 @@ export function NotePage({ docId, title, file, text, translated, full, onFull, o
         const v = view.current
         if (v) { v.dispatch({ selection: { anchor: v.state.doc.length } }); void insertImages(v, docId, imagesIn(e.dataTransfer)); void insertWidgets(v, docId, widgetsIn(e.dataTransfer)) }
       }}
-      className="yi-paper bg-background relative flex h-full w-full min-w-0 flex-col">
-      <div className="flex h-10 shrink-0 items-center gap-0.5 border-b pr-2 pl-4 select-none">
-        <h2 className="text-sm font-medium">笔记</h2>
-        <span className="flex-1" />
+      className="yi-paper bg-background relative flex min-h-0 w-full min-w-0 flex-1 flex-col">
+      {actions && createPortal(<>
         {!empty && <>
           <Button size="icon" variant="ghost" className="size-7" aria-label="历史版本" onClick={() => { flushNotes(docId); setPicked(null); setPast(true) }}><History className="size-3.5" /></Button>
           <NoteExportMenu onCopy={() => void copyText(docId, cleanNotes(note.text)).then(() => toast.success('已复制笔记'), () => toast.error('复制失败'))} onSave={() => void exportNote(docId, cleanNotes(note.text))} />
         </>}
         <Button size="icon" variant="ghost" className="size-7" aria-label={full ? '和论文并排' : '铺满'} aria-pressed={full} onClick={() => onFull(!full)}>{full ? <Minimize2 className="size-3.5" /> : <Maximize2 className="size-3.5" />}</Button>
         {titled && <OutlineButton label="笔记目录" toc={toc} />}
-      </div>
+      </>, actions)}
 
       {past && <NoteHistory docId={docId} now={note.text} onClose={() => setPast(false)} />}
       <div ref={body} className="relative flex min-h-0 flex-1 overflow-clip">

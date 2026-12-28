@@ -58,7 +58,7 @@ const inside = () => notes.frameLocator('.yi-widget iframe').first()
 const ask = async (text) => { await notes.getByLabel('让 AI 改笔记').fill(text); await page.keyboard.press('Enter') }
 try {
   await page.locator('[data-doc="doc1"] button').first().click()
-  await page.getByRole('button', { name: '笔记', exact: true }).click()
+  await page.keyboard.press('Meta+Shift+KeyN')
   await notes.locator('.yi-table').waitFor(); await wait(400)
   // ── AI 做一个 ──
   script = [call('make_widget', { title: '增长率', html: HTML, after: '甲段' }), { content: '做好了。' }]
@@ -80,7 +80,7 @@ try {
   await page.evaluate(() => document.documentElement.classList.add('dark')); await wait(300); await shot('dark')
   assert.equal(await inside().locator('html').evaluate((el) => el.style.colorScheme), 'dark')
   await page.evaluate(() => document.documentElement.classList.remove('dark'))
-  await page.getByRole('button', { name: '笔记', exact: true }).click(); await box.waitFor({ state: 'detached' }).catch(() => {}); if (!(await box.count())) await page.getByRole('button', { name: '笔记', exact: true }).click()
+  await page.keyboard.press('Meta+Shift+KeyN'); await box.waitFor({ state: 'detached' }).catch(() => {}); if (!(await box.count())) await page.keyboard.press('Meta+Shift+KeyN')
   await box.waitFor(); await until('重开还是那个值', async () => (await inside().locator('#o').textContent()) === '0.6')
   await wait(600) // 等它滑到位
   // ── AI 改：另存一份，撤销回到原来那个 ──

@@ -118,14 +118,14 @@ await pin.click() // 还原
 await page.click('role=tab[name="编辑"]')
 await page.screenshot({ path: join(data, 'chat-empty.png') })
 
-const resizeHandle = page.getByRole('separator', { name: '调整 Agent 侧栏宽度' })
+const resizeHandle = page.getByRole('separator', { name: '调整右侧栏宽度' })
 const originalWidth = (await panel().boundingBox()).width
 const handleBox = await resizeHandle.boundingBox()
 await page.mouse.move(handleBox.x + handleBox.width / 2, handleBox.y + 100)
 await page.mouse.down()
 await page.mouse.move(handleBox.x - 64, handleBox.y + 100, { steps: 8 })
 await page.mouse.up()
-await page.waitForFunction((width) => Number(localStorage.getItem('yi.chat.width')) > width + 40, originalWidth)
+await page.waitForFunction((width) => Number(localStorage.getItem('yi.dock.width')) > width + 40, originalWidth)
 const resizedWidth = (await panel().boundingBox()).width
 assert.ok(resizedWidth > originalWidth + 40, '拖动分隔线会加宽 Agent 侧栏')
 const chatToggle = page.getByRole('button', { name: '右侧面板' })

@@ -9,6 +9,8 @@ import { anchorOf, COLORS, type Mark, type MarkColor, haystack } from '@shared/m
 import { Button } from '@/components/ui/button'
 import { ColorDots, Composer, Glance, NoColor, Thread } from '@/components/thread'
 import { scrollToRange } from '@/components/find-bar'
+import { flash } from '@/lib/flash'
+import { PIECE } from '@/lib/place'
 import { useCommentMargin } from '@/hooks/use-comment-margin'
 import { domText, fromRange, toRange, type DomText } from '@/lib/dom-text'
 import { askReply, changeMark, lastColor, newComment, newMark, rememberColor, clearColor, located, removeMark, setLost, useMarks, type Draft } from '@/lib/marks'
@@ -25,7 +27,7 @@ import { toast } from 'sonner'
 import { cn } from '@/lib/utils'
 
 /** 去哪一处：某条批注，或一句原话（对话、笔记里的出处）。 */
-export type MarkTarget = { mark: string; /** 只标出位置，不展开评论 */ quiet?: boolean } | { quote: string }
+export type MarkTarget = { mark: string; /** 只标出位置，不展开评论 */ quiet?: boolean } | /** at 是这一处在眼前稿子里的第几个字，quote 为空就标整段 */ { quote: string | null; at: number }
 type Anchor = Pick<Mark, 'side' | 'quote' | 'prefix' | 'suffix' | 'pos'>
 export interface MarkActions { highlight(color?: MarkColor): boolean; comment(): boolean; note(): boolean; ask(): boolean; at(x: number, y: number): Mark | null; open(id: string): void }
 
@@ -41,7 +43,7 @@ export function MarkLayer({ docId, scroller, content, side, draftNow, beside, zo
   docId: string
   scroller: RefObject<HTMLElement | null>
   /** 正文换了内容时会变的东西：据此重新找位置 */
-  content: unknown
+  content: string
   side: Mark['side']
   /** 稿子全文，请 AI 回复时交给它看 */
   /** 请 AI 回复评论时给它看的稿子 */
@@ -235,7 +237,7 @@ export function MarkLayer({ docId, scroller, content, side, draftNow, beside, zo
     if (!target) return
     if ('mark' in target && !all.length) return // 还没读回来
     onReached()
-    const range = 'mark' in target ? ranges.current.get(target.mark) : (() => { const p = page(); const hit = p && findQuote(haystack(p.dom.text), target.quote); return hit ? toRange(p.dom, hit.start, hit.end) : null })()
+    const range = 'mark' in target ? ranges.current.get(target.mark) : spotOf(target)
     if (!range) { onMissing(); return }
     setPicked(null)
     close()
@@ -248,6 +250,19 @@ export function MarkLayer({ docId, scroller, content, side, draftNow, beside, zo
     window.clearTimeout(glow.current)
     glow.current = window.setTimeout(() => { if (CSS.highlights.get('yi-mark-now') === h) CSS.highlights.delete('yi-mark-now'); glowing.current = undefined }, 2400)
   }, [target, placed])
+
+  /** 原话在正文里的哪几个字。公式、表格里对不上的，连同整段一起标；图这类没字可标的让整段亮一下 */
+  function spotOf({ quote, at }: { quote: string | null; at: number }): Range | null {
+    const line = content.slice(0, at).split('\n').length
+    const block = [...(scroller.current?.querySelectorAll<HTMLElement>(PIECE) ?? [])].filter((el) => Number(el.getAttribute('data-line')) <= line).at(-1)
+    const within = (dom: DomText) => { const hit = quote ? findQuote(haystack(dom.text), quote) : null; return hit ? toRange(dom, hit.start, hit.end) : null }
+    const exact = (block && within(domText(block))) ?? (() => { const p = page(); return p ? within(p.dom) : null })()
+    if (exact || !block) return exact
+    flash(block)
+    const whole = document.createRange()
+    whole.selectNodeContents(block)
+    return whole
+  }
 
   /** 现在选中的文字 */
   const grab = useCallback(() => {

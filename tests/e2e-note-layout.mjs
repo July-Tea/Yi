@@ -46,7 +46,7 @@ try {
   // ── 预览里文字脚注 ──
   await page.locator('.reading', { hasText: 'A claim.' }).first().waitFor(); await wait(300)
   assert((await page.locator('.reading sup').allTextContents()).join().includes('test1'), '预览里显示文字编号'); await shot('preview-footnote')
-  await page.getByRole('button', { name: '笔记', exact: true }).click()
+  await page.keyboard.press('Meta+Shift+KeyN')
   await notes.locator('.yi-table').waitFor(); await wait(500)
   // ── 笔记里脚注：正文是角标，点了互跳 ──
   const refs = notes.locator('.yi-note-fn')
@@ -54,7 +54,7 @@ try {
   await refs.first().click(); await wait(500)
   assert(await notes.locator('[data-flash]').count(), '跳到注释时亮一下'); assert.equal(read(), START)
   // ── 目录跳转 ──
-  await notes.getByRole('button', { name: '笔记目录' }).click(); await wait(400)
+  await page.getByRole('button', { name: '笔记目录', exact: true }).click(); await wait(400)
   const toc = notes.locator('[data-toc] [data-toc-item]')
   await toc.nth(2).click(); await wait(250)
   assert((await notes.locator('.cm-line[data-flash]').allTextContents()).join().includes('二'), '跳到的标题亮一下'); await shot('jump')

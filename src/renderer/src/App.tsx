@@ -3,7 +3,7 @@ import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useSta
 import { flushSync } from 'react-dom'
 import { AnimatePresence, motion } from 'motion/react'
 import { useDropzone } from 'react-dropzone'
-import { FileDown, FileUp, KeyRound, NotebookPen, PanelRight } from 'lucide-react'
+import { FileDown, FileUp, KeyRound, PanelRight } from 'lucide-react'
 import { usePanelRef } from 'react-resizable-panels'
 import { toast } from 'sonner'
 import { agentReady, leftOf, whenOf } from '@/lib/claude'
@@ -19,7 +19,8 @@ import { Button } from '@/components/ui/button'
 import { isSliding, SLID, useSlide } from '@/lib/slide'
 import { CoverConfirm, confirmCover } from '@/components/cover-confirm'
 import { coveredByTranslation } from '@shared/covered'
-import { bindNotes } from '@/lib/note-page'
+import { bindDock, dockWasOpen, isShown, showTab, useDock } from '@/lib/panel'
+import { sideBySide } from '@shared/dock'
 import { reorder } from '@shared/tree'
 import { onManagePrompts } from '@/lib/prompts'
 import { cn } from '@/lib/utils'
@@ -36,13 +37,16 @@ const SettingsDialog = lazy(() => import('@/components/settings-dialog').then((m
 const SIDEBAR_MAX = 420
 const SIDEBAR_KEY = 'yi.sidebar.width'
 const savedWidth = () => Math.min(SIDEBAR_MAX, Math.max(FLOOR.side, Number(localStorage.getItem(SIDEBAR_KEY)) || 280))
-const CHAT_WIDTH_KEY = 'yi.chat.width'
-const CHAT_MAX = 720
-const savedChatWidth = () => Math.min(CHAT_MAX, Math.max(FLOOR.chat, Number(localStorage.getItem(CHAT_WIDTH_KEY)) || 352))
-
-const NOTE_WIDTH_KEY = 'yi.note.width'
-const NOTE_MAX = 960
-const savedNoteWidth = () => Math.min(NOTE_MAX, Math.max(FLOOR.note, Number(localStorage.getItem(NOTE_WIDTH_KEY)) || 460))
+// 右侧栏左右分屏时是两栏的宽度，另记一份
+const DOCK_KEY = 'yi.dock.width'
+const SPLIT_KEY = 'yi.dock.split'
+const DOCK_MAX = 1200
+const dockLeast = (split: boolean) => (split ? FLOOR.dock * 2 : FLOOR.dock)
+const savedDockWidth = (split: boolean) => {
+  const one = Number(localStorage.getItem(DOCK_KEY) ?? localStorage.getItem('yi.note.width') ?? localStorage.getItem('yi.chat.width')) || 400
+  const want = split ? Number(localStorage.getItem(SPLIT_KEY)) || Math.max(one, 640) : one
+  return Math.min(DOCK_MAX, Math.max(dockLeast(split), want))
+}
 
 const SIDEBAR_OPEN_KEY = 'yi.sidebar.open'
 
@@ -68,82 +72,51 @@ export default function App() {
   const [configured, setConfigured] = useState(true)
   const active = docs.find((d) => d.id === activeId) ?? null
   const viewing = !!active && active.stage !== 'scribe' && active.stage !== 'converting' && active.stage !== 'queued' && active.stage !== 'failed' && active.files.length > 0
-  // 右侧面板（研究、修改、批注、笔记）：按钮在顶部栏右上角，面板是顶部栏下面独立的一整列，不和阅读区里的大纲等挤在一起
-  const [chat, setChat] = useState(() => localStorage.getItem('yi.chat') === 'true')
-  useEffect(() => localStorage.setItem('yi.chat', String(chat)), [chat])
-  const [chatSlot, setChatSlot] = useState<HTMLElement | null>(null)
-  const chatPanel = usePanelRef()
-  // 这一栏一直在，收起时宽 0；里面的对话滑出去以后才卸载
-  const [chatMounted, setChatMounted] = useState(chat)
+  // 右侧栏（笔记、研究、修改、批注）：按钮在顶部栏右上角。内容放在贴着右边的一层里，下面的面板只负责给它占地方；
+  // 点了「铺满」时，这一层盖住论文，论文不用跟着重排
+  const [dock, setDock] = useState(dockWasOpen)
+  const [dockMounted, setDockMounted] = useState(dock)
+  const [dockSlot, setDockSlot] = useState<HTMLElement | null>(null)
+  const [wide, setWide] = useState(false)
+  const split = sideBySide(useDock())
+  const dockPanel = usePanelRef()
   const docBox = useRef<HTMLDivElement>(null)
-  const chatWidth = useRef(0)
-  const chatOpening = useRef(false)
-  const noteOpening = useRef(false)
+  const pageBox = useRef<HTMLDivElement>(null)
+  const dockWidth = useRef(savedDockWidth(split))
+  const dockOpening = useRef(false)
   const sideOpening = useRef(false)
   /** 眼下各栏该多宽：按用户自己拖的宽度，放不下就一起变窄。next 是正要开合的那一栏 */
   const planned = (next: Partial<Record<keyof Columns, boolean>> = {}): Columns => {
-    const on = { side: next.side ?? sidebarOpen, chat: viewing && (next.chat ?? chat), note: viewing && !wideNote && (next.note ?? note) }
-    return share(window.innerWidth - 3, { // 三条分隔线
-      side: on.side ? savedWidth() : 0, chat: on.chat ? savedChatWidth() : 0, note: on.note ? savedNoteWidth() : 0 })
+    const on = { side: next.side ?? sidebarOpen, dock: viewing && !wide && (next.dock ?? dock) }
+    return share(window.innerWidth - 2, { side: on.side ? savedWidth() : 0, dock: on.dock ? savedDockWidth(split) : 0 }, dockLeast(split)) // 两条分隔线
   }
-  const widths = (): Columns => ({ side: sidebarPanel.current?.getSize().inPixels ?? 0, chat: chatPanel.current?.getSize().inPixels ?? 0, note: notePanel.current?.getSize().inPixels ?? 0 })
-  const sized = { side: (w: number) => sidebarPanel.current?.resize(w), chat: (w: number) => chatPanel.current?.resize(w), note: (w: number) => { notePanel.current?.resize(w); noteSlot?.style.setProperty('--note', `${w}px`) } }
-  /** 一栏滑动时，别的栏跟着让出或收回地方 */
+  const widths = (): Columns => ({ side: sidebarPanel.current?.getSize().inPixels ?? 0, dock: dockPanel.current?.getSize().inPixels ?? 0 })
+  const sized = { side: (w: number) => sidebarPanel.current?.resize(w), dock: (w: number) => { dockPanel.current?.resize(w); dockSlot?.style.setProperty('--dock', `${w}px`) } }
+  /** 一栏滑动时，另一栏跟着让出或收回地方 */
   const others = useRef<{ from: Columns; to: Columns }>(null)
   const yieldTo = (p: number, me: keyof Columns, open: boolean) => {
     if (!others.current) return
     const { from, to } = others.current
     const k = open ? p : 1 - p
-    for (const c of ['side', 'chat', 'note'] as const) if (c !== me && from[c] && to[c] && Math.abs(from[c] - to[c]) >= 1) sized[c](from[c] + (to[c] - from[c]) * k)
+    for (const c of ['side', 'dock'] as const) if (c !== me && from[c] && to[c] && Math.abs(from[c] - to[c]) >= 1) sized[c](from[c] + (to[c] - from[c]) * k)
   }
-  const slideChat = useSlide('agent', chat, {
-    read: (open) => { others.current = { from: widths(), to: planned({ chat: open }) }; chatWidth.current = open ? others.current.to.chat : others.current.from.chat; chatOpening.current = open },
+  const showDock = useSlide('dock', dock, {
+    read: (open) => { others.current = { from: widths(), to: planned({ dock: open }) }; dockOpening.current = open; if (!wide) { dockWidth.current = (open ? others.current.to.dock : others.current.from.dock) || dockWidth.current; dockSlot?.style.setProperty('--dock', `${dockWidth.current}px`) } },
     begin: (open) => {
-      flushSync(() => { setChat(open); if (open) setChatMounted(true) })
-      flushSync(() => chatPanel.current?.collapse())
+      flushSync(() => { setDock(open); if (open) setDockMounted(true) })
+      flushSync(() => dockPanel.current?.collapse())
     },
     frame: (p) => {
-      const w = chatWidth.current
-      yieldTo(p, 'chat', chatOpening.current)
-      if (docBox.current) docBox.current.style.marginRight = `${p * w}px`
-      if (chatSlot) Object.assign(chatSlot.style, { width: `${w}px`, marginLeft: `${-p * w}px` })
+      yieldTo(p, 'dock', dockOpening.current)
+      if (pageBox.current && !wide) pageBox.current.style.marginRight = `${p * dockWidth.current}px`
+      if (dockSlot) dockSlot.style.transform = `translateX(${(1 - p) * 100}%)`
     },
     end: (open) => {
-      flushSync(() => { if (open) chatPanel.current?.resize(chatWidth.current); else setChatMounted(false) })
-      if (docBox.current) docBox.current.style.marginRight = ''
-      if (chatSlot) chatSlot.style.width = chatSlot.style.marginLeft = ''
-    }
-  })
-  // 笔记：和论文并排的一页。内容放在贴着右边的一层里，下面的面板只负责给它占地方；
-  // 点了「铺满」时，这一层盖住论文，论文不用跟着重排
-  const [note, setNote] = useState(() => localStorage.getItem('yi.note') === 'true')
-  useEffect(() => localStorage.setItem('yi.note', String(note)), [note])
-  const [noteMounted, setNoteMounted] = useState(note)
-  const [noteSlot, setNoteSlot] = useState<HTMLElement | null>(null)
-  const [wideNote, setWideNote] = useState(false)
-  const noteFull = wideNote
-  const notePanel = usePanelRef()
-  const pageBox = useRef<HTMLDivElement>(null)
-  const noteWidth = useRef(savedNoteWidth())
-  const slideNote = useSlide('note', note, {
-    read: (open) => { others.current = { from: widths(), to: planned({ note: open }) }; noteOpening.current = open; if (!wideNote) { noteWidth.current = (open ? others.current.to.note : others.current.from.note) || noteWidth.current; noteSlot?.style.setProperty('--note', `${noteWidth.current}px`) } },
-    begin: (open) => {
-      flushSync(() => { setNote(open); if (open) setNoteMounted(true) })
-      flushSync(() => notePanel.current?.collapse())
-    },
-    frame: (p) => {
-      yieldTo(p, 'note', noteOpening.current)
-      if (pageBox.current && !noteFull) pageBox.current.style.marginRight = `${p * noteWidth.current}px`
-      if (noteSlot) noteSlot.style.transform = `translateX(${(1 - p) * 100}%)`
-    },
-    end: (open) => {
-      flushSync(() => { if (open && !noteFull) notePanel.current?.resize(noteWidth.current); else if (!open) { setNoteMounted(false); setWideNote(false) } })
+      flushSync(() => { if (open && !wide) dockPanel.current?.resize(dockWidth.current); else if (!open) { setDockMounted(false); setWide(false) } })
       if (pageBox.current) pageBox.current.style.marginRight = ''
-      if (noteSlot) noteSlot.style.transform = ''
+      if (dockSlot) dockSlot.style.transform = ''
     }
   })
-  const showChat = slideChat
-  const showNote = slideNote
   const [sidebarOpen, setSidebarOpen] = useState(() => localStorage.getItem(SIDEBAR_OPEN_KEY) !== 'false')
   useEffect(() => localStorage.setItem(SIDEBAR_OPEN_KEY, String(sidebarOpen)), [sidebarOpen])
   const [sidebarStart] = useState(() => (sidebarOpen ? savedWidth() : 0))
@@ -290,24 +263,24 @@ export default function App() {
     if (id) { await refresh(); setActiveId(id) }
   }
 
-  // 铺满 ⇄ 并排：盖着的时候才动下面的论文，看不到它重排
+  // 铺满 ⇄ 并排、分屏 ⇄ 合并：盖着的时候才动下面的论文，看不到它重排
   useLayoutEffect(() => {
-    if (!noteSlot || !viewing || !note) return
-    noteSlot.dataset.easing = ''
-    if (!noteFull && !isSliding()) { const w = planned().note; noteWidth.current = w; sized.note(w) }
+    if (!dockSlot || !viewing || !dock) return
+    dockSlot.dataset.easing = ''
+    if (!wide && !isSliding()) { const w = planned().dock; dockWidth.current = w; sized.dock(w) }
     // 面板刚换了限制时，这一下偶尔不作数：下一帧、滑完各看一眼，没让出地方就再来一次
-    const check = () => { if (!noteFull && !isSliding() && !widths().note) sized.note(noteWidth.current) }
+    const check = () => { if (!wide && !isSliding() && Math.abs(widths().dock - dockWidth.current) >= 1) sized.dock(dockWidth.current) }
     const raf = requestAnimationFrame(check)
-    const timer = window.setTimeout(() => { delete noteSlot.dataset.easing; if (noteFull) notePanel.current?.collapse(); else check() }, 280)
-    return () => { cancelAnimationFrame(raf); window.clearTimeout(timer); delete noteSlot.dataset.easing }
-  }, [noteFull, note, noteSlot, viewing])
+    const timer = window.setTimeout(() => { delete dockSlot.dataset.easing; if (wide) dockPanel.current?.collapse(); else check() }, 280)
+    return () => { cancelAnimationFrame(raf); window.clearTimeout(timer); delete dockSlot.dataset.easing }
+  }, [wide, dock, dockSlot, viewing, split])
   // 窗口变窄变宽、哪一栏开合之后：重新分一次。拖分隔条时不管，以手上的为准
   const fit = useRef(() => {})
   fit.current = () => {
     if (isSliding()) return
     const [now, to] = [widths(), planned()]
-    for (const c of ['side', 'chat', 'note'] as const) if (now[c] && to[c] && Math.abs(now[c] - to[c]) >= 1) sized[c](to[c])
-    if (to.note) noteWidth.current = to.note
+    for (const c of ['side', 'dock'] as const) if (now[c] && to[c] && Math.abs(now[c] - to[c]) >= 1) sized[c](to[c])
+    if (to.dock) dockWidth.current = to.dock
   }
   useEffect(() => {
     let raf = 0
@@ -318,21 +291,37 @@ export default function App() {
     return () => { cancelAnimationFrame(raf); window.removeEventListener('resize', later); window.removeEventListener(SLID, later) }
   }, [viewing])
   /** 开着的栏各自最少要多宽，分隔条拖到这里为止 */
-  const docLeast = FLOOR.doc + (note && !noteFull && viewing ? FLOOR.note : 0)
-  const noteKey = useRef(showNote)
-  noteKey.current = showNote
-  useLayoutEffect(() => bindNotes(note && viewing, (open) => noteKey.current(open)), [note, viewing])
-  // ⌘⇧N 开合笔记
+  const docLeast = FLOOR.doc + (dock && !wide && viewing ? dockLeast(split) : 0)
+  const dockKey = useRef(showDock)
+  dockKey.current = showDock
+  useLayoutEffect(() => bindDock(dock && viewing, (open) => dockKey.current(open)), [dock, viewing])
+  // ⌘⇧N：打开笔记；眼前已经是笔记就收起右侧栏
   useEffect(() => {
     if (!viewing) return
     const key = (e: KeyboardEvent) => {
       if (!(e.metaKey || e.ctrlKey) || !e.shiftKey || e.altKey || e.code !== 'KeyN' || document.querySelector('[role="dialog"][aria-modal="true"], [role="alertdialog"]')) return
       e.preventDefault()
-      noteKey.current(!note)
+      if (isShown('note')) dockKey.current(false)
+      else showTab('note')
     }
     window.addEventListener('keydown', key, true)
     return () => window.removeEventListener('keydown', key, true)
-  }, [viewing, note])
+  }, [viewing])
+
+  // ⌘[ 开合侧边栏，⌘] 开合右侧面板。在捕获阶段接：笔记编辑器里这两个键本来是缩进
+  const toggles = useRef({ left: () => {}, right: () => {} })
+  toggles.current = { left: () => showSidebar(!sidebarOpen), right: () => { if (viewing) showDock(!dock) } }
+  useEffect(() => {
+    const key = (e: KeyboardEvent) => {
+      const side = e.code === 'BracketLeft' ? 'left' : e.code === 'BracketRight' ? 'right' : null
+      if (!side || !(e.metaKey || e.ctrlKey) || e.shiftKey || e.altKey || document.querySelector('[role="dialog"][aria-modal="true"], [role="alertdialog"]')) return
+      e.preventDefault()
+      e.stopPropagation()
+      if (!e.repeat) toggles.current[side]()
+    }
+    window.addEventListener('keydown', key, true)
+    return () => window.removeEventListener('keydown', key, true)
+  }, [])
 
   const { getRootProps, isDragActive, rootRef: mainBox } = useDropzone({
     accept: { 'application/pdf': ['.pdf'] }, noClick: true, noKeyboard: true, multiple: true,
@@ -357,38 +346,28 @@ export default function App() {
       </div>
       </ResizablePanel>
       <ResizableHandle id="sidebar-resize" aria-label="调整侧边栏宽度" className={cn(!sidebarOpen && 'bg-transparent')} />
-      <ResizablePanel id="main" minSize={Math.max(480, docLeast + (chat && viewing ? FLOOR.chat : 0))}>
+      <ResizablePanel id="main" minSize={Math.max(480, docLeast)}>
       <div {...getRootProps()} data-main="" className="bg-background relative flex h-full min-w-0 flex-col overflow-hidden">
         <header ref={header} className={cn('flex h-11 shrink-0 items-center gap-2 border-b px-3 select-none [-webkit-app-region:drag]', !sidebarOpen && 'pl-20')}>
           <div ref={headerToggle} data-header-toggle="" inert={sidebarOpen} className={cn('shrink-0', sidebarOpen && 'hidden')}><SidebarToggle /></div>
           <h1 className="truncate text-sm font-medium">{active?.title ?? 'Yi'}</h1>
           {viewing && (
-            <Button size="icon" variant="ghost" className={cn('ml-auto size-8 [-webkit-app-region:no-drag]', note && 'bg-accent')} aria-label="笔记" aria-pressed={note} onClick={() => showNote(!note)}><NotebookPen /></Button>
-          )}
-          {viewing && (
-            <Button size="icon" variant="ghost" className={cn('-ml-1 size-8 [-webkit-app-region:no-drag]', chat && 'bg-accent')} aria-label="右侧面板" aria-pressed={chat} onClick={() => showChat(!chat)}>
+            <Button size="icon" variant="ghost" className={cn('ml-auto size-8 [-webkit-app-region:no-drag]', dock && 'bg-accent')} aria-label="右侧面板" aria-pressed={dock} onClick={() => showDock(!dock)}>
               <PanelRight />
             </Button>
           )}
         </header>
         <div className="flex min-h-0 flex-1">
-        <ResizablePanelGroup orientation="horizontal" onLayoutChanged={(_layout, { isUserInteraction }) => {
-          if (!isUserInteraction || !chatPanel.current) return
-          const width = Math.round(chatPanel.current.getSize().inPixels)
-          if (width) localStorage.setItem(CHAT_WIDTH_KEY, String(width))
-          else { setChat(false); setChatMounted(false) } // 一直拖到右边：收起
-        }}>
-        <ResizablePanel id="document" minSize={docLeast} className="min-h-0 min-w-0">
           {/* 不等旧页淡出：点击即换，新页淡入 */}
-          <div ref={docBox} className="relative h-full overflow-clip">
+          <div ref={docBox} className="relative h-full min-w-0 flex-1 overflow-clip">
           <ResizablePanelGroup orientation="horizontal" onLayoutChanged={(_layout, { isUserInteraction }) => {
-            if (!isUserInteraction || !notePanel.current) return
-            const width = Math.round(notePanel.current.getSize().inPixels)
-            if (width) { noteWidth.current = width; localStorage.setItem(NOTE_WIDTH_KEY, String(width)) }
-            else { setNote(false); setNoteMounted(false) } // 一直拖到右边：收起
+            if (!isUserInteraction || !dockPanel.current) return
+            const width = Math.round(dockPanel.current.getSize().inPixels)
+            if (width) { dockWidth.current = width; localStorage.setItem(split ? SPLIT_KEY : DOCK_KEY, String(width)) }
+            else { setDock(false); setDockMounted(false) } // 一直拖到右边：收起
           }}>
           <ResizablePanel id="page" minSize={FLOOR.doc} className="min-h-0 min-w-0">
-          <div ref={pageBox} inert={note && viewing && noteFull} className="isolate h-full">
+          <div ref={pageBox} inert={dock && viewing && wide} className="isolate h-full">
             <motion.div key={active?.id ?? 'empty'} className="h-full" initial={{ opacity: 0.3 }} animate={{ opacity: 1 }} transition={{ duration: 0.12 }}>
               {!active && activeId && !loaded ? null : !active ? (
                 <div className="flex h-full flex-col items-center justify-center gap-4 text-center">
@@ -412,31 +391,22 @@ export default function App() {
               ) : active.stage === 'converting' || active.stage === 'queued' || active.stage === 'failed' ? (
                 <ConvertStatus doc={active} onAgain={() => void againDocs([active])} event={progress[active.id]} />
               ) : active.files.length ? (
-                <Suspense fallback={null}><DocumentView key={active.id} doc={active} notes={noteMounted && noteSlot ? { slot: noteSlot, full: noteFull, onFull: setWideNote, onReveal: () => setWideNote(false) } : null} chat={chatMounted} onOpenChat={() => showChat(true)} chatSlot={chatSlot} onLocationSettings={openLocationSettings} ocrReady={ocrReady} search={search} target={target} onArrived={() => setTarget(null)} /></Suspense>
+                <Suspense fallback={null}><DocumentView key={active.id} doc={active} dock={dockMounted && dockSlot ? { slot: dockSlot, full: wide, onFull: setWide } : null} onLocationSettings={openLocationSettings} ocrReady={ocrReady} search={search} target={target} onArrived={() => setTarget(null)} /></Suspense>
               ) : (
                 <p className="text-muted-foreground p-8 text-sm">该文档没有 Markdown 文件。</p>
               )}
             </motion.div>
           </div>
           </ResizablePanel>
-          {viewing && <ResizableHandle id="note-resize" disabled={!note || noteFull} aria-label="调整笔记宽度" className={cn('hover:bg-muted-foreground data-[separator=active]:bg-muted-foreground z-30', (!note || noteFull) && 'invisible w-0')} />}
+          {viewing && <ResizableHandle id="dock-resize" disabled={!dock || wide} aria-label="调整右侧栏宽度" className={cn('hover:bg-muted-foreground data-[separator=active]:bg-muted-foreground z-30', (!dock || wide) && 'invisible w-0')} />}
           {viewing && (
-            <ResizablePanel id="note-panel" panelRef={notePanel} defaultSize={note && !noteFull ? noteWidth.current : 0} minSize={FLOOR.note} maxSize={NOTE_MAX} collapsible collapsedSize={0} groupResizeBehavior="preserve-pixel-size"
-              onResize={(size) => { if (noteSlot && size.inPixels && !isSliding()) noteSlot.style.setProperty('--note', `${size.inPixels}px`) }} />
+            <ResizablePanel id="dock-panel" panelRef={dockPanel} defaultSize={dock && !wide ? dockWidth.current : 0} minSize={dockLeast(split)} maxSize={DOCK_MAX} collapsible collapsedSize={0} groupResizeBehavior="preserve-pixel-size"
+              onResize={(size) => { if (dockSlot && size.inPixels && !document.documentElement.hasAttribute('data-slide-dock')) dockSlot.style.setProperty('--dock', `${size.inPixels}px`) }} />
           )}
           </ResizablePanelGroup>
-          {/* 笔记由当前文档页传送到这里 */}
-          {viewing && <div data-note-box="" ref={setNoteSlot} inert={!note} data-full={noteFull || undefined} className={cn('absolute inset-y-0 right-0 z-20', !noteMounted && 'invisible')} style={{ '--note': `${noteWidth.current}px` } as React.CSSProperties} />}
+          {/* 右侧栏由当前文档页传送到这里 */}
+          {viewing && <div data-dock-box="" ref={setDockSlot} inert={!dock} data-full={wide || undefined} className={cn('bg-background absolute inset-y-0 right-0 z-20', !dockMounted && 'invisible')} style={{ '--dock': `${dockWidth.current}px` } as React.CSSProperties} />}
           </div>
-        </ResizablePanel>
-        {/* 对话面板由当前文档页传送到这里 */}
-        {viewing && <ResizableHandle id="agent-resize" disabled={!chat} aria-label="调整 Agent 侧栏宽度" className={cn('hover:bg-muted-foreground data-[separator=active]:bg-muted-foreground', !chat && 'invisible w-0')} />}
-        {viewing && (
-          <ResizablePanel id="agent-panel" panelRef={chatPanel} defaultSize={chat ? savedChatWidth() : 0} minSize={FLOOR.chat} maxSize={CHAT_MAX} collapsible collapsedSize={0} groupResizeBehavior="preserve-pixel-size" style={{ overflow: 'hidden' }}>
-            <div data-agent-box="" inert={!chat} ref={setChatSlot} className="bg-background h-full min-w-0" />
-          </ResizablePanel>
-        )}
-        </ResizablePanelGroup>
         </div>
         <AnimatePresence>
           {isDragActive && (

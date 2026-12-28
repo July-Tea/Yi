@@ -100,7 +100,7 @@ try {
   await page.getByRole('button', { name: '显示译文', pressed: true }).waitFor() // 还在看译文
   await shot('translated-quote')
 
-  // ── 换回原文再问：给的是原文；这时点译文的引用，会切到译文 ──
+  // ── 换回原文再问：给的是原文；点之前那条中文出处，预览不换语言，标出对应的英文 ──
   await page.getByRole('button', { name: '显示译文' }).click()
   script = [call('read', { path: 'doc.md' }), { content: '见 [The treated group grew faster](#quote)。' }]
   await ask('英文怎么说')
@@ -108,7 +108,9 @@ try {
   assert(JSON.stringify(seen.at(-1).messages.filter((m) => m.role === 'tool').at(-1).content).includes('The treated group'))
   assert(said(seen.at(-1)).includes('用户现在看的是原文'))
   await panel.getByRole('link', { name: '样本期内没有别的变化' }).click()
-  await page.getByRole('button', { name: '显示译文', pressed: true }).waitFor()
+  await until('标出对应的原文', () => page.evaluate(() => [...(CSS.highlights.get('yi-mark-now') ?? [])].some((r) => /[a-z]{4}/i.test(r.toString()))))
+  await page.getByRole('button', { name: '显示译文', pressed: false }).waitFor()
+  await page.getByRole('button', { name: '显示译文' }).click()
 
   // ── 评论：自己的、AI 的都能改；请 AI 回复时看的也是译文 ──
   await panel.getByRole('tab', { name: '批注' }).click()
@@ -136,11 +138,11 @@ try {
   if (await side.count()) { await side.hover(); assert.equal(await side.getByRole('button', { name: '取消高亮' }).count(), 0); await side.click(); await side.getByRole('button', { name: '取消高亮' }).waitFor(); await shot('side-card') }
 
   // ── 笔记：没有标题就没有大纲；空的时候不再有「让 AI 写一份」 ──
-  await page.getByRole('button', { name: '笔记', exact: true }).first().click()
+  await page.keyboard.press('Meta+Shift+KeyN')
   const notes = page.locator('aside[aria-label="笔记"]')
   const editor = notes.locator('.cm-content')
   await editor.waitFor()
-  assert.equal(await notes.getByRole('button', { name: '笔记目录' }).count(), 0)
+  assert.equal(await page.getByRole('button', { name: '笔记目录', exact: true }).count(), 0)
   await editor.click(); await page.keyboard.press('Meta+a'); await page.keyboard.press('Backspace')
   await wait(200); assert.equal(await notes.getByText('让 AI 写一份').count(), 0); await shot('notes-empty')
   const body = ['# 总览', ...Array(12).fill('一段话。'), '## 方法', ...Array(12).fill('一段话。'), '## 局限', '样本小。', '![图](assets/a.svg)']
@@ -159,19 +161,19 @@ try {
   await entries.nth(1).click()
   await until('跳到那一节', async () => Math.abs(await headingAt('方法') - (await notes.locator('.cm-editor').evaluate((el) => el.closest('.overflow-auto').getBoundingClientRect().top))) < 60)
   await until('标出这一节', async () => await toc.locator('button[aria-current]').innerText() === '方法')
-  await page.mouse.move((await notes.boundingBox()).x + 420, 700); await entries.first().waitFor({ state: 'detached' })
-  await notes.getByRole('button', { name: '笔记目录' }).click(); await wait(600)
+  await page.mouse.move((await notes.boundingBox()).x + 300, 700); await entries.first().waitFor({ state: 'detached' })
+  await page.getByRole('button', { name: '笔记目录', exact: true }).click(); await wait(600)
   assert.deepEqual(await entries.allInnerTexts(), ['总览', '方法', '局限'])
   const pinned = await toc.boundingBox()
   assert((await editor.boundingBox()).x >= pinned.x + pinned.width, '固定后笔记让位'); await shot('notes-outline-pinned')
   assert.equal(await page.locator('nav[data-toc][aria-label="目录"]').count(), 0, '不连带论文的目录')
-  await notes.getByRole('button', { name: '笔记目录' }).click(); await wait(600)
+  await page.getByRole('button', { name: '笔记目录', exact: true }).click(); await wait(600)
   assert.equal(await toc.count(), 0, '再点就不显示'); assert.notEqual(await page.evaluate(() => localStorage.getItem('yi.outline')), 'off', '论文的不跟着变'); await shot('notes-outline-off')
-  await notes.getByRole('button', { name: '笔记目录' }).click(); await rail.waitFor()
+  await page.getByRole('button', { name: '笔记目录', exact: true }).click(); await rail.waitFor()
 
   // ── 复制：图片写成完整路径 ──
   await page.evaluate(() => { navigator.clipboard.writeText = async (t) => { window.copied = t } })
-  await notes.getByRole('button', { name: '导出笔记' }).click(); await page.getByRole('menuitem', { name: '复制 Markdown' }).click()
+  await page.getByRole('button', { name: '导出笔记', exact: true }).click(); await page.getByRole('menuitem', { name: '复制 Markdown' }).click()
   await until('复制了', () => page.evaluate(() => !!window.copied))
   assert((await page.evaluate(() => window.copied)).includes(`![图](<${folder}/assets/a.svg>)`), await page.evaluate(() => window.copied.slice(-200)))
   assert.deepEqual(errors, [])

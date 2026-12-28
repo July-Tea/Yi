@@ -501,6 +501,8 @@ export interface YiApi {
     versions(id: string): Promise<NoteVersion[]>
     /** 这几段原文各在 PDF 第几页；不知道的为 null */
     pages(id: string, texts: string[]): Promise<(number | null)[]>
+    /** 第几页开头的是稿子的第几段 */
+    pageRow(id: string, page: number, markdown: string): Promise<number | null>
     /** 存成 assets/ 下的新图片，返回相对路径 */
     /** 一个 HTML 文件放进 widgets/，返回笔记里写的路径 */
     addWidget(id: string, title: string, html: string): Promise<string>

@@ -173,12 +173,12 @@ try {
     assert.deepEqual(await names(), ['/goal', '统一译名']); await wait(200); await shot('edit')
     await box.fill('/goal 全文'); assert.equal(await menu.count(), 0); await box.fill('')
     // ── 笔记页 ──
-    await panel.getByRole('tab', { name: '研究' }).click(); await page.getByRole('button', { name: '笔记', exact: true }).click()
+    await panel.getByRole('tab', { name: '研究' }).click(); await page.keyboard.press('Meta+Shift+KeyN')
     const note = page.locator('[data-note-page]'), wish = note.locator('[data-ask-box] textarea'); await note.locator('.cm-content').waitFor()
     await wish.fill('/挑'); await menu.waitFor(); await wait(200); await shot('note'); script = [{ content: '毛病在这。' }]; await page.keyboard.press('Enter')
-    await note.getByRole('status').getByText('毛病在这').waitFor(); assert.equal(await panel.locator('[data-prompt-said]').innerText(), '挑毛病')
+    await note.getByRole('status').getByText('毛病在这').waitFor(); await panel.getByRole('tab', { name: '研究' }).click(); assert.equal(await panel.locator('[data-prompt-said]').innerText(), '挑毛病'); await panel.getByRole('tab', { name: '笔记' }).click()
     await wish.press('ArrowUp'); await until('笔记页也能找回', async () => (await wish.inputValue()) === START[2].text); await wish.fill('')
-    await page.getByRole('button', { name: '笔记', exact: true }).click(); await note.waitFor({ state: 'detached' })
+    await panel.getByRole('tab', { name: '研究' }).click(); await note.waitFor({ state: 'hidden' })
     // ── 划词问 AI ──
     await page.locator('button[aria-label="右侧面板"]').click(); await panel.waitFor({ state: 'detached' })
     await page.evaluate(() => { const w = document.createTreeWalker(document.querySelector('.reading-column .reading'), NodeFilter.SHOW_TEXT); for (let n = w.nextNode(); n; n = w.nextNode()) { const i = n.data.indexOf('is much faster'); if (i < 0) continue; n.parentElement.scrollIntoView({ block: 'center' }); const r = document.createRange(); r.setStart(n, i); r.setEnd(n, i + 14); getSelection().removeAllRanges(); getSelection().addRange(r); return } })

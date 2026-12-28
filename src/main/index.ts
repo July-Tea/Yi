@@ -8,7 +8,7 @@ import type { ModelCheck, ChatEvent, ChatMode, ChatRequest, ConvertEvent, Export
 import * as convert from './convert'
 import * as translator from './translator'
 import { addWidget, serveWidget, widgetFile } from './widgets'
-import { citePages } from './cite-pages'
+import { citePages, pageStart } from './cite-pages'
 import { addNoteImage, changeMarks, listMarks, noteVersions, readNotes, writeNotes } from './marks'
 import type { MarkOp } from '@shared/marks'
 import { refigure } from './refigure'
@@ -255,6 +255,7 @@ function registerIpc() {
     else await shell.openExternal(pathToFileURL(file).toString())
   })
   handle('notes:pages', (_e, id: string, texts: string[]) => citePages(id, texts))
+  handle('notes:pageRow', (_e, id: string, page: number, markdown: string) => pageStart(id, page, markdown))
   handle('notes:versions', (_e, id: string) => noteVersions(id))
   handle('images:edit', async (_e, id: string, file: string, op: unknown) => applyImage(await docPath(id), file, op, imageEngine))
   handle('images:restore', async (_e, id: string, backup: string) => restoreImage(await docPath(id), backup, imageEngine))

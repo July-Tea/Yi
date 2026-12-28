@@ -208,6 +208,7 @@ function Title({ text }: { text: string }) {
 }
 
 const SHOWN = 3
+const SIDES = { source: '原文', translated: '译文', note: '笔记', comment: '评论' }
 const placeKey = (id: string, p: FoundPlace) => `${id}/${p.side}/${p.row}`
 
 /** 一篇里命中的段落，接在标题下面。 */
@@ -215,8 +216,12 @@ function FoundList({ doc, found }: { doc: DocRecord; found: FoundDoc }) {
   const c = useContext(SidebarCtx)
   const [all, setAll] = useState(false)
   useEffect(() => setAll(false), [c.search?.query])
-  const places = all ? found.places : found.places.slice(0, SHOWN)
-  const rest = found.places.length - places.length
+  // 同一段原文、译文都命中：只列预览现在显示的那种语言
+  const shown = localStorage.getItem('yi.previewTranslated') === 'true' ? 'translated' : 'source'
+  const rows = new Set(found.places.filter((p) => p.side === shown).map((p) => p.row))
+  const list = found.places.filter((p) => p.side === shown || !(p.side === 'source' || p.side === 'translated') || !rows.has(p.row))
+  const places = all ? list : list.slice(0, SHOWN)
+  const rest = list.length - places.length
   return (
     // 按下时不抢搜索框的焦点，好接着用方向键；也不开始拖文档
     <div data-found="" className="border-sidebar-border mt-0.5 mb-1.5 ml-4 border-l pl-1.5" onPointerDown={stop} onMouseDown={(e) => { if (e.button === 0) e.preventDefault() }}>
@@ -226,7 +231,7 @@ function FoundList({ doc, found }: { doc: DocRecord; found: FoundDoc }) {
           <button key={key} data-result={key} aria-current={c.current === key || undefined} onClick={() => c.openPlace(doc, p)}
             className="yi-excerpt text-muted-foreground hover:bg-sidebar-accent/60 aria-current:bg-sidebar-accent aria-current:text-foreground block w-full rounded-md px-2 py-1 text-left">
             <span className="line-clamp-2">
-              {p.side === 'translated' && <span className="text-signal mr-1.5 font-sans text-xs">译文</span>}
+              {p.side !== shown && <span className="text-signal mr-1.5 font-sans text-xs">{SIDES[p.side]}</span>}
               {p.parts.map((t, i) => (i % 2 ? <mark key={i}>{t}</mark> : t))}
             </span>
           </button>
@@ -465,7 +470,7 @@ export function AppSidebar(input: Props) {
     openPlace: (doc, p) => {
       setCurrent(placeKey(doc.id, p))
       clearSelection()
-      props.onOpenFound({ id: doc.id, side: p.side, row: p.row, query: search!.query, caseSensitive: search!.caseSensitive, wholeWord: search!.wholeWord })
+      props.onOpenFound({ id: doc.id, side: p.side, row: p.row, mark: p.mark, query: search!.query, caseSensitive: search!.caseSensitive, wholeWord: search!.wholeWord })
     }, selected, held: dragging?.ids ?? [], clickDoc, clearSelection,
     // 收起文件夹或改搜索词会藏起文档，一并取消多选，免得误操作看不见的
     setOpen: (id, open) => { clearSelection(); setCollapsed((c) => (open ? c.filter((x) => x !== id) : [...c, id])) },
@@ -512,7 +517,7 @@ export function AppSidebar(input: Props) {
             <ContextMenu>
             <ContextMenuTrigger asChild>
             <SidebarGroup ref={list} className={cn('min-h-full pb-10', dragging && '*:pointer-events-none')}>
-              <SidebarGroupLabel data-root="" className={OVER}>{search ? (matched ? `${matched} 篇${places ? `，正文 ${places} 处` : ''}` : '') : `文档库 · ${docs.length}`}{selected.length > 0 && <span className="text-signal ml-2">已选 {selected.length}</span>}</SidebarGroupLabel>
+              <SidebarGroupLabel data-root="" className={OVER}>{search ? (matched ? `${matched} 篇${places ? `，${places} 处` : ''}` : '') : `文档库 · ${docs.length}`}{selected.length > 0 && <span className="text-signal ml-2">已选 {selected.length}</span>}</SidebarGroupLabel>
               <DropdownMenu>
                 <DropdownMenuTrigger asChild><SidebarGroupAction aria-label="排序" className="right-9"><ArrowDownUp /></SidebarGroupAction></DropdownMenuTrigger>
                 <DropdownMenuContent align="end">
@@ -537,7 +542,7 @@ export function AppSidebar(input: Props) {
                   <AnimatePresence initial={false}>{loose.map((d) => <DocNode key={d.id} doc={d} />)}</AnimatePresence>
                 </SidebarMenu>
                 {!props.docs.length && !props.folders.length && <p className="text-muted-foreground px-2 py-6 text-center text-sm">还没有文档</p>}
-                {search && !matched && <p className="text-muted-foreground px-2 py-6 text-center text-sm">标题、原文和译文里都没有找到</p>}
+                {search && !matched && <p className="text-muted-foreground px-2 py-6 text-center text-sm">标题、正文、笔记和评论里都没有找到</p>}
               </SidebarGroupContent>
             </SidebarGroup>
             </ContextMenuTrigger>

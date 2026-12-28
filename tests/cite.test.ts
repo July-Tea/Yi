@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { citeBlock, citeDoc, citeLink, citesIn, citesToText, citeSpot, findQuote, saidAll, sentencesOf, settleCites, sourceOf, wholeOf, withoutOpenCite } from '@shared/cite'
+import { citeBlock, citeDoc, citeLink, citesIn, citesToText, citeSpot, findQuote, inShown, saidAll, sentencesOf, settleCites, sourceOf, wholeOf, withoutOpenCite } from '@shared/cite'
 import { haystack } from '@shared/marks'
 import { indexPages, pageOfText } from '../src/main/cite-pages'
 
@@ -79,6 +79,13 @@ describe('在稿子里找', () => {
     const [a, b] = [citeDoc('甲一。甲二。\n\n乙'), citeDoc('A one. A two.\n\nB')]
     expect(sourceOf(a, b, citeSpot(a, '甲二')!)).toBe('A two.')
     expect(sourceOf(a, citeDoc('A'), citeSpot(a, '甲二')!)).toBeNull()
+  })
+  it('引用只落在眼前这一种文字上', () => {
+    const [zh, en] = [citeDoc('甲一。甲二。\n\n乙'), citeDoc('A one. A two.\n\nB')]
+    expect(wholeOf(inShown(en, zh, '甲二')!.sentences)).toBe('A two.')
+    expect(wholeOf(inShown(zh, en, 'A two')!.sentences)).toBe('甲二。')
+    expect(wholeOf(inShown(en, zh, 'A one')!.sentences)).toBe('A one.')
+    expect(inShown(en, null, '甲二')).toBeNull()
   })
   it('AI 写的补齐，嵌在句子里的、找不到的照旧', async () => {
     const find = async (q: string) => { const s = citeSpot(doc, q); return s && { quote: wholeOf(s.sentences), label: 'p.4' } }

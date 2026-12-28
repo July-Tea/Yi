@@ -449,12 +449,12 @@
 .yi-note.reading > p { content-visibility: auto; contain-intrinsic-size: auto 4rem; }
 .yi-note.reading > .yi-table { content-visibility: auto; contain-intrinsic-size: auto 14rem; }
 /* 笔记页：和论文并排的一张纸。平时和面板一样宽，铺满时盖住论文 */
-[data-note-box] { width: var(--note); }
-[data-note-box][data-easing] { transition: width 260ms cubic-bezier(.4,0,.1,1); }
-@media (prefers-reduced-motion: reduce) { [data-note-box][data-easing] { transition: none; } }
-[data-note-box][data-full] { width: 100%; }
-:root[data-slide-note] #note-resize { opacity: 0; }
-:root[data-slide-note] [data-note-box] { box-shadow: -1px 0 0 var(--border); }
+[data-dock-box] { width: var(--dock); }
+[data-dock-box][data-easing] { transition: width 260ms cubic-bezier(.4,0,.1,1); }
+@media (prefers-reduced-motion: reduce) { [data-dock-box][data-easing] { transition: none; } }
+[data-dock-box][data-full] { width: 100%; }
+:root[data-slide-dock] #dock-resize { opacity: 0; }
+:root[data-slide-dock] [data-dock-box] { box-shadow: -1px 0 0 var(--border); }
 .yi-note-sheet { max-width: 44rem; margin-inline: auto; padding: 1.75rem clamp(1rem, 100% - 16rem, 2rem) 3rem; }
 :is(.yi-note-block > div, .yi-note-peek, .yi-note-draft) > .reading > :first-child { margin-top: 0; }
 :is(.yi-note-block > div, .yi-note-peek, .yi-note-draft) > .reading > :last-child { margin-bottom: 0; }
@@ -597,8 +597,8 @@
 /* 选择器的最右边不能是 *：:root 上的标记一变，整页几万个元素都要重算样式 */
 [data-sliding], [data-sliding] > * { overflow: visible !important; }
 :root[data-slide-left] [data-sidebar-box] { visibility: visible; }
-:root[data-slide-left] #sidebar-resize, :root[data-slide-agent] #agent-resize { opacity: 0; }
-:root[data-slide-left] [data-main], :root[data-slide-agent] [data-agent-box] { box-shadow: -1px 0 0 var(--border); }
+:root[data-slide-left] #sidebar-resize { opacity: 0; }
+:root[data-slide-left] [data-main] { box-shadow: -1px 0 0 var(--border); }
 :root[data-slide-left] [data-header-toggle] { display: block; overflow: hidden; }
 
 /* 复核进度的页片：一页一片，四个阶段上下对齐。没有这一页的事只留一个点 */

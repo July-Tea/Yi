@@ -1,15 +1,17 @@
-/** 全局查找：逐篇读磁盘上的稿子和译文。文件没变就沿用上次分好的段，不另建索引。 */
+/** 全局查找：逐篇读磁盘上的稿子、译文、笔记和批注评论。文件没变就沿用上次分好的段，不另建索引。 */
 import { readFile, stat } from 'node:fs/promises'
 import type { FoundDoc, LibraryQuery } from '@shared/library-search'
 import { MAX_PLACES, matcher, searchable, searchBlocks } from '@shared/library-search'
 import { stripCaption } from '@shared/captions'
 import { markerOf, stripSize } from '@shared/columns'
 import { splitParagraphs } from '@shared/paragraphs'
-import { docPath } from './library'
+import { noteBlocks } from '@shared/note-blocks'
+import { readMarks } from '@shared/marks'
+import { docPath, NOTES_FILE } from './library'
 import { buildRows, pairFiles, type PairRecord } from './pairing'
 
 /** 一篇分好的段；译文与原文同一套段号，没有译文或原样保留的段为 null */
-interface Parsed { stamp: string; source: string[]; translated: (string | null)[] }
+interface Parsed { stamp: string; source: string[]; translated: (string | null)[]; notes: string[]; comments: { mark: string; text: string }[] }
 let cache = new Map<string, Parsed>()
 let latest = 0
 /** 上一次查完的结果，供接着打字时缩小范围 */
@@ -18,16 +20,20 @@ let last: { list: string; query: LibraryQuery; at: number; hit: Set<string> } | 
 const stampOf = (path: string) => stat(path).then((s) => `${s.mtimeMs}:${s.size}`, () => '-')
 
 async function load(id: string, file: string): Promise<Parsed | null> {
-  const paths = await Promise.all([docPath(id, file), docPath(id, pairFiles(file).record)])
+  const paths = await Promise.all([file, pairFiles(file).record, NOTES_FILE, 'annotations.json'].map((name) => docPath(id, name)))
   const stamp = (await Promise.all(paths.map(stampOf))).join('/')
   const known = cache.get(id + '/' + file)
   if (known?.stamp === stamp) return known
-  const [text, saved] = await Promise.all(paths.map((p) => readFile(p, 'utf8').catch(() => null)))
+  const [text, saved, notes, marks] = await Promise.all(paths.map((p) => readFile(p, 'utf8').catch(() => null)))
   if (text === null) return null
   let record: PairRecord | null = null
   try { record = saved ? JSON.parse(saved) : null } catch { /* 记录损坏：只查原文 */ }
+  let comments: Parsed['comments'] = []
+  try { comments = marks ? readMarks(JSON.parse(marks)).flatMap((m) => m.comments.map((c) => ({ mark: m.id, text: c.text }))) : [] } catch { /* 批注损坏：不查评论 */ }
   return {
     stamp,
+    notes: notes ? noteBlocks(notes).map((b) => notes.slice(b.from, b.to)) : [],
+    comments,
     source: splitParagraphs(text).map((b) => (markerOf(b) ? '' : stripCaption(stripSize(b)))),
     translated: record?.entries ? buildRows(text, record, false).map((r) => (r.verbatim ? null : r.translation && stripCaption(r.translation))) : []
   }
@@ -74,10 +80,16 @@ export async function searchLibrary(docs: { id: string; file: string }[], query:
     const doc = await loading[i]
     if (turn !== latest) return null
     if (!doc) continue
-    const places = [...searchBlocks(doc.source, 'source', find), ...searchBlocks(doc.translated, 'translated', find)]
-    if (!places.length) continue
+    const body = [...searchBlocks(doc.source, 'source', find), ...searchBlocks(doc.translated, 'translated', find)]
     // 同一段的原文和译文挨在一起
-    places.sort((a, b) => a.row - b.row || (a.side === 'source' ? -1 : 1))
+    body.sort((a, b) => a.row - b.row || (a.side === 'source' ? -1 : 1))
+    // 自己写的排在论文前面
+    const places = [
+      ...searchBlocks(doc.notes, 'note', find),
+      ...searchBlocks(doc.comments.map((c) => c.text), 'comment', find).map((p) => ({ ...p, mark: doc.comments[p.row].mark })),
+      ...body
+    ]
+    if (!places.length) continue
     out.push({ id, count: places.reduce((n, p) => n + p.count, 0), total: places.length, places: places.slice(0, MAX_PLACES) })
   }
   // 删掉的文档不留在内存里

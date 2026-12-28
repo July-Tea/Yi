@@ -70,7 +70,7 @@ try {
   await page.locator('[data-doc="doc1"] button').first().click()
   await page.click('role=tab[name="预览"]')
   await page.waitForSelector('.reading-column .reading h1')
-  await page.getByRole('button', { name: '笔记', exact: true }).first().click()
+  await page.keyboard.press('Meta+Shift+KeyN')
   await chips.first().waitFor()
 
   // ── 旧写法也收成页码，文件不动 ──

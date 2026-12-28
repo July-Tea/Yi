@@ -75,6 +75,7 @@ const api: YiApi = {
     write: (id, text, fresh) => invoke('notes:write', id, text, fresh),
     versions: (id) => invoke('notes:versions', id),
     pages: (id, texts) => invoke('notes:pages', id, texts),
+    pageRow: (id, page, markdown) => invoke('notes:pageRow', id, page, markdown),
     addImage: (id, data) => invoke('notes:addImage', id, data),
     addWidget: (id, title, html) => invoke('notes:addWidget', id, title, html),
     openWidget: (id, path, how) => invoke('notes:openWidget', id, path, how),

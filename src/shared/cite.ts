@@ -217,6 +217,15 @@ export function sourceOf(translated: CiteDoc, source: CiteDoc, spot: CiteSpot): 
   return mine.length === theirs.length && spot.nth.length ? spot.nth.map((i) => block.slice(theirs[i].from, theirs[i].to)).join(' ') : block
 }
 
+/** 引用只认眼前的语言：眼前这份里有就用它；只在另一种语言里有的，按段对过来，句数一样精确到句，不一样就整段 */
+export function inShown(shown: CiteDoc, other: CiteDoc | null, quote: string, near?: Partial<Pick<Mark, 'prefix' | 'suffix' | 'pos'>>): CiteSpot | null {
+  const here = citeSpot(shown, quote, near)
+  if (here || !other) return here
+  const there = citeSpot(other, quote, near)
+  const said = there && sourceOf(other, shown, there)
+  return said ? citeSpot(shown, said, near) : null
+}
+
 export const placeLabel = (page: number | null | undefined, section: CiteSpot['section']) => (page ? `p.${page}` : section?.number ?? '原文')
 export const placeWords = (page: number | null | undefined, section: CiteSpot['section']) => [section?.title, page ? `第 ${page} 页` : ''].filter(Boolean).join('，')
 

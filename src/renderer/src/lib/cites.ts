@@ -1,11 +1,11 @@
 /** 笔记里的引用在界面这边：每条原话在稿子哪一段、哪一节、第几页。稿子变了重新认，页码问主进程要。 */
 import { useEffect, useSyncExternalStore } from 'react'
-import { citeDoc, citeSpot, placeLabel, placeWords, sourceOf, wholeOf, type CiteDoc, type CiteLink, type CiteSpot } from '@shared/cite'
+import { citeDoc, inShown, placeLabel, placeWords, sourceOf, wholeOf, type CiteDoc, type CiteLink, type CiteSpot } from '@shared/cite'
 import type { Mark } from '@shared/marks'
 import { loaded, loadMarks, markOf } from '@/lib/marks'
 
 type Near = Partial<Pick<Mark, 'prefix' | 'suffix' | 'pos'>>
-interface Paper { source: string; translated: string; docs?: CiteDoc[]; spots: Map<string, Found | null> }
+interface Paper { source: string; translated: string; /** 预览现在显示译文 */ inTranslation: boolean; docs?: CiteDoc[]; spots: Map<string, Found | null> }
 interface Found { spot: CiteSpot; /** 问页码用的原文 */ ask: string[] }
 const papers = new Map<string, Paper>()
 /** 页码：文档 → 原文里的话 → 第几页；undefined 是还在问 */
@@ -18,20 +18,20 @@ export const onCites = (l: () => void) => { listeners.add(l); return () => void 
 export const useCites = () => useSyncExternalStore(onCites, () => version)
 
 /** 稿子现在的样子。连着打字时隔一会儿才重新认一遍 */
-export function useCiteSource(id: string, source: string | null, translated: string) {
+export function useCiteSource(id: string, source: string | null, translated: string, inTranslation: boolean) {
   useEffect(() => {
     if (source === null) return
     const put = () => {
       const was = papers.get(id)
-      if (was?.source === source && was.translated === translated) return
-      papers.set(id, { source, translated, spots: new Map() })
+      if (was?.source === source && was.translated === translated && was.inTranslation === inTranslation) return
+      papers.set(id, { source, translated, inTranslation, spots: new Map() })
       if (papers.size > 3) papers.delete(papers.keys().next().value!)
       notify()
     }
-    if (!papers.has(id)) return put()
+    if (!papers.has(id) || papers.get(id)!.inTranslation !== inTranslation) return put()
     const timer = window.setTimeout(put, 500)
     return () => window.clearTimeout(timer)
-  }, [id, source, translated])
+  }, [id, source, translated, inTranslation])
 }
 
 function find(id: string, quote: string, near?: Near): Found | null {
@@ -40,14 +40,14 @@ function find(id: string, quote: string, near?: Near): Found | null {
   const key = quote + '\0' + (near?.pos ?? '')
   const had = paper.spots.get(key)
   if (had !== undefined) return had
-  paper.docs ??= [paper.source, paper.translated].filter(Boolean).map(citeDoc)
+  // 眼前的语言放在前面：卡片上的字、出处里的章节名都照它
+  paper.docs ??= (paper.inTranslation ? [paper.translated, paper.source] : [paper.source, paper.translated]).filter(Boolean).map(citeDoc)
+  const [shown, other] = paper.docs
+  const spot = shown ? inShown(shown, other ?? null, quote, near) : null
   let found: Found | null = null
-  for (const doc of paper.docs) {
-    const spot = citeSpot(doc, quote, near)
-    if (!spot) continue
-    const other = paper.docs.find((d) => d !== doc)
-    found = { spot, ask: [wholeOf(spot.sentences), (other && sourceOf(doc, other, spot)) || ''].filter(Boolean) }
-    break
+  if (spot) {
+    // 页码拿两种语言的同一处去问：PDF 里只有原文
+    found = { spot, ask: [wholeOf(spot.sentences), (other && sourceOf(shown, other, spot)) || ''].filter(Boolean) }
   }
   paper.spots.set(key, found)
   return found

@@ -1,10 +1,10 @@
 /** 右边的批注页：按在文中的先后列出所有高亮和评论，点一条就到原处。 */
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { MessageSquareText, NotebookPen, Trash2 } from 'lucide-react'
 import { COLORS, plainQuote, type Mark, type MarkColor } from '@shared/marks'
 import { COLOR_NAME, Thread, NoColor } from '@/components/thread'
 import { Button } from '@/components/ui/button'
-import { clearColor, removeMark, useLost, useMarks, type Draft } from '@/lib/marks'
+import { clearColor, removeMark, useFocusedMark, useLost, useMarks, type Draft } from '@/lib/marks'
 import { cn } from '@/lib/utils'
 
 type Filter = 'all' | 'talk' | MarkColor
@@ -19,6 +19,8 @@ export function MarksPanel({ docId, draftOf, onOpen, onQuote, onNote }: { onNote
   const lostTranslated = useLost(docId, 'translated')
   const [filter, setFilter] = useState<Filter>('all')
   const [open, setOpen] = useState<string | null>(null)
+  const focused = useFocusedMark()
+  useEffect(() => { if (focused) { setFilter('all'); setOpen(focused.id) } }, [focused])
   const used = COLORS.filter((c) => marks.some((m) => m.color === c))
   const talks = marks.filter((m) => m.comments.length)
   const list = useMemo(() => marks.filter((m) => filter === 'all' || (filter === 'talk' ? m.comments.length > 0 : m.color === filter)).sort((a, b) => a.pos - b.pos), [marks, filter])
