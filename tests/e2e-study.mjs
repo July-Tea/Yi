@@ -226,7 +226,7 @@ try {
   await panel().getByRole('button', { name: '发送' }).click()
   await panel().getByRole('link', { name: 'logistic rule with parameter' }).waitFor()
   const ask = seen.at(-1)
-  assert(!tools(ask).some((t) => ['edit', 'write', 'bash', 'crop_image', 'capture_figure', 'remember'].includes(t)), '研究不能改稿子：' + tools(ask))
+  assert(!tools(ask).some((t) => ['edit', 'write', 'crop_image', 'capture_figure', 'remember'].includes(t)), '研究不能改稿子：' + tools(ask))
   for (const t of ['read', 'read_marks', 'add_mark', 'read_notes', 'write_notes', 'view_page']) assert(tools(ask).includes(t), t)
   await until('AI 的批注画在正文上', async () => (await painted('yi-mark-yellow')).includes('uneven sampling across regions'))
   await panel().getByRole('link', { name: 'logistic rule with parameter' }).click()

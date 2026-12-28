@@ -1,11 +1,12 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { ArrowDown, Bookmark, Check, Copy, CornerUpLeft, Image as ImageIcon, Loader2, Target } from 'lucide-react'
 import { toast } from 'sonner'
-import type { Capture, ChatActivity, ChatEvent, ChatMode, ChatReplyPart, ChatResult, ImageEdit, Preference, StoredChatMessage, Wrote } from '@shared/types'
+import type { SandboxAsk, Capture, ChatActivity, ChatEvent, ChatMode, ChatReplyPart, ChatResult, ImageEdit, Preference, StoredChatMessage, Wrote } from '@shared/types'
 import { doingOf, RunActivity, type RunPart } from '@/components/run-activity'
 import { PromptSaid } from '@/components/prompt-said'
 import { Origin, useAsking } from '@/components/use-asking'
 import { WorkBar } from '@/components/work-bar'
+import { SandboxAskCard } from '@/components/sandbox-ask'
 import { commandTag, commandsFor, parseCommand, type PauseReason, type SlashCommand, type WorkDone, type WorkView } from '@shared/work'
 import { appendReply, grow } from '@shared/live'
 import { splitParagraphs } from '@shared/paragraphs'
@@ -39,6 +40,7 @@ interface Msg {
   images?: { edit: ImageEdit; restored?: boolean }[]
   captures?: Capture[]
   wrote?: Wrote[]
+  ask?: SandboxAsk
   proposal?: Proposal
   /** 这次改动带来的截图；放弃改动时一并删掉 */
   shots?: string[]
@@ -476,6 +478,7 @@ export function ChatPanel({ mode, docId, file, text, translated, hasPdf, onLink,
   }
   // 目标和任务只在「修改」里有；在另一份稿子上做的，这里不显示
   const work = editing && state.work && (!state.work.file || state.work.file === file) ? state.work : undefined
+  const netAsk = !editing && state.busy ? state.msgs.at(-1)?.ask : undefined
   const waiting = work?.state === 'paused' && work.pausedBy === 'input' // 它在等你说话：接下来这句就当是补充
   const commands = useMemo(() => (editing ? commandsFor(work) : []), [editing, work?.state, work?.goal])
   const pause = () => void window.yi.chat.cancel(docId, 'edit')
@@ -651,6 +654,7 @@ export function ChatPanel({ mode, docId, file, text, translated, hasPdf, onLink,
             <Button type="button" size="xs" variant="ghost" disabled={learning || state.busy} onClick={() => void learn()}>{learning ? <><Loader2 className="animate-spin" />正在看</> : '记住'}</Button>
           </Notice>
         )}
+        {netAsk && <SandboxAskCard className="m-2" ask={netAsk} onAnswer={(allow) => void window.yi.chat.answer(docId, allow)} />}
         {work && <WorkBar view={work} onPause={pause} onResume={() => resume()} onEnd={end} />}
         {asking.origin && <Origin name={asking.origin} onDrop={asking.drop} />}
       </AskBox>

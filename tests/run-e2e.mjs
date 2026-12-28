@@ -21,6 +21,7 @@ const jobs = [
   ...['auto', 'always'].map((n) => [`scrollbars-${n}`, 'tests/e2e-scrollbars.mjs', { PART: n }]),
   ['column-drag', 'tests/e2e-column-drag.mjs'],
   ['web', 'tests/e2e-web.mjs'],
+  ['sandbox', 'tests/e2e-sandbox.mjs'],
   ['study', 'tests/e2e-study.mjs'],
   ['view', 'tests/e2e-view.mjs'],
   ['layout', 'tests/e2e-layout.mjs'],

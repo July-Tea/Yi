@@ -388,6 +388,8 @@ export interface ChatRequest {
 /** 从 PDF 截下来的图 */
 export interface Capture { file: string; page: number; width: number; height: number }
 
+/** 要用户点头的事。outside：要在沙箱外面跑这条命令；不然是联网，没有 host 的是整条命令要联网（Codex 的沙箱不能按网站放行） */
+export interface SandboxAsk { host?: string; command: string; outside?: boolean; reason?: string }
 export type ChatEvent = { id: string; mode: ChatMode } & (
   | { type: 'activity'; activity: ChatActivity }
   | { type: 'text'; delta: string }
@@ -401,6 +403,8 @@ export type ChatEvent = { id: string; mode: ChatMode } & (
   /** 这一条处理完了，前面的事件都已发出 */
   | { type: 'end' }
   | { type: 'remembered'; preference: Preference }
+  /** 研究时沙箱要联网或提权，等用户点头；null 是问完了 */
+  | { type: 'ask'; ask: SandboxAsk | null }
   | { type: 'image'; edit: ImageEdit }
   | { type: 'capture'; capture: Capture }
   | ({ type: 'wrote' } & Omit<Wrote, 'undone'>)
@@ -454,6 +458,8 @@ export interface YiApi {
   chat: {
     /** 正在处理就接上：先发一个 live 事件补齐过程，返回 true；没在处理返回 false */
     attach(id: string, mode?: ChatMode): Promise<boolean>
+    /** 答复研究时的联网、提权请求 */
+    answer(id: string, allow: boolean): Promise<void>
     send(id: string, request: ChatRequest, mode?: ChatMode): Promise<ChatResult>
     /** 正在处理就等到有结果；没在处理时，给出窗口关着期间做完、还没进对话记录的那一轮 */
     recovered(id: string, mode?: ChatMode): Promise<{ request: ChatRequest; result: ChatResult } | null>

@@ -227,6 +227,7 @@ function registerIpc() {
   handle('chat:recovered', async (_e, id: string, mode?: ChatMode) => { await chatRecovery; return (await loadChat()).recovered(id, mode) })
   handle('chat:acknowledge', async (_e, id: string, mode?: ChatMode) => (await loadChat()).acknowledge(id, mode))
   handle('chat:again', async (_e, id: string, req: ChatRequest, mode?: ChatMode) => (await loadChat()).resumeTurn(id, req, chatDeps, mode))
+  handle('chat:answer', (_e, id: string, allow: boolean) => chat?.answer(id, allow === true))
   handle('chat:cancel', (_e, id: string, mode?: ChatMode) => chat?.cancel(id, mode))
   handle('chat:work', async (_e, id: string) => { await chatRecovery; return (await loadChat()).work(id) })
   handle('chat:resume', async (_e, id: string, req: ChatRequest, keep: boolean | string) => (await loadChat()).resumeWork(id, req, keep, chatDeps))

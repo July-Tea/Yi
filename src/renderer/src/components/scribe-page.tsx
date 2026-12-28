@@ -1,6 +1,7 @@
 /** 转录页：先定目标；开始后左边是 Agent 一步步在做什么，右边是正在写的稿子。要联网时在这里点头。 */
 import { lazy, memo, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { ArrowDown, ArrowUp, ChevronRight, CircleAlert, Ellipsis, FilePen, FileText, Globe, Image, Loader2, Pause, Play, RotateCcw, ScanText, Target, Terminal, Undo2 } from 'lucide-react'
+import { ArrowDown, ArrowUp, ChevronRight, CircleAlert, Ellipsis, FilePen, FileText, Image, Loader2, Pause, Play, RotateCcw, ScanText, Target, Terminal, Undo2 } from 'lucide-react'
+import { SandboxAskCard } from '@/components/sandbox-ask'
 import { toast } from 'sonner'
 import { grow } from '@shared/live'
 import { AT_ONCE, draftImages, SAID, type ScribeSnapshot, type ScribeView } from '@shared/scribe'
@@ -167,20 +168,6 @@ function Log({ docId, view }: { docId: string; view: ScribeSnapshot }) {
   )
 }
 
-function Ask({ id, ask }: { id: string; ask: NonNullable<ScribeView['ask']> }) {
-  return (
-    <section role="alertdialog" aria-label="联网请求" className="mx-4 mb-3 rounded-lg border p-3 shadow-sm">
-      <h3 className="flex items-center gap-2 text-sm font-medium"><Globe aria-hidden className="text-signal size-4 shrink-0" /><span className="min-w-0 break-all">允许访问 {ask.host} 吗？</span></h3>
-      {ask.command && <pre className="bg-muted/50 mt-2 max-h-28 overflow-auto rounded-md px-2.5 py-2 font-mono text-xs break-words whitespace-pre-wrap select-text">{ask.command}</pre>}
-      <p className="text-muted-foreground mt-2 text-xs">允许后，这一篇再访问它不用再问。能读写的仍只有工作文件夹。</p>
-      <div className="mt-3 flex justify-end gap-2">
-        <Button size="sm" variant="outline" onClick={() => act(window.yi.scribe.answer(id, false))}>不允许</Button>
-        <Button size="sm" onClick={() => act(window.yi.scribe.answer(id, true))}>允许</Button>
-      </div>
-    </section>
-  )
-}
-
 function Clock({ view }: { view: ScribeView }) {
   const [, tick] = useState(0)
   useEffect(() => { if (!view.startedAt) return; const t = setInterval(() => tick((n) => n + 1), 10_000); return () => clearInterval(t) }, [view.startedAt])
@@ -273,7 +260,7 @@ function Run({ doc, view, onKept, ocrReady, onLocationSettings }: { doc: DocReco
       <div className={cn('grid min-h-0 flex-1 grid-cols-[minmax(0,1fr)] @4xl:divide-x', pdf ? '@4xl:grid-cols-[minmax(0,4fr)_minmax(0,5fr)_minmax(0,5fr)]' : '@4xl:grid-cols-[minmax(0,5fr)_minmax(0,6fr)]')}>
         <div className={column('log')}>
           <Log docId={doc.id} view={view} />
-          {view.ask && <Ask id={doc.id} ask={view.ask} />}
+          {view.ask && <SandboxAskCard className="mx-4 mb-3" ask={view.ask} onAnswer={(allow) => act(window.yi.scribe.answer(doc.id, allow))} />}
           {view.error && <p role="alert" className="text-destructive mx-5 mb-3 flex gap-2 text-sm break-words select-text"><CircleAlert aria-hidden className="mt-0.5 size-4 shrink-0" /><span className="min-w-0">{view.error}</span></p>}
           {view.state !== 'done' && <Composer id={doc.id} live={live || queued} />}
         </div>

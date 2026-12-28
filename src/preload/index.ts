@@ -36,6 +36,7 @@ const api: YiApi = {
   },
   chat: {
     attach: (id, mode) => invoke('chat:attach', id, mode),
+    answer: (id, allow) => invoke('chat:answer', id, allow),
     send: (id, request, mode) => invoke('chat:send', id, request, mode),
     recovered: (id, mode) => invoke('chat:recovered', id, mode),
     acknowledge: (id, mode) => invoke('chat:acknowledge', id, mode),

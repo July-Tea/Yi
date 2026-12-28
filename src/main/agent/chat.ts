@@ -5,12 +5,12 @@
 import { headingAt, patchOf, sectionAt, type NoteDraft, type NoteEdit } from '@shared/notes'
 import { reasonOf } from '../reason'
 import { randomUUID } from 'node:crypto'
-import { copyFile, mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises'
+import { constants, copyFile, mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { extname, join } from 'node:path'
 import { pairChanges, paragraphDiff, rebase } from '@shared/diff'
 import type { Mark } from '@shared/marks'
-import type { Capture, ChatEvent, ChatMode, ChatRequest, ChatResult, LearnResult, MarkEvent, Preference, QuickRequest, StoredChatMessage, Wrote } from '@shared/types'
+import type { Capture, ChatEvent, ChatMode, ChatRequest, ChatResult, LearnResult, MarkEvent, SandboxAsk, Preference, QuickRequest, StoredChatMessage, Wrote } from '@shared/types'
 import { configured } from '../llm'
 import { callWeb } from '../web'
 import { webTools } from './web-tools'
@@ -25,8 +25,12 @@ import { PdfPages } from '../pdfpages'
 import { rememberTool } from './chat-tools'
 import { citeFinder } from '../cite-pages'
 import { settleCites } from '@shared/cite'
-import { applyNote, changeNote, changeMarks, listMarks, readNotes } from '../marks'
+import { addNoteImage, applyNote, changeNote, changeMarks, listMarks, readNotes } from '../marks'
 import { captureFrom, dropUnused } from '../capture'
+import { isCodex } from '../llm'
+import { codexBin } from '../codex/server'
+import { openBox } from '../scribe/box'
+import { sandboxTools } from './sandbox-tools'
 import { PageFinder } from '../figures'
 import { captureTools, describeMarks, studyTools } from './study-tools'
 import { noteTools } from './note-tools'
@@ -220,6 +224,57 @@ function lazyPages(id: string) {
   }
 }
 
+/** 等用户点头的联网请求，和这次运行里放行过的网站（只对那一篇有效） */
+const answers = new Map<string, (allow: boolean) => void>()
+const allowed = new Map<string, Set<string>>()
+export const answer = (id: string, allow: boolean) => answers.get(id)?.(allow)
+
+/** 研究这一轮用的沙箱：工作文件夹在研究对话的目录里，用到才开，这一轮完了就关 */
+function researchBox(id: string, conf: ReturnType<typeof agentOf>, deps: ChatDeps, signal: AbortSignal) {
+  const codex = isCodex(conf)
+  const hosts = allowed.get(id) ?? allowed.set(id, new Set()).get(id)!
+  const refused = new Set<string>()
+  const waiting = new Map<string, Promise<boolean>>()
+  let turn: Promise<unknown> = Promise.resolve()
+  /** 一次只问一个 */
+  const ask = (what: SandboxAsk) => {
+    const asked = turn.then(() => new Promise<boolean>((resolve) => {
+      if (signal.aborted) return resolve(false)
+      const finish = (allow: boolean) => { signal.removeEventListener('abort', no); answers.delete(id); tell(deps, { id, mode: 'ask', type: 'ask', ask: null }); resolve(allow) }
+      const no = () => finish(false)
+      signal.addEventListener('abort', no, { once: true })
+      answers.set(id, finish)
+      tell(deps, { id, mode: 'ask', type: 'ask', ask: what })
+    }))
+    turn = asked
+    return asked
+  }
+  const shrink = async (image: Buffer, ext: string) => (await imageEngine.run(image, ext, { op: 'view', maxEdge: 1200 })).data
+  return sandboxTools({
+    box: async () => {
+      const bin = (codex && (await codexBin())) || undefined
+      if (codex && !bin) throw new Error('这台电脑上没有找到 Codex')
+      const dir = await chatDir(id, 'ask')
+      const box = await openBox(join(dir, 'work'), join(dir, 'stage'), shrink, bin)
+      // 沙箱里它是只读的，从外面放进去；已经有的不覆盖
+      await copyFile(await docPath(id, '00_original.pdf'), join(box.root, 'paper.pdf'), constants.COPYFILE_EXCL).catch(() => {})
+      return box
+    },
+    openPdf: (data) => PdfPages.openData(data),
+    addImage: (data) => addNoteImage(id, data),
+    shrink,
+    ask,
+    allow: (host, command) => {
+      if (hosts.has(host)) return Promise.resolve(true)
+      if (refused.has(host)) return Promise.resolve(false)
+      let asked = waiting.get(host)
+      if (!asked) waiting.set(host, asked = ask({ host, command }).then((ok) => { (ok ? hosts : refused).add(host); waiting.delete(host); return ok }))
+      return asked
+    },
+    asking: async () => (await Promise.all([...waiting].map(async ([host, reply]) => `${host}：${await reply ? '已同意' : '不同意'}`))).join('；')
+  }, codex)
+}
+
 export const dropCaptures = async (id: string, files: string[], keep = '') => dropUnused(await docPath(id), files, keep)
 
 async function versionOf(id: string, file?: string) {
@@ -260,6 +315,7 @@ async function execute(id: string, req: ChatRequest, deps: ChatDeps, controller:
   const t = performance.now()
   const pages = lazyPages(id)
   const captured: Capture[] = []
+  const sandbox = editing ? undefined : researchBox(id, session.chat.conf, deps, controller.signal)
   // 写笔记的草稿：每 60ms 最多推一次；写完、出错或停止都要撤掉
   let drafting = false
   let draftAt = 0
@@ -339,11 +395,11 @@ async function execute(id: string, req: ChatRequest, deps: ChatDeps, controller:
       }
     }
     const hasPdf = await stat(join(folder, '00_original.pdf')).then(() => true, () => false)
-    const tools = !hasPdf ? [] : [...pageTools(pages.source, new Map()), ...(editing ? captureTools({
+    const tools = [...(sandbox?.tools ?? []), ...(!hasPdf ? [] : [...pageTools(pages.source, new Map()), ...(editing ? captureTools({
       ready: pages.ready,
       ...captureFrom(folder, { finder: pages.finder, crop: async (page, rect) => (await pages.ready()).crop(page, rect) }),
       onCaptured: (capture) => { captured.push(capture) }
-    }) : [])]
+    }) : [])])]
     const handover = again && (again.draft ? '' : '\n稿子在暂停期间改过，一切以现在的 doc.md 为准，之前核对过的地方也要按它重看。') + (again.draft && again.text !== undefined ? '\n用户看过做到一半的稿子，去掉了其中几处改动；现在的 doc.md 是去掉以后的，不要再改回去。' : '') + (resume ? await sincePause(id) : '') + (again.said ? '\n用户现在补充说：\n' + again.said : '')
     let result = await runTurn(session.chat, {
       req: checkpoint ? { ...req, message: objective } : req,
@@ -399,6 +455,7 @@ async function execute(id: string, req: ChatRequest, deps: ChatDeps, controller:
     await saving
     if (captured.length) await dropCaptures(id, captured.map((c) => c.file), await readFile(join(session.chat.dir, 'doc.md'), 'utf8').catch(() => '')).catch(() => {})
     await pages.close()
+    await sandbox?.close()
     session.busy = false
   }
 }

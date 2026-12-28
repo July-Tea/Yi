@@ -1,4 +1,4 @@
-import type { ChatActivity, ChatEvent, ChatReplyPart, Capture, ImageEdit, Preference, Wrote } from './types'
+import type { ChatActivity, ChatEvent, ChatReplyPart, Capture, ImageEdit, SandboxAsk, Preference, Wrote } from './types'
 
 /** 一条正在处理的回复里，随事件一点点长出来的部分。主进程和界面用同一套规则往里加 */
 export interface LiveReply {
@@ -7,6 +7,8 @@ export interface LiveReply {
   images?: { edit: ImageEdit; restored?: boolean }[]
   captures?: Capture[]
   wrote?: Wrote[]
+  /** 正在等用户答复的联网请求 */
+  ask?: SandboxAsk
 }
 /** 正在处理的这一轮：用户说的话和到目前为止的过程。窗口关掉再打开时补给界面 */
 export interface LiveRun { message: string; prompt?: string; quote?: string; doing: string; reply: LiveReply }
@@ -36,6 +38,7 @@ export function grow<T extends LiveReply>(m: T, e: ChatEvent): T {
     case 'image': return { ...m, images: [...(m.images ?? []), { edit: e.edit }] }
     case 'capture': return { ...m, captures: [...(m.captures ?? []), e.capture] }
     case 'wrote': return { ...m, wrote: [...(m.wrote ?? []), { what: e.what, text: e.text, ref: e.ref, under: e.under, within: e.within, layout: e.layout, patch: e.patch }] }
+    case 'ask': return { ...m, ask: e.ask ?? undefined }
     case 'remembered': return { ...m, remembered: [...(m.remembered ?? []), { preference: e.preference }] }
     default: return m
   }
