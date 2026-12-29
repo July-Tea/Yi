@@ -15,7 +15,7 @@ for (const id of ['doc1', 'doc2']) {
 const errors = []
 let app, page
 const watch = (p) => { p.setDefaultTimeout(8000); p.on('pageerror', (e) => errors.push(e.message)); return p }
-const start = async () => { app = await launch(data, { LIBRARY_DIR: join(data, 'lib') }); page = watch(await app.firstWindow()); await page.locator('[data-doc="doc2"]').waitFor() }
+const start = async () => { app = await launch(data, { LIBRARY_DIR: join(data, 'lib'), YI_E2E_STAY: '1' /* 要核对窗口的位置 */ }); page = watch(await app.firstWindow()); await page.locator('[data-doc="doc2"]').waitFor() }
 const wait = (n) => page.waitForTimeout(n)
 const size = (w, h = 760) => app.evaluate(({ BrowserWindow }, [w, h]) => BrowserWindow.getAllWindows()[0].setSize(w, h), [w, h])
 const columns = () => page.evaluate(() => {

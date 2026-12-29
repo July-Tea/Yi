@@ -118,7 +118,7 @@ try {
     await panel.getByRole('tab', { name: '研究' }).click(); await page.locator('[data-note-page]').waitFor({ state: 'hidden' })
 
     // ── 滚动：在底部就跟着，往上翻了不拉走；问的那句钉在上面 ──
-    script = [{ slow: 12, content: Array.from({ length: 70 }, (_, i) => `第 ${i} 段，说得长一点好让它滚起来。`).join('\n\n') }]
+    script = [{ slow: 12, content: Array.from({ length: 300 }, (_, i) => `第 ${i} 段，说得长一点好让它滚起来。`).join('\n\n') }]
     await say('慢慢讲')
     const box = panel.locator('[data-chat-scroll]')
     const left = () => box.evaluate((e) => e.scrollHeight - e.scrollTop - e.clientHeight)

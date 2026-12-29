@@ -73,7 +73,7 @@ try {
   await shot('light')
   const names = (seen[0].tools ?? []).map((t) => t.function.name)
   for (const t of ['make_widget', 'edit_widget', 'read_widget', 'move_blocks_notes', 'arrange_notes', 'style_blocks_notes', 'style_table_notes']) assert(names.includes(t), t)
-  assert(!names.some((t) => ['bash', 'write', 'edit'].includes(t)))
+  assert(!names.some((t) => ['write', 'edit'].includes(t)), '研究不能改稿子') // bash 有，但只在沙箱里
   // ── 能操作，记得住 ──
   await inside().locator('#r').focus(); await page.keyboard.press('ArrowRight'); await page.keyboard.press('ArrowRight')
   assert.equal(await inside().locator('#o').textContent(), '0.6')
