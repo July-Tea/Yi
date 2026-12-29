@@ -107,17 +107,19 @@ try {
   await page.keyboard.press('Meta+w')
   assert.deepEqual(await page.evaluate(() => window.__w), [true, false], '设置关了以后，⌘W 照旧关窗口')
 
-  // 关窗口再开：还是这一篇、这个视图、这么大
-  const size0 = await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].getSize())
+  // 关窗口再开：还是这一篇、这个视图、这个位置和大小
+  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setBounds({ x: 120, y: 90, width: 1100, height: 700 })); await wait(300)
+  const size0 = await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].getBounds())
   await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].close()); await new Promise((r) => setTimeout(r, 400))
   const next = app.waitForEvent('window'); await app.evaluate(({ app }) => void app.emit('activate')); page = watch(await next)
   await page.locator('.reading-column .reading h1', { hasText: 'Title doc2' }).waitFor()
-  assert.deepEqual(await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].getSize()), size0)
+  assert.deepEqual(await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].getBounds()), size0)
   await wait(600); beside(await columns(), '重开后'); assert.equal((await panes()).length, 2, '重开后还是分着屏')
-  await app.close()
+  const gone = app.waitForEvent('close'); await app.evaluate(({ app }) => void setTimeout(() => app.quit())); await gone
 
-  // 退出应用再开：还是原来那一页
+  // 退出应用再开：还是原来那一页，窗口还在原处、还是那么大
   await start(); await page.locator('.reading-column .reading h1', { hasText: 'Title doc2' }).waitFor()
+  assert.deepEqual(await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].getBounds()), size0)
   assert.deepEqual(errors, [])
   console.log('通过')
 } catch (e) { await page?.screenshot({ path: join(shots, 'failed.png') }).catch(() => {}); console.error('截图在 ' + shots); throw e } finally { await app?.close().catch(() => {}) }

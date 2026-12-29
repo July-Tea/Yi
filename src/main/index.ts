@@ -1,5 +1,5 @@
 import { cancelLocationOcr, ocrStatus, readOcrPages, recognizePages, saveOcrPages } from './location-ocr'
-import { app, BrowserWindow, dialog, ipcMain, nativeTheme, net, protocol, shell } from 'electron'
+import { app, BrowserWindow, dialog, ipcMain, nativeTheme, net, protocol, screen, shell } from 'electron'
 import { readFileSync, writeFileSync } from 'node:fs'
 import { access, readFile, readdir } from 'node:fs/promises'
 import { join } from 'node:path'
@@ -44,7 +44,7 @@ let mainWindow: BrowserWindow | null = null
 const hidden = !app.isPackaged && !!process.env.YI_E2E_HIDDEN
 if (hidden) app.setActivationPolicy?.('accessory')
 
-/** 看着的那一页：退出应用时存盘，下次打开接着看。窗口的位置只在内存里 */
+/** 看着的那一页和窗口的位置大小：退出应用时存盘，下次打开接着用 */
 const pageFile = () => join(app.getPath('userData'), 'last-page.json')
 function savedPage(): LastPage | null {
   try {
@@ -54,6 +54,16 @@ function savedPage(): LastPage | null {
 }
 let lastPage: LastPage | null = null
 let lastBounds: Electron.Rectangle | null = null
+const boundsFile = () => join(app.getPath('userData'), 'window.json')
+function savedBounds(): Electron.Rectangle | null {
+  try {
+    const b = JSON.parse(readFileSync(boundsFile(), 'utf8'))
+    if (![b?.x, b?.y, b?.width, b?.height].every(Number.isFinite)) return null
+    // 上次那块屏幕可能已经拔掉了：标题栏落不到任何屏幕上，就只留大小，位置交给系统
+    const seen = screen.getAllDisplays().some(({ workArea: a }) => b.x < a.x + a.width - 100 && b.x + b.width > a.x + 100 && b.y >= a.y && b.y < a.y + a.height - 40)
+    return seen ? b : ({ width: b.width, height: b.height } as Electron.Rectangle)
+  } catch { return null }
+}
 
 /** 设置改了没保存：关窗口、退出前先到界面上问。leaving 是问完要接着做的 */
 let held = false
@@ -82,7 +92,8 @@ function createWindow() {
     ...(hidden ? { show: false, opacity: 0 } : {}),
     webPreferences: { preload: join(__dirname, '../preload/index.js'), sandbox: true, contextIsolation: true, additionalArguments: lastPage ? [`--yi-page=${encodeURIComponent(JSON.stringify(lastPage))}`] : [] }
   })
-  win.on('close', (e) => { if (askFirst(e, 'close')) return; lastBounds = win.getNormalBounds() })
+  win.on('close', (e) => { if (askFirst(e, 'close')) return; // 最大化时记眼前的大小；全屏时记进全屏之前的
+    lastBounds = win.isFullScreen() ? win.getNormalBounds() : win.getBounds() })
   mainWindow = win
   if (hidden) {
     win.setIgnoreMouseEvents(true)
@@ -411,11 +422,13 @@ app.on('before-quit', (e) => {
 app.on('child-process-gone', (_e, d) => log.error(`子进程异常：${d.type} ${d.reason} exitCode=${d.exitCode}`))
 
 app.on('will-quit', () => {
+  try { if (lastBounds) writeFileSync(boundsFile(), JSON.stringify(lastBounds)) } catch (e) { log.warn(`没记下退出前的窗口大小：${String(e)}`) }
   try { writeFileSync(pageFile(), JSON.stringify(lastPage)) } catch (e) { log.warn(`没记下退出前的页面：${String(e)}`) }
 })
 
 app.whenReady().then(() => {
   lastPage = savedPage()
+  lastBounds = savedBounds()
   // yi-asset://doc/<文档id>/<相对路径>：仅提供文档文件夹内的本地图片。
   protocol.handle('yi-asset', async (request) => {
     try {
