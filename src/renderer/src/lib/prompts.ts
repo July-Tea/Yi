@@ -28,7 +28,7 @@ export function changePrompts(fn: (list: Prompt[]) => Prompt[]) {
   show(next)
   window.yi.prompts.save(tidyPrompts(next)).catch(() => toast.error('提示词没存上', { id: 'prompts' }))
 }
-export const newPrompt = (p: Partial<Prompt> = {}): Prompt => ({ name: '', text: '', ask: true, edit: false, ...p, id: crypto.randomUUID() })
+export const newPrompt = (p: Partial<Prompt> = {}): Prompt => ({ name: '', text: '', ...p, id: crypto.randomUUID() })
 
 /* 从菜单里去管理：由 App 打开设置 */
 const asked = new Set<() => void>()

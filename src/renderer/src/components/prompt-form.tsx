@@ -6,15 +6,6 @@ import { Button } from '@/components/ui/button'
 import { changePrompts, newPrompt } from '@/lib/prompts'
 import { cn } from '@/lib/utils'
 
-/** 用在哪；至少留一处 */
-export function PromptUse({ value, onChange }: { value: Pick<Prompt, 'ask' | 'edit'>; onChange(patch: Partial<Prompt>): void }) {
-  const one = (key: 'ask' | 'edit', label: string) => (
-    <button type="button" aria-pressed={value[key]} className={cn('focus-visible:ring-ring/50 rounded-md border px-2.5 py-0.5 text-xs leading-[1.125rem] outline-none focus-visible:ring-2', value[key] ? 'border-foreground font-medium' : 'text-muted-foreground hover:text-foreground')}
-      onClick={() => { if (!value[key] || value[key === 'ask' ? 'edit' : 'ask']) onChange({ [key]: !value[key] }) }}>{label}</button>
-  )
-  return <div role="group" aria-label="用在" className="flex items-center gap-1.5"><span className="text-muted-foreground mr-0.5 text-xs">用在</span>{one('ask', '研究')}{one('edit', '修改')}</div>
-}
-
 export const PROMPT_TEXT = 'yi-serif placeholder:text-muted-foreground/70 field-sizing-content text-base leading-[1.85]'
 
 /** 就地存一条；保存后排到最后 */
@@ -37,7 +28,6 @@ export function PromptForm({ start, inline, onDone }: { start: Partial<Prompt>; 
         <div className="mt-1 flex"><FillArea fill aria-label="内容" placeholder="内容" value={p.text} onChange={(e) => set({ text: e.target.value })} className={cn(PROMPT_TEXT, 'max-h-56 min-h-20 pb-3 text-[.9375rem]')} /></div>
       </div>
       <div className="flex shrink-0 items-center gap-1 border-t p-1.5 pl-3.5">
-        <PromptUse value={p} onChange={set} />
         <span className="flex-1" />
         <Button type="button" size="xs" variant="ghost" className="text-muted-foreground" onClick={onDone}>取消</Button>
         <Button type="button" size="xs" disabled={!ready} onClick={save}>保存</Button>

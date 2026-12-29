@@ -68,8 +68,8 @@ const say = async (text) => { await panel.locator('textarea').fill(text); await 
 const idle = () => panel.getByRole('button', { name: '发送' }).waitFor()
 const now = () => page.evaluate(() => [...(CSS.highlights.get('yi-mark-now') ?? [])].map(String).join(''))
 const stored = () => JSON.parse(readFileSync(join(data, 'prompts.json'), 'utf8'))
-const P = (id, name, text, ask = true, edit = false) => ({ id, name, text, ask, edit })
-const START = [P('1', '这篇讲了什么', '用三句话说清楚。'), P('2', '比较两种方法', '把 {{方法一}} 和 {{方法二}} 放在一起比，说清做法、代价、各自适合什么情况。'), P('3', '挑毛病', '站在审稿人的角度，找出最弱的地方。'), P('4', '统一译名', '全文的 {{英文词}} 统一译成 {{中文词}}。', false, true)]
+const P = (id, name, text) => ({ id, name, text })
+const START = [P('1', '这篇讲了什么', '用三句话说清楚。'), P('2', '比较两种方法', '把 {{方法一}} 和 {{方法二}} 放在一起比，说清做法、代价、各自适合什么情况。'), P('3', '挑毛病', '站在审稿人的角度，找出最弱的地方。'), P('4', '统一译名', '全文的 {{英文词}} 统一译成 {{中文词}}。')]
 const box = panel.locator('[data-ask-box] textarea')
 const menu = page.getByRole('listbox', { name: '命令' })
 const names = () => menu.getByRole('option').locator('> span:first-child').allInnerTexts()
@@ -92,34 +92,34 @@ try {
   await openPanel()
 
   if (runs('1')) {
-    // ── 一条都没有：打「/」能去新建、去管理；管理页是一张空白的 ──
+    // ── 一条都没有：打「/」能去新建、去管理；管理直接到研究那一页 ──
     await box.click(); await page.keyboard.type('/')
     await panel.getByRole('button', { name: '管理' }).waitFor(); assert.equal(await menu.getByRole('option').count(), 0); await shot('none')
     await panel.getByRole('button', { name: '管理' }).click()
-    const room = page.locator('[data-prompts]'); await room.waitFor(); assert.equal(await box.inputValue(), '')
-    const name = room.getByLabel('名字'), body = room.getByLabel('内容'), rows = room.locator('button[draggable]')
-    await wait(250); await shot('empty')
+    const room = page.locator('[data-prompts]'), pen = page.locator('[data-prompt-editor]'); await room.waitFor(); assert.equal(await box.inputValue(), '')
+    const name = pen.getByLabel('名字'), body = pen.getByLabel('内容'), rows = room.locator('button[draggable]')
+    const fresh = () => room.getByRole('button', { name: '新增提示词' }).click(), back = () => pen.getByRole('button', { name: '返回' }).click()
+    assert.equal(await rows.count(), 0); await wait(250); await shot('empty')
+    await fresh(); await until('光标在名字', () => name.evaluate((e) => e === document.activeElement))
     await name.fill('比较'); await body.fill('把 {{方法一}} 和 {{方法二}} 放在一起比，说清做法、代价，各自适合什么情况，写长一点看看折行之后两层字是不是还对得上。\n\n第二段也写一点。')
-    assert.equal(await room.locator('[data-fill] .yi-blank').count(), 2); assert(await aligned(room), '两层字对得齐')
-    await room.getByRole('button', { name: '修改', exact: true }).click(); await room.getByRole('button', { name: '研究', exact: true }).click(); await room.getByRole('button', { name: '修改', exact: true }).click()
-    await until('存下来', () => stored()[0]?.edit === true && stored()[0].ask === false && stored()[0].name === '比较'); await shot('one')
-    // ── 新建、空的不留、排序、再存一份、删掉撤销、搜 ──
-    await room.getByRole('button', { name: '新建提示词' }).click(); await until('光标在名字', () => name.evaluate((e) => e === document.activeElement))
-    await page.keyboard.type('挑毛病'); await page.keyboard.press('Tab')
-    await body.fill('找出最弱的地方'); await room.getByRole('button', { name: '新建提示词' }).click(); assert.equal(await rows.count(), 3)
-    await rows.nth(1).click(); assert.equal(await rows.count(), 2, '什么都没写的不留')
-    await rows.first().focus(); await page.keyboard.press('Alt+ArrowDown'); await until('键盘排序', () => stored().map((p) => p.name).join() === '比较,挑毛病')
-    await rows.nth(1).dragTo(rows.first()); await until('拖动排序', () => stored().map((p) => p.name).join() === '挑毛病,比较')
-    await rows.nth(1).click(); await room.getByRole('button', { name: '再存一份' }).click(); await until('多一份', () => stored().map((p) => p.name).join() === '挑毛病,比较,比较 2')
-    await room.getByRole('button', { name: '删除' }).click(); await room.getByText('已删除「比较 2」').waitFor(); await until('删了', () => stored().length === 2); await shot('gone')
-    await room.getByRole('button', { name: '撤销' }).click(); await until('撤销', () => stored().length === 3)
-    await room.getByLabel('搜索提示词').fill('最弱'); assert.equal(await rows.count(), 1); await room.getByLabel('搜索提示词').fill('')
+    assert.equal(await pen.locator('[data-fill] .yi-blank').count(), 2); assert(await aligned(pen), '两层字对得齐')
+    await until('存下来', () => stored()[0]?.name === '比较' && stored()[0].text.startsWith('把')); await shot('one'); await back()
+    // ── 新增、空的不留、排序、再存一份、删掉撤销、搜 ──
+    await fresh(); await page.keyboard.type('挑毛病'); await page.keyboard.press('Tab')
+    await body.fill('找出最弱的地方'); await page.keyboard.press('Escape'); await pen.waitFor({ state: 'detached' }); assert.equal(await rows.count(), 2, 'Esc 先回到列表')
+    await fresh(); await back(); await until('什么都没写的不留', async () => (await rows.count()) === 2)
+    await rows.nth(1).focus(); await page.keyboard.press('Alt+ArrowUp'); await until('键盘排序', () => stored().map((p) => p.name).join() === '挑毛病,比较')
+    await rows.nth(1).dragTo(rows.first()); await until('拖动排序', () => stored().map((p) => p.name).join() === '比较,挑毛病')
+    await rows.nth(1).click(); await pen.getByRole('button', { name: '再存一份' }).click(); await until('多一份', () => stored().map((p) => p.name).join() === '比较,挑毛病,挑毛病 2'); await shot('list')
+    await rows.nth(1).click(); await pen.getByRole('button', { name: '删除' }).click(); await room.getByText('已删除“挑毛病”').waitFor(); await until('删了', () => stored().length === 2); await shot('gone')
+    await room.getByRole('button', { name: '撤销' }).click(); await until('撤回原处', () => stored().map((p) => p.name).join() === '比较,挑毛病,挑毛病 2')
+    assert.equal(await room.getByLabel('搜索提示词').count(), 0, '没几条不给搜索')
+    for (let i = 0; i < 5; i++) { await fresh(); await name.fill('第' + i); await back() }
+    await room.getByLabel('搜索提示词').fill('最弱'); assert.equal(await rows.count(), 2); await room.getByLabel('搜索提示词').fill('')
     assert.equal(await page.getByRole('button', { name: '保存', exact: true }).count(), 0, '改了就存，没有保存按钮')
     await page.emulateMedia({ colorScheme: 'dark' }); await wait(500); await shot('dark'); await page.emulateMedia({ colorScheme: 'light' })
-    for (let i = 0; i < 3; i++) await room.getByRole('button', { name: '删除' }).click()
-    assert.equal(await rows.count(), 1); assert.equal(await name.inputValue(), ''); await until('删光', () => stored().length === 0)
-    await room.getByRole('button', { name: '撤销' }).click(); assert.equal(await rows.count(), 1); await until('撤回来', () => stored().length === 1)
-    await page.keyboard.press('Escape'); await room.waitFor({ state: 'detached' })
+    await page.getByRole('radio', { name: '转录' }).click(); await page.getByRole('textbox', { name: '新增偏好' }).waitFor(); assert.equal(await room.count(), 0)
+    await page.keyboard.press('Escape'); await page.getByRole('dialog', { name: '设置' }).waitFor({ state: 'detached' })
     const log = readFileSync(join(data, 'logs', 'main.log'), 'utf8'); assert(log.includes('prompts:save') && !/挑毛病|方法一/.test(log), '内容不进日志')
   } else {
     writeFileSync(join(data, 'prompts.json'), JSON.stringify(START)); await page.reload(); await openPanel()
@@ -128,7 +128,7 @@ try {
   if (runs('2')) {
     // ── 搜、发：气泡里只有名字，点开时那一行不动 ──
     await box.click(); await page.keyboard.type('/'); await menu.waitFor(); await wait(200)
-    assert.deepEqual(await names(), ['这篇讲了什么', '比较两种方法', '挑毛病'], '只列用在研究的'); await shot('menu')
+    assert.deepEqual(await names(), ['这篇讲了什么', '比较两种方法', '挑毛病', '统一译名']); await shot('menu')
     script = [{ content: Array.from({ length: 24 }, (_, i) => `第 ${i} 段。`).join('\n\n') }]
     await page.keyboard.press('Enter'); await panel.getByText('第 23 段').waitFor(); await idle()
     assert(JSON.stringify(heard()).includes('用三句话说清楚。')); assert.equal(await box.inputValue(), '')
@@ -168,9 +168,9 @@ try {
   }
 
   if (runs('3')) {
-    // ── 修改：命令在前，提示词在后；命令后面写内容时不弹提示词 ──
+    // ── 修改：只有命令，没有提示词 ──
     await panel.getByRole('tab', { name: '修改' }).click(); await box.click(); await page.keyboard.type('/'); await menu.waitFor()
-    assert.deepEqual(await names(), ['/goal', '统一译名']); await wait(200); await shot('edit')
+    assert.deepEqual(await names(), ['/goal']); assert.equal(await panel.getByRole('button', { name: '管理' }).count(), 0); await wait(200); await shot('edit')
     await box.fill('/goal 全文'); assert.equal(await menu.count(), 0); await box.fill('')
     // ── 笔记页 ──
     await panel.getByRole('tab', { name: '研究' }).click(); await page.keyboard.press('Meta+Shift+KeyN')

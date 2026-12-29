@@ -628,7 +628,7 @@ export function ChatPanel({ mode, docId, file, text, translated, hasPdf, onLink,
             {from > 0 && <div className="grid pt-3"><Button size="xs" variant="ghost" className="text-muted-foreground justify-self-center" onClick={() => { stuck.current = false; setShown((n) => n + PAGE * 2) }}>更早的对话</Button></div>}
             {turns.map((turn) => (
               <section key={turn[0].i} data-turn="" className={cn('group/turn -mx-1 grid min-w-0 gap-2 px-1 pb-3', !turn.some(({ m }) => m.live) && '[content-visibility:auto] [contain-intrinsic-size:auto_12rem]')}>
-                {turn.map(({ m, i }) => (m.role === 'agent' ? answer(m, i) : <Asked key={i} text={m.text} quote={m.quote} editing={editing} prompt={m.prompt} onReuse={() => reuse(m)} onSave={m.prompt || (editing && commandTag(m.text)) || m.text === REFIGURE ? undefined : () => asking.save(m.text)} />))}
+                {turn.map(({ m, i }) => (m.role === 'agent' ? answer(m, i) : <Asked key={i} text={m.text} quote={m.quote} editing={editing} prompt={m.prompt} onReuse={() => reuse(m)} onSave={editing || m.prompt || m.text === REFIGURE ? undefined : () => asking.save(m.text)} />))}
               </section>
             ))}
           </div>

@@ -3,7 +3,7 @@ import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type R
 import { X } from 'lucide-react'
 import type { ChatMode } from '@shared/types'
 import { LEAD, matchCommands, parseCommand, type SlashCommand } from '@shared/work'
-import { nextBlank, promptTitle, promptsFor, searchPrompts, type Prompt } from '@shared/prompts'
+import { nextBlank, promptTitle, readyPrompts, searchPrompts, type Prompt } from '@shared/prompts'
 import { PromptForm } from '@/components/prompt-form'
 import { SlashMenu, useSlashMenu, type SlashItem } from '@/components/slash-menu'
 import { Button } from '@/components/ui/button'
@@ -16,6 +16,7 @@ const origins = new Map<string, string>()
 export function useAsking({ keep, mode, value, onValue, input, past, commands = NONE, inline, onCommand, onSay }: {
   /** 哪一个框 */
   keep: string
+  /** 提示词只在研究里用；修改靠偏好，「/」只有命令 */
   mode: ChatMode
   value: string
   onValue(value: string): void
@@ -41,7 +42,7 @@ export function useAsking({ keep, mode, value, onValue, input, past, commands = 
     if (!LEAD.test(value) || value.includes('\n')) return []
     const typed = commands.length ? parseCommand(value) : null
     // 命令已经打全了、后面在写内容：不拿提示词去占回车键
-    const rest = typed && (typed.do !== 'start' || /\s/.test(value)) ? [] : searchPrompts(promptsFor(prompts, mode), value.slice(1))
+    const rest = mode === 'edit' || typed && (typed.do !== 'start' || /\s/.test(value)) ? [] : searchPrompts(readyPrompts(prompts), value.slice(1))
     return [...matchCommands(commands, value).map((command) => ({ command })), ...rest.map((prompt) => ({ prompt }))]
   }, [value, commands, prompts, mode])
 
@@ -61,7 +62,7 @@ export function useAsking({ keep, mode, value, onValue, input, past, commands = 
     if (change || nextBlank(p.text) || !onSay(p.text.trim(), promptTitle(p))) return put(p)
     onValue('')
   }
-  const menu = useSlashMenu(found, value, value.length === 1 && LEAD.test(value), pick)
+  const menu = useSlashMenu(found, value, mode === 'ask' && value.length === 1 && LEAD.test(value), pick)
 
   const send = () => {
     const message = value.trim()
@@ -95,7 +96,7 @@ export function useAsking({ keep, mode, value, onValue, input, past, commands = 
   const clear = () => { if (LEAD.test(value)) onValue('') }
   const closeForm = () => { setForm(null); input.current?.focus({ preventScroll: true }) }
   const above: ReactNode = form ? <PromptForm start={form} inline={inline} onDone={closeForm} />
-    : menu.open && <SlashMenu id={id} items={menu.items} active={menu.active} inline={inline} onHover={menu.setAt} onPick={pick} onNew={() => { clear(); setForm({ ask: mode === 'ask', edit: mode === 'edit' }) }} onManage={() => { clear(); managePrompts() }} />
+    : menu.open && <SlashMenu id={id} items={menu.items} active={menu.active} inline={inline} onHover={menu.setAt} onPick={pick} {...(mode === 'ask' && { onNew: () => { clear(); setForm({}) }, onManage: () => { clear(); managePrompts() } })} />
   return {
     /** 弹在框上面的菜单，或新建提示词的小卡片 */
     above,
@@ -104,7 +105,7 @@ export function useAsking({ keep, mode, value, onValue, input, past, commands = 
     drop: () => { onValue(''); caret(0) },
     onKey, send,
     /** 把说过的一句存成提示词 */
-    save: (text: string) => setForm({ text, ask: mode === 'ask', edit: mode === 'edit' }),
+    save: (text: string) => setForm({ text }),
     field: { onBlur: () => menu.close(), 'aria-haspopup': 'listbox', 'aria-controls': menu.open ? id : undefined, 'aria-activedescendant': menu.items.length ? `${id}-${menu.active}` : undefined } as const
   }
 }

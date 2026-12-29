@@ -1,21 +1,10 @@
-import { useEffect, useId, useRef, useState } from 'react'
-import { Trash2 } from 'lucide-react'
+import { useEffect, useRef, useState } from 'react'
+import { Plus, Trash2 } from 'lucide-react'
 import { toast } from 'sonner'
 import type { Preference } from '@shared/types'
 import { Button } from '@/components/ui/button'
 import { Switch } from '@/components/ui/switch'
 import { cn } from '@/lib/utils'
-
-const examples = ['删掉目录和图表目录', '图注统一写成 “Figure 1.”', '人名保留英文，不翻译']
-
-/** 来源与日期：分得清哪些是自己写的，哪些是 Agent 从对话里记下的。 */
-function origin(p: Preference) {
-  const from = p.source === 'chat' ? '来自对话' : '手动添加'
-  const at = new Date(p.createdAt)
-  if (Number.isNaN(at.getTime())) return from
-  const sameYear = at.getFullYear() === new Date().getFullYear()
-  return `${at.toLocaleDateString('zh-CN', { year: sameYear ? undefined : 'numeric', month: 'long', day: 'numeric' })}${from}`
-}
 
 function PreferenceRow({ item, index, onUpdate, onRemove }: {
   item: Preference
@@ -33,7 +22,7 @@ function PreferenceRow({ item, index, onUpdate, onRemove }: {
     if (saved && field.value.trim() === text) field.value = saved.text
   }
   return (
-    <li className="group flex min-w-0 items-start gap-3 py-2.5 pr-4 pl-2">
+    <li className="group flex min-w-0 items-start gap-3 py-2 pr-4 pl-2">
       <div className="min-w-0 flex-1">
         <textarea
           rows={1}
@@ -50,7 +39,6 @@ function PreferenceRow({ item, index, onUpdate, onRemove }: {
             e.currentTarget.blur()
           }}
         />
-        <p className="text-muted-foreground px-2 text-xs leading-5">{origin(item)}{!item.enabled && '，已停用'}</p>
       </div>
       <div className="flex h-8 shrink-0 items-center gap-2">
         <Button
@@ -63,7 +51,7 @@ function PreferenceRow({ item, index, onUpdate, onRemove }: {
   )
 }
 
-/** 设置里的「偏好」：看 Agent 记下了什么，改、停用、删除，或自己加一条。改动立即生效。 */
+/** 设置「指令」里的转录：偏好一条一行，改、停用、删除，或在最后一行加。改动立即生效。 */
 export function PreferenceSettings() {
   const [items, setItems] = useState<Preference[] | null>(null)
   const [draft, setDraft] = useState('')
@@ -71,7 +59,6 @@ export function PreferenceSettings() {
   const [adding, setAdding] = useState(false)
   const [removed, setRemoved] = useState<Preference | null>(null)
   const draftField = useRef<HTMLTextAreaElement>(null)
-  const draftId = useId()
   const fail = (e: unknown) => void toast.error(e instanceof Error ? e.message : String(e))
 
   useEffect(() => {
@@ -127,72 +114,40 @@ export function PreferenceSettings() {
     }
   }
 
-  const active = items?.filter((p) => p.enabled).length ?? 0
-
+  if (loadFailed) return <p role="alert" className="text-destructive px-1 text-sm">偏好没读出来</p>
+  if (!items) return null
   return (
-    <>
-      <section className="grid min-w-0 gap-2">
-        <div className="px-1">
-          <label htmlFor={draftId} className="text-sm font-medium">新增偏好</label>
-          <p className="text-muted-foreground mt-0.5 text-xs">写下你的处理习惯，之后的转录、翻译和对话都会照做。</p>
-        </div>
-        <form className="bg-card focus-within:border-ring focus-within:ring-ring/30 min-w-0 rounded-xl border focus-within:ring-2" onSubmit={(e) => { e.preventDefault(); void add() }}>
+    <div className="grid min-w-0 gap-2">
+      <ul className="bg-card min-w-0 divide-y overflow-hidden rounded-xl border">
+        {items.map((p, index) => (
+          <PreferenceRow key={p.id} item={p} index={index} onUpdate={(patch) => update(p.id, patch)} onRemove={() => void remove(p)} />
+        ))}
+        <li className="focus-within:bg-muted/50 flex min-w-0 items-start gap-2 py-2 pr-4 pl-4">
+          <Plus aria-hidden className="text-muted-foreground mt-2 size-4 shrink-0" />
           <textarea
             ref={draftField}
-            id={draftId}
+            rows={1}
             value={draft}
-            placeholder="例如：参考文献保留原文，不翻译"
-            rows={2}
-            className="placeholder:text-muted-foreground block max-h-48 min-h-16 w-full min-w-0 resize-none bg-transparent px-4 pt-3 text-sm leading-6 outline-none [field-sizing:content]"
+            aria-label="新增偏好"
+            placeholder="新增"
+            data-own-escape={draft ? '' : undefined}
+            className="placeholder:text-muted-foreground block w-full min-w-0 resize-none bg-transparent py-1 text-sm leading-6 outline-none [field-sizing:content]"
             onChange={(e) => setDraft(e.target.value)}
+            onBlur={() => void add()}
             onKeyDown={(e) => {
-              if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
-                e.preventDefault()
-                void add()
-              }
+              if (e.nativeEvent.isComposing) return
+              if (e.key === 'Escape') setDraft('')
+              else if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); void add() }
             }}
           />
-          <div className="flex items-center justify-between gap-3 py-2 pr-2 pl-4">
-            <span className="text-muted-foreground text-xs">按回车添加</span>
-            <Button size="sm" type="submit" disabled={!items || !draft.trim() || adding}>添加</Button>
-          </div>
-        </form>
-      </section>
-
-      <section className="grid min-w-0 gap-2">
-        <div className="px-1">
-          <h4 className="text-sm font-medium">已保存的偏好</h4>
-          {!!items?.length && <p className="text-muted-foreground mt-0.5 text-xs tabular-nums">共 {items.length} 条，启用 {active} 条。点文字即可修改，自动保存。</p>}
+        </li>
+      </ul>
+      {removed && (
+        <div role="status" className="text-muted-foreground flex min-w-0 items-center gap-2 px-1 text-xs">
+          <span className="min-w-0 truncate">已删除“{removed.text}”</span>
+          <Button key={removed.id} autoFocus type="button" variant="ghost" size="sm" className="text-foreground h-7 shrink-0 px-2 text-xs" onClick={() => void restore(removed)}>撤销</Button>
         </div>
-        {loadFailed && <p role="alert" className="text-destructive px-1 text-sm">无法读取偏好。请重新打开此页重试。</p>}
-        {!items && !loadFailed && <p role="status" className="text-muted-foreground px-1 text-sm">正在读取偏好…</p>}
-        {items?.length === 0 && (
-          <div className="grid gap-3 rounded-xl border border-dashed px-4 py-5">
-            <div>
-              <p className="text-sm">还没有保存的偏好</p>
-              <p className="text-muted-foreground mt-0.5 text-xs leading-5">在对话里告诉 Agent 你的习惯，它也会记到这里。或者从一个例子开始：</p>
-            </div>
-            <div className="flex flex-wrap gap-2">
-              {examples.map((text) => (
-                <Button key={text} type="button" variant="outline" size="sm" className="font-normal" onClick={() => { setDraft(text); draftField.current?.focus() }}>{text}</Button>
-              ))}
-            </div>
-          </div>
-        )}
-        {!!items?.length && (
-          <ul className="bg-card min-w-0 divide-y overflow-hidden rounded-xl border">
-            {items.map((p, index) => (
-              <PreferenceRow key={p.id} item={p} index={index} onUpdate={(patch) => update(p.id, patch)} onRemove={() => void remove(p)} />
-            ))}
-          </ul>
-        )}
-        {removed && (
-          <div role="status" className="text-muted-foreground flex min-w-0 items-center gap-2 px-1 text-xs">
-            <span className="min-w-0 truncate">已删除“{removed.text}”</span>
-            <Button key={removed.id} autoFocus type="button" variant="ghost" size="sm" className="text-foreground h-7 shrink-0 px-2 text-xs" onClick={() => void restore(removed)}>撤销</Button>
-          </div>
-        )}
-      </section>
-    </>
+      )}
+    </div>
   )
 }

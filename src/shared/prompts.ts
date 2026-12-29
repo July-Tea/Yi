@@ -1,13 +1,9 @@
-/** 提示词：用户存下来反复用的话。空写成 {{名字}}，发送前再填；存成什么样、怎么认空、怎么搜都在这里。 */
-import type { ChatMode } from './types'
+/** 提示词：用户存下来、研究时反复用的话（笔记页、划词问 AI 也算）。空写成 {{名字}}，发送前再填；存成什么样、怎么认空、怎么搜都在这里。 */
 
 export interface Prompt {
   id: string
   name: string
   text: string
-  /** 用在哪：研究（笔记页、划词问 AI 也算）、修改，至少有一处 */
-  ask: boolean
-  edit: boolean
 }
 
 const BLANK = /\{\{([^{}\n]+)\}\}/g
@@ -43,8 +39,8 @@ export const searchPrompts = (list: Prompt[], query: string) => {
   const q = query.trim().toLowerCase()
   return q ? list.filter((p) => (p.name + '\n' + p.text).toLowerCase().includes(q)) : list
 }
-/** 这里能用、有内容的 */
-export const promptsFor = (list: Prompt[], mode: ChatMode) => list.filter((p) => p[mode] && p.text.trim())
+/** 有内容、能发的 */
+export const readyPrompts = (list: Prompt[]) => list.filter((p) => p.text.trim())
 
 export function movePrompt(list: Prompt[], id: string, to: number): Prompt[] {
   const at = list.findIndex((p) => p.id === id)
@@ -60,7 +56,7 @@ export function parsePrompts(raw: unknown): Prompt[] {
   const seen = new Set<string>()
   return raw.flatMap((r: Partial<Prompt> | null) => {
     if (!r || typeof r.id !== 'string' || seen.has(r.id)) return []
-    const p = { id: r.id, name: typeof r.name === 'string' ? r.name : '', text: typeof r.text === 'string' ? r.text : '', ask: r.ask !== false || r.edit !== true, edit: r.edit === true }
+    const p = { id: r.id, name: typeof r.name === 'string' ? r.name : '', text: typeof r.text === 'string' ? r.text : '' }
     if (isEmpty(p)) return []
     seen.add(p.id)
     return [p]

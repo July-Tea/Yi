@@ -35,7 +35,7 @@ export function SlashMenu({ id, items, active, inline, onHover, onPick, onNew, o
   id: string; items: SlashItem[]; active: number
   /** 排在框的上面，不浮起来（小纸条里） */
   inline?: boolean
-  onHover(index: number): void; onPick(item: SlashItem, change: boolean): void; onNew(): void; onManage(): void
+  onHover(index: number): void; onPick(item: SlashItem, change: boolean): void; onNew?(): void; onManage?(): void
 }) {
   const list = useRef<HTMLUListElement>(null)
   useEffect(() => { list.current?.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: 'nearest' }) }, [active])
@@ -60,10 +60,10 @@ export function SlashMenu({ id, items, active, inline, onHover, onPick, onNew, o
           )
         })}
       </ul>
-      <div className={cn('text-muted-foreground flex shrink-0 gap-0.5 p-1', items.length > 0 && 'border-t')} onMouseDown={keep}>
+      {onNew && <div className={cn('text-muted-foreground flex shrink-0 gap-0.5 p-1', items.length > 0 && 'border-t')} onMouseDown={keep}>
         <Button type="button" size="xs" variant="ghost" onClick={onNew}>新建</Button>
         <Button type="button" size="xs" variant="ghost" onClick={onManage}>管理</Button>
-      </div>
+      </div>}
     </div>
   )
 }
