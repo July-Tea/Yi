@@ -27,6 +27,7 @@ const jobs = [
   ['layout', 'tests/e2e-layout.mjs'],
   ['quick', 'tests/e2e-quick.mjs'],
   ['twins', 'tests/e2e-twins.mjs'],
+  ['handover', 'tests/e2e-handover.mjs'],
   ['cite', 'tests/e2e-cite.mjs'],
   ['note-edit', 'tests/e2e-note-edit.mjs'],
   ['settings-leave', 'tests/e2e-settings-leave.mjs'],

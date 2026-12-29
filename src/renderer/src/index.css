@@ -20,6 +20,14 @@
   to { background-position: -120% 0; }
 }
 
+/* 铅笔划线：从左划到右，停一下，再从头来 */
+.yi-pen-line { animation: yi-pen-line 1.6s cubic-bezier(.45, 0, .3, 1) infinite; }
+@keyframes yi-pen-line {
+  from { transform: scaleX(0); opacity: 1; }
+  60%, 75% { transform: scaleX(1); opacity: 1; }
+  to { transform: scaleX(1); opacity: 0; }
+}
+
 :root {
   --radius: 0.5rem;
   --background: oklch(0.995 0 0);

@@ -22,7 +22,7 @@ import { preferenceSection } from '../memory-store'
 import { agentOf } from '../models'
 import { getSettings } from '../settings'
 import { PdfPages } from '../pdfpages'
-import { rememberTool } from './chat-tools'
+import { handoverTool, otherChatTool, rememberTool } from './chat-tools'
 import { citeFinder } from '../cite-pages'
 import { settleCites } from '@shared/cite'
 import { addNoteImage, applyNote, changeNote, changeMarks, listMarks, readNotes } from '../marks'
@@ -57,6 +57,8 @@ interface Session {
   resume?: string
   busy: boolean
 }
+
+const IMAGE_EDITS = new Set(['crop_image', 'trim_image', 'rotate_image', 'flip_image', 'resize_image', 'undo_image'])
 
 /** 提问和修改各有各的对话，互不影响，也能同时进行。 */
 const keyOf = (id: string, mode: ChatMode) => id + '|' + mode
@@ -161,7 +163,12 @@ async function open(id: string, deps: ChatDeps, mode: ChatMode): Promise<Session
     addWidget: (title, html) => addWidget(id, title, html),
     readWidget: (path) => readWidget(id, path)
   })
-  const base = mode === 'edit' ? [remember, ...images, ...study] : [...images.filter((t) => t.name === 'list_images' || t.name === 'view_image'), ...study, ...pages, ...onWeb(id, () => { const req = lives.get(keyOf(id, mode))?.req; return `${req?.message}\n${req?.selection}\n${req?.text}` })]
+  const other = otherChatTool(mode, () => history(id, mode === 'edit' ? 'ask' : 'edit'))
+  const hand = handoverTool({
+    blocked: () => (deps.busy(id) ? '这篇文档正在转换、复核或翻译，现在改不了稿子。告诉用户等它做完再说一次。' : ''),
+    hand: (h) => { const req = lives.get(keyOf(id, 'ask'))?.req; tell(deps, { id, mode: 'ask', type: 'handed', handed: { ...h, id: randomUUID(), quote: h.quote ?? req?.selection, said: req?.message ?? '' } }) }
+  })
+  const base = mode === 'edit' ? [remember, other, ...images, ...study] : [hand, other, ...images.filter((t) => t.name === 'list_images' || t.name === 'view_image'), ...study, ...pages, ...onWeb(id, () => { const req = lives.get(keyOf(id, mode))?.req; return `${req?.message}\n${req?.selection}\n${req?.text}` })]
   const session: Session = { conf, chat: createChatAgent(conf, dir, prefs, base, mode === 'edit' ? CHAT_SYSTEM : ASK_SYSTEM), prefs, resume: resume || undefined, busy: false }
   sessions.set(keyOf(id, mode), session)
   return session
@@ -293,7 +300,7 @@ export function send(id: string, req: ChatRequest, deps: ChatDeps, chatMode: Cha
   const controller = new AbortController()
   controllers.set(key, controller)
   const message = resume?.ask ?? (again ? '继续' : req.message)
-  lives.set(key, { req: { ...req, message }, run: { message, prompt: resume || again ? undefined : req.prompt, quote: req.selection, doing: '思考中', reply: {} } })
+  lives.set(key, { req: { ...req, message }, run: { message, prompt: resume || again ? undefined : req.prompt, quote: req.selection, from: req.handed?.id, doing: '思考中', reply: {} } })
   const run = execute(id, req, deps, controller, chatMode, resume, again).finally(() => {
     running.delete(key)
     controllers.delete(key)
@@ -401,7 +408,9 @@ async function execute(id: string, req: ChatRequest, deps: ChatDeps, controller:
       onCaptured: (capture) => { captured.push(capture) }
     }) : [])])]
     const handover = again && (again.draft ? '' : '\n稿子在暂停期间改过，一切以现在的 doc.md 为准，之前核对过的地方也要按它重看。') + (again.draft && again.text !== undefined ? '\n用户看过做到一半的稿子，去掉了其中几处改动；现在的 doc.md 是去掉以后的，不要再改回去。' : '') + (resume ? await sincePause(id) : '') + (again.said ? '\n用户现在补充说：\n' + again.said : '')
-    let result = await runTurn(session.chat, {
+    // 「提问」转来、用户没点过头的，不给动图片文件的工具：图片一改就生效
+    const base = req.handed && !req.handed.images ? session.chat.base.filter((tool) => !IMAGE_EDITS.has(tool.name)) : session.chat.base
+    let result = await runTurn({ ...session.chat, base }, {
       req: checkpoint ? { ...req, message: objective } : req,
       note: mode === 'plain' ? note : resumeNote(await history(id)),
       rawFile: source ? join(folder, source) : undefined,
@@ -411,7 +420,7 @@ async function execute(id: string, req: ChatRequest, deps: ChatDeps, controller:
       run: mode === 'plain' ? undefined : (prompt, onEvent) => runWorkflow({
         conf: session.conf, cwd: dir, store, system: CHAT_SYSTEM + prefs,
         prompt, objective, mode, resume: handover, readable: ['doc.md', ...(source ? ['raw.md'] : []), ...(req.translated ? [OTHER.edit] : [])], editable: 'doc.md',
-        tools: [...session.chat.base.filter((tool) => !['read', 'edit'].includes(tool.name)), ...tools],
+        tools: [...base.filter((tool) => !['read', 'edit'].includes(tool.name)), ...tools],
         signal: controller.signal, onEvent, onSteps: (steps) => {
           const view = works.get(id)
           if (!view) return
@@ -433,7 +442,9 @@ async function execute(id: string, req: ChatRequest, deps: ChatDeps, controller:
     const used = captured.filter((c) => result.proposal?.includes(c.file))
     for (const capture of used) tell(deps, { id, mode: chatMode, type: 'capture', capture })
     log.info(`${editing ? '修改' : '提问'}对话 ${Math.round(performance.now() - t)}ms：${result.turns} 轮，工具 ${JSON.stringify(result.toolCalls)}，${result.proposal ? '有改动' : '无改动'}${result.stopped ? '，' + result.stopped.split('：')[0] : ''}`) // 接口返回的原因可能带着对话内容，不进日志
-    const { turns: _t, toolCalls: _c, ...rest } = result
+    const { turns: _t, toolCalls: _c, ...said } = result
+    const handed = lives.get(keyOf(id, chatMode))?.run.reply.handed // 窗口关着时答完的，靠它补上
+    const rest: ChatResult = handed ? { ...said, handed } : said
     if (!checkpoint) {
       await saveTurn(id, chatMode, rest.stopped === '已停止' ? null : { ...turn!, state: 'done', result: rest })
       return rest

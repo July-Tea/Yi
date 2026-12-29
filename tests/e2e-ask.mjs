@@ -149,7 +149,7 @@ try {
     await note.getByRole('button', { name: '停止' }).waitFor(); assert.equal(await note.locator('textarea').count(), 1, '忙的时候框还在'); await shot('note-busy')
     await note.getByRole('status').getByText('你写了一段开头').waitFor(); await shot('note-said')
     await turnTo(panel, '提问'); await note.waitFor({ state: 'hidden' })
-    script = [{ slow: 60, ...call('write_notes', { text: '后台写的一段。' }), content: '先想一想，再动笔写。' }, { content: '写好了。' }]
+    script = [{ slow: 60, ...call('write_notes', { text: '后台写的一段。' }), content: '先想一想，再动笔写。'.repeat(6) /* 够长，切到「修改」时它还没写 */ }, { content: '写好了。' }]
     await say('记一笔'); await turnTo(panel, '修改')
     await page.getByText('AI 写进笔记', { exact: true }).waitFor()
 

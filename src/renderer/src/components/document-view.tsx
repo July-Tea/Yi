@@ -47,7 +47,6 @@ import { citePicked, useCiteSource } from '@/lib/cites'
 import { putInNotes, revealInNotes } from '@/lib/notes'
 import { getDock, isShown, showTab } from '@/lib/panel'
 import { shownIn } from '@shared/dock'
-import { FROM_ASK } from '@shared/work'
 import { citeDoc, inShown, wholeOf } from '@shared/cite'
 import { notesOpen, openNotes } from '@/lib/note-page'
 import { focusMark } from '@/lib/marks'
@@ -770,7 +769,6 @@ export function DocumentView({ doc, dock, onLocationSettings, ocrReady, search, 
           <Suspense fallback={null}>
             <Dock
               docId={doc.id} file={file} text={text} translated={reading} quote={quote} onQuoted={() => setQuote(null)} hasPdf={doc.hasPdf} onApply={applyProposal}
-              onTake={(answer) => { showTab('edit'); setQuote({ text: FROM_ASK + answer, to: 'edit' }) }}
               onNote={takeNote} onMark={(m) => openMark(m, true)} onSource={openSource} onLink={followLink} draftOf={draftOf}
               note={{ full: dock.full, onFull: dock.onFull, onLink: followLink, onTrouble: () => showTab('ask') }}
             />

@@ -212,12 +212,12 @@ export function SettingsDialog({ open, onOpenChange, locationRequest, promptsReq
 
           <div className="flex h-full min-h-0 min-w-0 flex-1 flex-col">
             {/* 固定标题栏：与左侧「设置」同一条 48px 横带，关闭按钮垂直居中，不随内容滚动 */}
-            <header className="flex h-12 shrink-0 items-center justify-between border-b pr-3 pl-8">
-              <h3 className="text-sm font-semibold">{{ general: '通用', reading: '阅读', services: '服务', rules: '指令', about: '关于' }[section]}</h3>
+            {section !== 'rules' && <header className="flex h-12 shrink-0 items-center justify-between border-b pr-3 pl-8">
+              <h3 className="text-sm font-semibold">{{ general: '通用', reading: '阅读', services: '服务', about: '关于' }[section]}</h3>
               <DialogClose asChild>
                 <Button variant="ghost" size="icon" className="text-muted-foreground hover:text-foreground size-7" aria-label="关闭设置"><X className="size-4" /></Button>
               </DialogClose>
-            </header>
+            </header>}
             {section === 'rules' ? <RuleSettings side={side} onSide={setSide} /> : <ScrollArea className="min-h-0 flex-1">
               <div className="grid gap-6 px-8 pt-5 pb-8">
                 {section === 'general' && (

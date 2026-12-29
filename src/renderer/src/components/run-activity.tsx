@@ -17,6 +17,8 @@ const WORDS: [RegExp, string, string][] = [
   [/^(?:crop|trim|rotate|flip|resize|undo)_image$/, '改图片', '改了图片'],
   [/^capture_figure$/, '截图', '截了图'],
   [/^remember$/, '记偏好', '记了偏好'],
+  [/^hand_to_editor$/, '交给修改', '交给了修改'],
+  [/^read_other_chat$/, '看另一边的对话', '看了另一边的对话'],
   [/goal$|^task_|^yi_/, '理步骤', '理了步骤'],
   [/^(?:read|find_|view_|list_|zoom_)/, '看论文', '看了论文']
 ]
@@ -64,7 +66,8 @@ export function RunActivity({ parts, live, doing }: { parts: RunPart[]; live?: b
     return () => window.clearInterval(timer)
   }, [live])
   const steps = parts.flatMap((p) => ('steps' in p ? p.steps : []))
-  const isShown = (step: ChatActivity) => !!step.tool || (step.key.startsWith('retry:') && !!step.label)
+  // 交给「修改」的有自己的卡片，不再说一遍
+  const isShown = (step: ChatActivity) => (!!step.tool && (step.tool !== 'hand_to_editor' || step.status === 'failed')) || (step.key.startsWith('retry:') && !!step.label)
   const shown = steps.filter(isShown)
   const more = shown.length > 0 || parts.some((p) => 'said' in p)
   if (!live && !more) return null

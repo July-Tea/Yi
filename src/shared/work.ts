@@ -117,6 +117,3 @@ export function commandTag(message: string): { goal: boolean; text: string } | n
   if (!command) return null
   return command.do === 'start' ? { goal: true, text: command.text } : { goal: false, text: { pause: '暂停', stop: '结束', resume: '继续' }[command.do] }
 }
-
-/** 从「提问」带进「修改」的一段，前面写明来处，免得当成稿子里的话去找 */
-export const FROM_ASK = '提问的回答：\n'

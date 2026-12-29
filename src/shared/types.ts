@@ -294,12 +294,33 @@ export interface QuickRequest {
   translated?: string
 }
 
+/** 「提问」交给「修改」的一件事 */
+export interface Handed {
+  id: string
+  /** 要改什么，写给「修改」看的 */
+  request: string
+  /** 说的是稿子里哪一段 */
+  quote?: string
+  /** 用户当时的原话 */
+  said: string
+  /** 要动图片：图片一改就生效，得用户点了才开始 */
+  images?: boolean
+  /** 已经发给「修改」了 */
+  sent?: boolean
+  /** 上次告诉「提问」时的结果；没变就不再说 */
+  told?: string
+}
+
 export interface StoredChatMessage {
   role: 'user' | 'agent'
   text: string
   /** 用提示词说的：它的名字；text 仍是全文 */
   prompt?: string
   quote?: string
+  /** 「提问」里：这一轮交出去的事 */
+  handed?: Handed[]
+  /** 「修改」里：这句是「提问」交来的，对应哪一件 */
+  from?: string
   remembered?: { preference: Preference; removed?: boolean }[]
   images?: { edit: ImageEdit; restored?: boolean }[]
   captures?: Capture[]
@@ -387,6 +408,10 @@ export interface ChatRequest {
   note?: NoteView
   /** 就地问过、转来接着聊的那几句 */
   carried?: StoredChatMessage[]
+  /** 「提问」替用户交来的 */
+  handed?: Pick<Handed, 'id' | 'said' | 'images'>
+  /** 之前交给「修改」的事有了什么结果 */
+  news?: string
   message: string
   /** 用提示词说的：它的名字，只给界面显示 */
   prompt?: string
@@ -412,6 +437,7 @@ export type ChatEvent = { id: string; mode: ChatMode } & (
   | { type: 'remembered'; preference: Preference }
   /** 提问时沙箱要联网或提权，等用户点头；null 是问完了 */
   | { type: 'ask'; ask: SandboxAsk | null }
+  | { type: 'handed'; handed: Handed }
   | { type: 'image'; edit: ImageEdit }
   | { type: 'capture'; capture: Capture }
   | ({ type: 'wrote' } & Omit<Wrote, 'undone'>)
@@ -430,6 +456,8 @@ export interface ChatResult {
   /** Agent 改过稿子时给出改后的全文，由用户决定是否采纳 */
   proposal?: string
   stopped?: string
+  /** 这一轮交给「修改」的事 */
+  handed?: Handed[]
   /** 目标或任务没做完，停下了，可以继续 */
   paused?: PauseReason
   finished?: WorkDone

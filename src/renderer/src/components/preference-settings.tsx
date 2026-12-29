@@ -45,7 +45,9 @@ function PreferenceRow({ item, index, onUpdate, onRemove }: {
           variant="ghost" size="icon" type="button" aria-label={`删除第 ${index + 1} 条偏好`} onClick={onRemove}
           className="text-muted-foreground hover:text-destructive size-8 opacity-0 transition-opacity group-focus-within:opacity-100 group-hover:opacity-100 focus-visible:opacity-100 motion-reduce:transition-none [@media(hover:none)]:opacity-100"
         ><Trash2 className="size-3.5" /></Button>
-        <Switch checked={item.enabled} aria-label={`启用第 ${index + 1} 条偏好`} onCheckedChange={(enabled) => void onUpdate({ enabled })} />
+        {/* 生效是常态，不用标；停用的才一直露着开关 */}
+        <Switch checked={item.enabled} aria-label={`启用第 ${index + 1} 条偏好`} onCheckedChange={(enabled) => void onUpdate({ enabled })}
+          className={cn('data-[state=checked]:bg-muted-foreground h-4 w-7 shadow-none [&>[data-slot=switch-thumb]]:size-3', item.enabled && 'opacity-0 group-focus-within:opacity-100 group-hover:opacity-100 focus-visible:opacity-100 [@media(hover:none)]:opacity-100')} />
       </div>
     </li>
   )

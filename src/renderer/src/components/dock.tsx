@@ -1,10 +1,11 @@
 /** 右侧栏：笔记、提问、批注，和收成一支铅笔的「修改」（只在提问那一页露面）。把页签或铅笔拖到半边就分成两栏，拖到另一栏就并回去。 */
 import { useEffect, useRef, useState, type ComponentProps, type CSSProperties, type DragEvent } from 'react'
-import { Check, ChevronLeft, Copy, Minimize2, Pencil, RotateCcw } from 'lucide-react'
+import { Check, ChevronLeft, Copy, Minimize2, RotateCcw, X } from 'lucide-react'
 import { toast } from 'sonner'
 import { AskBubble } from '@/components/ask-bubble'
-import { ChatPanel, resetChat, useChatState, useEditWaiting } from '@/components/chat-panel'
+import { ChatPanel, resetChat, useChatState, useEditWaiting, useHandover } from '@/components/chat-panel'
 import { MarksPanel, marksMarkdown } from '@/components/marks-panel'
+import { PenMark } from '@/components/pen-mark'
 import { NotePage, type NotePageProps } from '@/components/note-page'
 import { Button } from '@/components/ui/button'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
@@ -22,20 +23,19 @@ const DRAG = 'application/x-yi-tab'
 /** 分屏时一栏最窄、最矮 */
 const LEAST = { row: 218, column: 160 }
 
-type Props = Omit<ComponentProps<typeof ChatPanel>, 'mode' | 'quote' | 'onTake'> & {
+type Props = Omit<ComponentProps<typeof ChatPanel>, 'mode' | 'quote'> & {
   quote: { text: string; to: ChatMode } | null
   note: Omit<NotePageProps, 'docId' | 'file' | 'text' | 'translated' | 'actions'>
   draftOf(side: Mark['side']): Draft
   onMark(mark: Mark): void
   onNote(mark: Mark): void
   onSource(quote: string): void
-  /** 把「提问」的一段回答带进「修改」 */
-  onTake(text: string): void
 }
 
-export function DockPanel({ quote, note, onMark, onNote, onSource, draftOf, onTake, ...chat }: Props) {
+export function DockPanel({ quote, note, onMark, onNote, onSource, draftOf, ...chat }: Props) {
   const dock = useDock()
   const { docId } = chat
+  useHandover(chat)
   const split = dock.panes.length > 1
   const root = useRef<HTMLElement>(null)
   const [slots, setSlots] = useState<(HTMLElement | null)[]>([null, null])
@@ -101,8 +101,8 @@ export function DockPanel({ quote, note, onMark, onNote, onSource, draftOf, onTa
           <div className="flex h-10 items-center justify-between gap-1 border-b pr-2 pl-2 select-none">
             {pane.edit ? (
               <div className="flex min-w-0 items-center gap-0.5">
-                <Button size="icon" variant="ghost" className="text-muted-foreground size-7" aria-label="收起修改" onClick={hideEdit}><ChevronLeft className="size-4" /></Button>
-                <h2 {...drag('edit', 'edit')} className="px-1 text-sm font-medium">{NAMES.edit}</h2>
+                <Button size="icon" variant="ghost" className="text-muted-foreground size-7" aria-label="收起修改" onClick={hideEdit}>{pane.tabs.length ? <ChevronLeft className="size-4" /> : <X className="size-3.5" />}</Button>
+                <h2 {...drag('edit', 'edit')} className="cursor-grab px-1 text-sm font-medium active:cursor-grabbing">{NAMES.edit}</h2>
               </div>
             ) : <Tabs value={seen} onValueChange={(v) => selectTab(v as Tab)} className="min-w-0">
               <TabsList variant="line" data-no-scrollbar="" className="max-w-full justify-start gap-0 overflow-x-auto overflow-y-hidden p-0 group-data-[orientation=horizontal]/tabs:h-10">
@@ -134,7 +134,7 @@ export function DockPanel({ quote, note, onMark, onNote, onSource, draftOf, onTa
           <div key={tab} data-tab-body={tab} inert={!shown} className={cn('absolute flex min-h-0 flex-col overflow-clip', line(i), !shown && 'invisible')} style={place(i, 40)}>
             {tab === 'note' ? <NotePage docId={docId} file={chat.file} text={chat.text} translated={chat.translated} actions={shown ? slots[i] : null} {...note} />
               : tab === 'marks' ? <MarksPanel key={docId} docId={docId} draftOf={draftOf} onOpen={onMark} onNote={onNote} onQuote={onSource} />
-              : <ChatPanel key={tab + docId} mode={tab} {...chat} onTake={tab === 'ask' ? onTake : undefined} quote={quote?.to === tab ? quote.text : null} />}
+              : <ChatPanel key={tab + docId} mode={tab} {...chat} quote={quote?.to === tab ? quote.text : null} />}
           </div>
         )
       })}
@@ -164,13 +164,13 @@ export function DockPanel({ quote, note, onMark, onNote, onSource, draftOf, onTa
   )
 }
 
-/** 「修改」收着时的样子；有改动等着采纳，就亮一个点 */
+/** 「修改」收着时的样子 */
 function EditPencil({ docId, file, ...drag }: { docId: string; file: string } & Pick<ComponentProps<'button'>, 'draggable' | 'onPointerDownCapture' | 'onDragStart'>) {
   const waiting = useEditWaiting(docId, file)
+  const { busy } = useChatState(docId, 'edit')
   return (
-    <Button size="icon" variant="ghost" className="relative size-7" aria-label={waiting ? '修改，有改动等你采纳' : '修改'} title="修改" onClick={() => selectTab('edit')} {...drag}>
-      <Pencil className="size-3.5" />
-      {waiting && <span data-waiting="" className="bg-signal ring-background absolute top-1 right-1 size-1.5 rounded-full ring-2" />}
+    <Button size="icon" variant="ghost" className="size-7" aria-label={busy ? '修改，正在改' : waiting ? '修改，有改动等你采纳' : '修改'} title="修改" onClick={() => selectTab('edit')} {...drag}>
+      <PenMark state={busy ? 'busy' : waiting ? 'waiting' : 'idle'} />
     </Button>
   )
 }
