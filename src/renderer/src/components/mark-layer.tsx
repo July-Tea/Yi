@@ -242,7 +242,7 @@ export function MarkLayer({ docId, scroller, content, side, rows, translating, d
     for (const { el, y } of list) {
       el.style.transition = smooth && el.style.transform ? '' : 'none'
       el.style.transform = `translateY(${Math.round(y)}px)`
-      el.style.visibility = 'visible'
+      el.style.clipPath = 'none'
     }
   }, [active])
   const arranging = useRef(arrange)
@@ -491,7 +491,7 @@ export function MarkLayer({ docId, scroller, content, side, rows, translating, d
 
   const inCard = cards && (draft || talks.some((m) => m.id === openMark?.id))
   const range = inCard ? undefined : draft?.range ?? (openMark ? ranges.current.get(openMark.id) : undefined)
-  const column = scroller.current?.querySelector('.reading-column')
+  const host = scroller.current?.querySelector('.reading-column > [data-mark-host]')
   const onDraft = (has: boolean) => { typed.current = has }
   const full = (mark: Mark) => (
     <>
@@ -549,7 +549,7 @@ export function MarkLayer({ docId, scroller, content, side, rows, translating, d
           </div>
         </Floating>
       )}
-      {cards && column && createPortal(
+      {cards && host && createPortal(
         <div ref={stack} data-side-cards="" className="absolute top-0">
           {talks.map((m) => (
             <div key={m.id} data-side-card={m.id} className="yi-side-card" onPointerEnter={() => setHovered(m.id)} onPointerLeave={() => setHovered(null)}>
@@ -574,7 +574,7 @@ export function MarkLayer({ docId, scroller, content, side, rows, translating, d
             )
           })}
           {draft && <div key={DRAFT} data-side-card={DRAFT} className="yi-side-card"><div role="dialog" aria-label="评论" data-thread="" className="bg-popover rounded-xl border p-2.5 shadow-md">{first}</div></div>}
-        </div>, column)}
+        </div>, host)}
       {!cards && <Bubbles scroller={scroller} list={bubbles} active={open?.id} onOpen={(id) => { if (id.startsWith(ASKED)) return reopen(id.slice(ASKED.length)); const was = open; close(); setOpen(was?.id === id && was.bubble ? null : { id, focus: false, bubble: true }) }} />}
     </div>
   )
@@ -582,13 +582,13 @@ export function MarkLayer({ docId, scroller, content, side, rows, translating, d
 
 /** 评论数放进正文列里，跟着正文滚动和缩放。 */
 function Bubbles({ scroller, list, active, onOpen }: { scroller: RefObject<HTMLElement | null>; list: { id: string; top: number; left: number; count: number }[]; active?: string; onOpen(id: string): void }) {
-  const column = scroller.current?.querySelector('.reading-column')
-  return column && list.length ? createPortal(list.map((b) => (
+  const host = scroller.current?.querySelector('.reading-column > [data-mark-host]')
+  return host && list.length ? createPortal(list.map((b) => (
     <button key={b.id} type="button" data-bubble={b.id} aria-label={b.id.startsWith(ASKED) ? '再看刚才的回答' : `${b.count} 条评论`} style={{ top: b.top, left: b.left }} onClick={() => onOpen(b.id)}
       className={cn('text-muted-foreground hover:text-foreground hover:bg-accent absolute flex h-[22px] items-center gap-1 rounded px-1 text-xs tabular-nums select-none', active === b.id && 'bg-accent text-foreground')}>
       {b.id.startsWith(ASKED) ? <Sparkles className="size-3.5" /> : <MessageSquareText className="size-3.5" />}{b.count > 1 && b.count}
     </button>
-  )), column) : null
+  )), host) : null
 }
 
 /** 贴着一段文字的浮层：跟着滚动走，文字滚出去就先藏起来。 */

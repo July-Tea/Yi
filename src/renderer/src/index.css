@@ -178,12 +178,14 @@
 .reading :is(h1,h2,h3,h4) { font-family: inherit; line-height: 1.35; scroll-margin-top: 1rem; }
 /* 右侧摊开评论时（--beside 从 0 到 1）让出 --aside 宽的一列；窗口本来就有这么多留白时正文不动 */
 @property --beside { syntax: '<number>'; inherits: false; initial-value: 0; }
+/* 每帧都在变，不能往下传：一传，整篇的字和公式都要重算样式 */
+@property --give { syntax: '<length-percentage>'; inherits: false; initial-value: 0px; }
 .reading-column {
   max-width: var(--reading-width); font-size: var(--reading-size);
   --aside: 264px; --give: calc(var(--beside) * clamp(0px, 2 * var(--aside) - (100% - var(--reading-width)), var(--aside)));
   margin-left: max(0px, (100% - var(--reading-width) - var(--give)) / 2); margin-right: calc(max(0px, (100% - var(--reading-width) - var(--give)) / 2) + var(--give));
 }
-.yi-side-card { position: absolute; top: 0; left: 0; width: 280px; visibility: hidden; transition: transform 180ms cubic-bezier(.2,.7,.2,1); animation: yi-side-in 160ms ease-out; }
+.yi-side-card { position: absolute; top: 0; left: 0; width: 280px; clip-path: inset(100%); /* 排好之前不露面。用 visibility 会往下传，显形时里面全要重算 */ transition: transform 180ms cubic-bezier(.2,.7,.2,1); animation: yi-side-in 160ms ease-out; }
 .yi-side-card:has([data-thread]) { z-index: 1; }
 /* 刚译好的一段淡入 */
 .yi-arrive { animation: yi-arrive 250ms ease-out; }
@@ -508,8 +510,9 @@
 [data-steps] > * + * { margin-top: .8em; }
 [data-steps] > * + :has(> .reading > :is(h1, h2, h3, h4)) { margin-top: 1.5em; }
 [data-steps] .reading > :first-child, [data-steps] .reading > :last-child { margin-block: 0; }
-::highlight(yi-diff-add) { background-color: color-mix(in oklch, var(--signal) 18%, transparent); }
-::highlight(yi-diff-del) { text-decoration: line-through; }
+/* 所有 ::highlight 都只写在根上，往下继承：不写 :root 的话，页面里每个元素都要把二十来条各算一遍，整页重算慢两三倍 */
+:root::highlight(yi-diff-add) { background-color: color-mix(in oklch, var(--signal) 18%, transparent); }
+:root::highlight(yi-diff-del) { text-decoration: line-through; }
 .yi-note-h { font-weight: 650; line-height: 1.4; padding-top: .5em !important; --source-bold: 650; }
 .yi-note-h:first-child { padding-top: 0 !important; }
 .yi-note-h1 { font-size: 1.5em; } .yi-note-h2 { font-size: 1.22em; } .yi-note-h3 { font-size: 1.06em; }
@@ -538,21 +541,21 @@
 /* 批注：标色画在文字底下，不改文字颜色，长时间读也不刺眼 */
 :root { --mark-yellow: oklch(0.88 0.13 95); --mark-green: oklch(0.86 0.1 150); --mark-blue: oklch(0.85 0.075 235); --mark-pink: oklch(0.85 0.085 5); }
 .dark { --mark-yellow: oklch(0.72 0.12 90); --mark-green: oklch(0.66 0.1 155); --mark-blue: oklch(0.66 0.09 240); --mark-pink: oklch(0.67 0.11 5); }
-::highlight(yi-mark-yellow) { background-color: color-mix(in oklch, var(--mark-yellow) var(--mark-ink), transparent); }
-::highlight(yi-mark-green) { background-color: color-mix(in oklch, var(--mark-green) var(--mark-ink), transparent); }
-::highlight(yi-mark-blue) { background-color: color-mix(in oklch, var(--mark-blue) var(--mark-ink), transparent); }
-::highlight(yi-mark-pink) { background-color: color-mix(in oklch, var(--mark-pink) var(--mark-ink), transparent); }
+:root::highlight(yi-mark-yellow) { background-color: color-mix(in oklch, var(--mark-yellow) var(--mark-ink), transparent); }
+:root::highlight(yi-mark-green) { background-color: color-mix(in oklch, var(--mark-green) var(--mark-ink), transparent); }
+:root::highlight(yi-mark-blue) { background-color: color-mix(in oklch, var(--mark-blue) var(--mark-ink), transparent); }
+:root::highlight(yi-mark-pink) { background-color: color-mix(in oklch, var(--mark-pink) var(--mark-ink), transparent); }
 :root { --mark-ink: 55%; }
 .dark { --mark-ink: 36%; }
-::highlight(yi-asked) { text-decoration: underline dotted 2px color-mix(in oklch, var(--signal) 55%, transparent); }
-::highlight(yi-comment) { text-decoration: underline 2px color-mix(in oklch, var(--signal) 65%, transparent); }
+:root::highlight(yi-asked) { text-decoration: underline dotted 2px color-mix(in oklch, var(--signal) 55%, transparent); }
+:root::highlight(yi-comment) { text-decoration: underline 2px color-mix(in oklch, var(--signal) 65%, transparent); }
 /* 另一种语言里还没对准到字的：细线标出那一句 */
-::highlight(yi-near-yellow) { text-decoration: underline 1.5px var(--mark-yellow); }
-::highlight(yi-near-green) { text-decoration: underline 1.5px var(--mark-green); }
-::highlight(yi-near-blue) { text-decoration: underline 1.5px var(--mark-blue); }
-::highlight(yi-near-pink) { text-decoration: underline 1.5px var(--mark-pink); }
-::highlight(yi-near-talk) { text-decoration: underline 1px color-mix(in oklch, var(--signal) 55%, transparent); }
-::highlight(yi-mark-now) { background-color: color-mix(in oklch, var(--signal) 26%, transparent); }
+:root::highlight(yi-near-yellow) { text-decoration: underline 1.5px var(--mark-yellow); }
+:root::highlight(yi-near-green) { text-decoration: underline 1.5px var(--mark-green); }
+:root::highlight(yi-near-blue) { text-decoration: underline 1.5px var(--mark-blue); }
+:root::highlight(yi-near-pink) { text-decoration: underline 1.5px var(--mark-pink); }
+:root::highlight(yi-near-talk) { text-decoration: underline 1px color-mix(in oklch, var(--signal) 55%, transparent); }
+:root::highlight(yi-mark-now) { background-color: color-mix(in oklch, var(--signal) 26%, transparent); }
 [data-mark-color="yellow"] { --mark: var(--mark-yellow); }
 [data-mark-color="green"] { --mark: var(--mark-green); }
 [data-mark-color="blue"] { --mark: var(--mark-blue); }
@@ -569,17 +572,18 @@
 .yi-note-editor .cm-content { min-width: 0; /* 不然里面最宽的公式、表格会把整页撑开 */ padding: 0; font-family: inherit; line-height: 1.7; caret-color: var(--foreground); }
 .yi-note-editor .cm-line { padding: 0; }
 .yi-note-editor .cm-scroller { font-family: inherit; overflow: visible; }
-::highlight(yi-ref) { background-color: color-mix(in oklch, var(--signal) 18%, transparent); }
+:root::highlight(yi-ref) { background-color: color-mix(in oklch, var(--signal) 18%, transparent); }
 .reading sup[data-footnote] { cursor: pointer; }
-::highlight(yi-find), ::highlight(yi-search) { background-color: color-mix(in oklch, var(--warn) 35%, transparent); }
-::highlight(yi-find-now), ::highlight(yi-search-now) { background-color: var(--warn); color: var(--background); }
+:root::highlight(yi-find), :root::highlight(yi-search) { background-color: color-mix(in oklch, var(--warn) 35%, transparent); }
+:root::highlight(yi-find-now), :root::highlight(yi-search-now) { background-color: var(--warn); color: var(--background); }
+.yi-paper::highlight(yi-find-now), .yi-paper::highlight(yi-search-now) { color: var(--background); } /* 护眼底色在这里才定 */
 /* 查找结果里的摘句：论文里的话用正文字体，和界面文字分开；命中处与正文里同一种标色 */
 .yi-excerpt { font: .8125rem/1.55 var(--reading-font-zh); overflow-wrap: anywhere; text-autospace: normal; }
 .yi-excerpt mark, mark.yi-hit { color: var(--foreground); background-color: color-mix(in oklch, var(--warn) 35%, transparent); border-radius: 2px; }
 /* 跨段选区：高亮自己画，输入由藏着的 textarea 接（打拼音时才显出来） */
 /* 右键菜单作用的那一段 */
 [data-context] { background-color: color-mix(in oklch, var(--signal) 9%, transparent); }
-::highlight(yi-select) { background-color: color-mix(in oklch, var(--signal) 28%, transparent); }
+:root::highlight(yi-select) { background-color: color-mix(in oklch, var(--signal) 28%, transparent); }
 .yi-selection-proxy {
   position: fixed; left: 0; top: 0; z-index: 40; width: 1px; height: 1px; padding: 0; border: 0; resize: none; overflow: hidden;
   opacity: 0; pointer-events: none; white-space: pre; user-select: text;

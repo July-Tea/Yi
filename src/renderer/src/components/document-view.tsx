@@ -661,7 +661,7 @@ export function DocumentView({ doc, dock, onLocationSettings, ocrReady, search, 
     <div className="relative h-full">
       <ZoomBadge zoom={zoom} />
       <Zoomable ref={previewRef} zoom={zoom} data-place="line" className="h-full" onClick={markPlace}>
-        <div className="reading-column relative px-[clamp(1rem,calc(100%-20rem),3rem)] py-8"><Markdown docId={doc.id}>{shown}</Markdown></div>
+        <div className="reading-column relative px-[clamp(1rem,calc(100%-20rem),3rem)] py-8"><Markdown docId={doc.id}>{shown}</Markdown>{/* 评论的卡片和图标挂在这里，不占地方。它一直在，正文前后就没有东西增减，不会因此整篇重算样式 */}<div className="contents" data-mark-host="" /></div>
       </Zoomable>
       {text !== null && <ArrangeLayer scroller={previewRef} blocks={pairedSources} starts={starts} disabled={zoom.zoom !== 1 || !paired} actions={arrangeActions} onChange={relayout} />}
       {text !== null && (
