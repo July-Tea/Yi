@@ -34,6 +34,7 @@ const KEYS: Record<keyof Settings, string> = {
   agentReview: 'AGENT_REVIEW',
   autoFile: 'AUTO_FILE',
   autoTranslate: 'AUTO_TRANSLATE',
+  syncMarks: 'SYNC_MARKS',
   extractConcurrency: 'EXTRACT_CONCURRENCY',
   extractEngine: 'EXTRACT_ENGINE',
   markerMode: 'MARKER_MODE',
@@ -73,6 +74,7 @@ const defaults = (): Settings => ({
   agentReview: true,
   autoFile: true,
   autoTranslate: false,
+  syncMarks: true,
   extractEngine: 'datalab',
   markerMode: 'balanced',
   markerPath: '',
@@ -106,7 +108,7 @@ export async function getSettings(): Promise<Settings> {
     if (field === 'extractEngine') out.extractEngine = parseEngine(value)
     else if (field === 'markerMode') out.markerMode = parseMode(value)
     else if (field === 'concurrency' || field === 'extractConcurrency') out[field] = clampConcurrency(parseInt(value, 10))
-    else if (field === 'agentReview' || field === 'autoTranslate' || field === 'autoFile') out[field] = truthy(value)
+    else if (field === 'agentReview' || field === 'autoTranslate' || field === 'autoFile' || field === 'syncMarks') out[field] = truthy(value)
     else (out[field] as string) = value
   }
   // 旧的 .env 可能只写了 LLM 的密钥、没写地址，那时默认是 DeepSeek

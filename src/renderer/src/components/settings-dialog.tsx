@@ -13,6 +13,7 @@ import { Group, Row } from '@/components/settings-row'
 import { SettingsLeave, settingsChanges } from '@/components/settings-leave'
 import logo from '../../../../logo/logo.svg'
 import { useClaude, useCodex } from '@/lib/claude'
+import { forgetMisses } from '@/lib/twins'
 import { cn } from '@/lib/utils'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogTitle, DialogClose } from '@/components/ui/dialog'
@@ -171,6 +172,7 @@ export function SettingsDialog({ open, onOpenChange, locationRequest, promptsReq
     const changed = MODEL_KEYS.some((k) => value[k] !== (JSON.parse(initial) as Settings)[k])
     const busy = changed ? await window.yi.settings.busy().catch(() => 0) : 0
     await window.yi.settings.set(value)
+    forgetMisses()
     toast.success('设置已保存', busy ? { description: `正在处理的 ${busy} 篇仍用原来的模型做完，之后开始的用新模型。` } : undefined)
   }
   const saveAndLeave = async () => {
@@ -230,6 +232,9 @@ export function SettingsDialog({ open, onOpenChange, locationRequest, promptsReq
                           <SelectTrigger size="sm" className="w-32"><SelectValue /></SelectTrigger>
                           <SelectContent>{languages.map((l) => <SelectItem key={l} value={l}>{l}</SelectItem>)}</SelectContent>
                         </Select>
+                      </Row>
+                      <Row label="批注用 AI 对到另一种语言" hint="高亮、评论和问 AI 的标记在原文、译文上都看得到。打开时由翻译模型找出对应的词，每处调用一次；关掉只标到句子。">
+                        <Switch checked={value.syncMarks} onCheckedChange={(v) => set('syncMarks', v)} />
                       </Row>
                     </Group>
                     <Group title="转录" note="导入 PDF 后的自动处理。">

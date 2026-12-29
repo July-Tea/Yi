@@ -538,6 +538,12 @@
 .dark { --mark-ink: 36%; }
 ::highlight(yi-asked) { text-decoration: underline dotted 2px color-mix(in oklch, var(--signal) 55%, transparent); }
 ::highlight(yi-comment) { text-decoration: underline 2px color-mix(in oklch, var(--signal) 65%, transparent); }
+/* 另一种语言里还没对准到字的：细线标出那一句 */
+::highlight(yi-near-yellow) { text-decoration: underline 1.5px var(--mark-yellow); }
+::highlight(yi-near-green) { text-decoration: underline 1.5px var(--mark-green); }
+::highlight(yi-near-blue) { text-decoration: underline 1.5px var(--mark-blue); }
+::highlight(yi-near-pink) { text-decoration: underline 1.5px var(--mark-pink); }
+::highlight(yi-near-talk) { text-decoration: underline 1px color-mix(in oklch, var(--signal) 55%, transparent); }
 ::highlight(yi-mark-now) { background-color: color-mix(in oklch, var(--signal) 26%, transparent); }
 [data-mark-color="yellow"] { --mark: var(--mark-yellow); }
 [data-mark-color="green"] { --mark: var(--mark-green); }

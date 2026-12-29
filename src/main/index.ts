@@ -12,6 +12,8 @@ import { addWidget, serveWidget, widgetFile } from './widgets'
 import { citePages, pageStart } from './cite-pages'
 import { addNoteImage, changeMarks, listMarks, noteVersions, readNotes, writeNotes, listAsks, saveAsks } from './marks'
 import type { MarkOp } from '@shared/marks'
+import type { TwinJob } from '@shared/twin'
+import { twin } from './twins'
 import { refigure } from './refigure'
 import { searchLibrary, warmSearch } from './search'
 import type { LibraryQuery } from '@shared/library-search'
@@ -264,6 +266,7 @@ function registerIpc() {
   handle('marks:ask', async (_e, id: string, mark: string, text: string, translated?: string) => (await loadChat()).reply(id, mark, text, chatDeps, translated))
   handle('marks:quick', async (_e, id: string, req: QuickRequest) => (await loadChat()).quick(id, req, chatDeps))
   handle('marks:asks', (_e, id: string) => listAsks(id))
+  handle('marks:twin', (_e, id: string, job: Omit<TwinJob, 'row'>) => twin(id, job))
   handle('marks:saveAsks', (_e, id: string, asks: Ask[]) => saveAsks(id, asks))
   handle('marks:stop', (_e, id: string, mark: string) => chat?.stopReply(id, mark))
   handle('notes:read', (_e, id: string) => readNotes(id))

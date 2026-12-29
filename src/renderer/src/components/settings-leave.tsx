@@ -20,6 +20,7 @@ export function settingsChanges(was: Settings, now: Settings): Change[] {
   add('目标语言', was.targetLanguage, now.targetLanguage)
   add('自动归档', onOff(was.autoFile), onOff(now.autoFile))
   add('自动翻译', onOff(was.autoTranslate), onOff(now.autoTranslate))
+  add('批注精确对应', onOff(was.syncMarks), onOff(now.syncMarks))
   if (was.libraryDir !== now.libraryDir) out.push({ label: '文档库位置', from: base(was.libraryDir), to: base(now.libraryDir) })
   for (const [kind, name, url, key] of [['agent', 'Agent 模型', 'agentBaseUrl', 'agentKey'], ['worker', '翻译模型', 'baseUrl', 'apiKey']] as const) {
     add(name, sourceOf(was, kind), sourceOf(now, kind))

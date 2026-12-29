@@ -5,6 +5,7 @@ import type { NoteDraft, NoteView } from './notes'
 import type { FoundDoc, LibraryQuery } from './library-search'
 import type { Prompt } from './prompts'
 import type { Mark, MarkOp } from './marks'
+import type { Span, TwinJob } from './twin'
 import type { NoteEdit, NotePatch, NoteVersion } from './notes'
 import type { OcrLanguage, OcrOptions, OcrStatus, PdfTextPage } from './pdf-location'
 /** PDF 提取引擎：云端 Datalab，或本机运行的 Marker */
@@ -66,6 +67,8 @@ export interface Settings {
   autoFile: boolean
   /** 转换完成后自动开始翻译 */
   autoTranslate: boolean
+  /** 批注同步到另一种语言时，请翻译模型找出对应的是哪几个字；关掉只标到句子 */
+  syncMarks: boolean
   /** 批量导入时同时提取（Datalab）的文档数 */
   extractConcurrency: number
   /** 同时整理、同时复核的文档数（两段各自计数）；某篇做完一段就让出名额，下一篇马上接上 */
@@ -505,6 +508,8 @@ export interface YiApi {
     /** 就地问过的几处，跟着文档存 */
     asks(id: string): Promise<Ask[]>
     saveAsks(id: string, asks: Ask[]): Promise<void>
+    /** 划中的字在另一种语言的那一段里是哪几截；空的是没有对应的字，null 是没去问 */
+    twin(id: string, job: Omit<TwinJob, 'row'>): Promise<Span[] | null>
     onEvent(listener: (event: MarkEvent) => void): () => void
   }
   notes: {

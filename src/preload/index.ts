@@ -67,6 +67,7 @@ const api: YiApi = {
     quick: (id, req) => invoke('marks:quick', id, req),
     asks: (id) => invoke('marks:asks', id),
     saveAsks: (id, asks) => invoke('marks:saveAsks', id, asks),
+    twin: (id, job) => invoke('marks:twin', id, job),
     onEvent: (listener) => {
       const handler = (_: unknown, event: MarkEvent) => listener(event)
       ipcRenderer.on('marks:event', handler)

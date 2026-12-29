@@ -218,8 +218,13 @@ export function DocumentView({ doc, dock, onLocationSettings, ocrReady, search, 
   }
   const openMark = (mark: Mark, quiet = false) => {
     if (mark.side === 'translated' && !hasTranslation) { toast.info('这条批注划在译文上，现在没有译文'); return }
-    if ((mark.side === 'translated') === showTranslated) showInPreview({ mark: mark.id, quiet })
-    else openSource(mark.quote, mark)
+    showInPreview({ mark: mark.id, quiet })
+  }
+  /** 批注在眼前这种语言里没标出来：照原话去找 */
+  const missed = (target: MarkTarget) => {
+    const mark = 'mark' in target ? marks.find((m) => m.id === target.mark) : undefined
+    if (mark && (mark.side === 'translated') !== showTranslated) openSource(mark.quote, mark)
+    else notFound()
   }
   const takeNote = (m: Mark) => {
     const { whole, label } = citePicked(doc.id, m)
@@ -651,7 +656,7 @@ export function DocumentView({ doc, dock, onLocationSettings, ocrReady, search, 
   // 看译文时版面照样能排：段落一一对应，改的是稿子
   const pairedSources = showTranslated ? pairSourceBlocks : sourceBlocks
   const paired = !showTranslated || (!running && pairedSources.length === sourceBlocks.length && pairedSources.every((b, i) => b === sourceBlocks[i]))
-  const talking = mode === 'preview' && marks.some((m) => m.comments.length && m.side === (showTranslated ? 'translated' : 'source'))
+  const talking = mode === 'preview' && marks.some((m) => m.comments.length > 0)
   const preview = (
     <div className="relative h-full">
       <ZoomBadge zoom={zoom} />
@@ -661,10 +666,10 @@ export function DocumentView({ doc, dock, onLocationSettings, ocrReady, search, 
       {text !== null && <ArrangeLayer scroller={previewRef} blocks={pairedSources} starts={starts} disabled={zoom.zoom !== 1 || !paired} actions={arrangeActions} onChange={relayout} />}
       {text !== null && (
         <MarkLayer
-          docId={doc.id} scroller={previewRef} content={shown} side={showTranslated ? 'translated' : 'source'} draftNow={() => draftOf(showTranslated ? 'translated' : 'source')} beside={beside} zoomed={zoom.zoom !== 1} target={markTarget} actions={markActions}
+          docId={doc.id} scroller={previewRef} content={shown} side={showTranslated ? 'translated' : 'source'} rows={pairs.rows} translating={pairs.running} draftOf={draftOf} beside={beside} zoomed={zoom.zoom !== 1} target={markTarget} actions={markActions}
           onAsk={(q) => { if (!isShown('ask')) return false; setQuote({ text: q, to: 'ask' }); return true }}
           onCarry={(q, turns) => { showTab('ask'); void import('@/components/chat-panel').then((m) => m.carryOver(doc.id, q, turns)) }}
-          onQuote={openSource} onMissing={notFound} onReached={() => setMarkTarget(null)}
+          onQuote={openSource} onMissing={missed} onReached={() => setMarkTarget(null)}
         />
       )}
     </div>
