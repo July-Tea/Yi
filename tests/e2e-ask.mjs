@@ -1,5 +1,5 @@
 // 端到端：对话栏。出处收成页码、停上去看原文；写进笔记的回执能看、能撤销；往上翻不被拉走；停下能重答；改动能撤回；笔记页的发送框和它是同一个。
-import { launch } from './launch.mjs'
+import { launch, turnTo } from './launch.mjs'
 import { createServer } from 'node:http'
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -76,7 +76,7 @@ try {
   await page.getByRole('tab', { name: '预览' }).click()
   await page.waitForSelector('.reading-column .reading h1')
   if (!(await panel.count())) await page.locator('button[aria-label="右侧面板"]').click()
-  await panel.getByRole('tab', { name: '研究' }).click()
+  await turnTo(panel, '提问')
   assert.equal(await panel.locator('textarea:visible').getAttribute('placeholder'), null, '没有默认的占位字')
 
   if (runs('1')) {
@@ -115,7 +115,7 @@ try {
     await panel.getByRole('button', { name: '恢复' }).click(); await until('恢复', () => notes() === written)
     await receipt.getByRole('button').first().click(); await receipt.getByRole('button', { name: '在笔记里看' }).click()
     await page.locator('[data-note-page] .yi-note-flash').first().waitFor(); await shot('see')
-    await panel.getByRole('tab', { name: '研究' }).click(); await page.locator('[data-note-page]').waitFor({ state: 'hidden' })
+    await turnTo(panel, '提问'); await page.locator('[data-note-page]').waitFor({ state: 'hidden' })
 
     // ── 滚动：在底部就跟着，往上翻了不拉走；问的那句钉在上面 ──
     script = [{ slow: 12, content: Array.from({ length: 300 }, (_, i) => `第 ${i} 段，说得长一点好让它滚起来。`).join('\n\n') }]
@@ -148,9 +148,9 @@ try {
     await note.locator('textarea').fill('我写了什么'); await page.keyboard.press('Enter')
     await note.getByRole('button', { name: '停止' }).waitFor(); assert.equal(await note.locator('textarea').count(), 1, '忙的时候框还在'); await shot('note-busy')
     await note.getByRole('status').getByText('你写了一段开头').waitFor(); await shot('note-said')
-    await panel.getByRole('tab', { name: '研究' }).click(); await note.waitFor({ state: 'hidden' })
+    await turnTo(panel, '提问'); await note.waitFor({ state: 'hidden' })
     script = [{ slow: 60, ...call('write_notes', { text: '后台写的一段。' }), content: '先想一想，再动笔写。' }, { content: '写好了。' }]
-    await say('记一笔'); await panel.getByRole('tab', { name: '修改' }).click()
+    await say('记一笔'); await turnTo(panel, '修改')
     await page.getByText('AI 写进笔记', { exact: true }).waitFor()
 
     // ── 修改：在原句里看改动，采纳、撤回 ──

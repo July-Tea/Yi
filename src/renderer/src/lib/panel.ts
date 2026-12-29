@@ -1,6 +1,6 @@
 /** 右侧栏：页签怎么摆、开着没有。摆法记住上次的，换文档、重启都一样；开合由 App 管。 */
 import { useSyncExternalStore } from 'react'
-import { fromOld, move, readDock, select, shownIn, type Dock, type Drop, type Tab } from '@shared/dock'
+import { closeEdit, fromOld, move, readDock, select, shownIn, type Dock, type Drop, type Tab } from '@shared/dock'
 
 const KEY = 'yi.dock'
 const OPEN_KEY = 'yi.dock.open'
@@ -24,6 +24,8 @@ export const getDock = () => dock
 export const useDock = () => useSyncExternalStore(onDock, getDock)
 export const selectTab = (tab: Tab) => put(select(dock, tab))
 export const moveTab = (tab: Tab, to: Drop) => put(move(dock, tab, to))
+/** 收起「修改」，回到铅笔 */
+export const hideEdit = () => put(closeEdit(dock))
 export const setRatio = (ratio: number) => put({ ...dock, ratio })
 /** 眼下看得见 */
 export const isShown = (tab: Tab) => open && shownIn(dock, tab)

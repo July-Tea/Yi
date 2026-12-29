@@ -1,4 +1,4 @@
-/** 设置「指令」里的研究：提示词一条一行，点开写内容。改了就存。 */
+/** 设置「指令」里的提问：提示词一条一行，点开写内容。改了就存。 */
 import { useEffect, useRef, useState } from 'react'
 import { ChevronLeft, ChevronRight, CopyPlus, Plus, Search, Trash2 } from 'lucide-react'
 import { movePrompt, promptTitle, searchPrompts, tidyPrompts, type Prompt } from '@shared/prompts'

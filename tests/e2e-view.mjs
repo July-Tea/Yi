@@ -1,5 +1,5 @@
 // 端到端：看着译文问 AI 就给译文、引的话跳回译文；评论能改；笔记大纲；复制带完整路径；列多的表不超出正文宽。模型是本机假服务。
-import { launch as launchApp } from './launch.mjs'
+import { launch as launchApp, turnTo } from './launch.mjs'
 import { createServer } from 'node:http'
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -84,7 +84,7 @@ try {
 
   // ── 看着译文问：给的是译文；引的译文点一下留在译文里 ──
   if (!(await panel.isVisible())) await page.locator('button[aria-label="右侧面板"]').click()
-  await panel.getByRole('tab', { name: '研究' }).click()
+  await turnTo(panel, '提问')
   await page.getByRole('button', { name: '显示译文' }).click()
   await page.getByText('处理组增长更快，超过对照组。').waitFor()
   script = [call('read', { path: 'doc.md' }), call('read', { path: 'original.md' }), call('add_mark', { quote: '样本期内没有别的变化' }), { content: '见 [样本期内没有别的变化](#quote)。' }]

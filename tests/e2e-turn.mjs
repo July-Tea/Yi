@@ -1,5 +1,5 @@
 // 端到端：一轮里改了很多处。写的时候只占一行，写完按章节列成一张单子，能一处处撤销、全部撤销；问了下一句就收起来；「修改」里去掉一处再采纳其余的。
-import { launch } from './launch.mjs'
+import { launch, turnTo } from './launch.mjs'
 import { createServer } from 'node:http'
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -54,7 +54,7 @@ try {
   await page.getByRole('tab', { name: '预览' }).click()
   await page.waitForSelector('.reading-column .reading h1')
   if (!(await panel.count())) await page.locator('button[aria-label="右侧面板"]').click()
-  await panel.getByRole('tab', { name: '研究' }).click()
+  await turnTo(panel, '提问')
 
   // ── 写的时候：不管写了几处，只占一行 ──
   const after = (find, text) => call('write_notes', { after: find, text })
@@ -96,7 +96,7 @@ try {
   // 点文字去笔记里看
   await sheet.locator('[data-change="words"]').click(); await page.locator('[data-note-page] .yi-note-flash').first().waitFor(); await wait(300); await shot('see')
   await page.emulateMedia({ colorScheme: 'dark' }); await wait(500); await shot('dark'); await page.emulateMedia({ colorScheme: 'light' })
-  await panel.getByRole('tab', { name: '研究' }).click(); await page.locator('[data-note-page]').waitFor({ state: 'hidden' })
+  await turnTo(panel, '提问'); await page.locator('[data-note-page]').waitFor({ state: 'hidden' })
 
   // ── 全部撤销、恢复 ──
   await sheet.getByRole('button', { name: '全部撤销' }).click(); await panel.getByText('已从笔记撤销').waitFor()
@@ -120,7 +120,7 @@ try {
   assert(JSON.stringify(seen.at(-1).messages).includes('停之前写的。'), '接着写时知道写到哪了')
 
   // ── 修改：去掉一处，采纳其余的；撤回以后还在 ──
-  await panel.getByRole('tab', { name: '修改' }).click()
+  await turnTo(panel, '修改')
   const fix = (a, b) => ({ oldText: a, newText: b })
   script = [{ content: 'plain' }, call('edit', { path: 'doc.md', edits: [fix('transducton', 'transduction'), fix('firmly establish ', 'firmly established '), fix('Attention mechanism have', 'Attention mechanisms have'), fix('regularisaton', 'regularization')] }), { content: '改好了。' }]
   await say('改错字')

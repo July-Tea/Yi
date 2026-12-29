@@ -3,7 +3,7 @@ import type { SandboxAsk } from '@shared/types'
 import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
 
-/** 沙箱要联网或提权，等用户点头。转录页和「研究」共用 */
+/** 沙箱要联网或提权，等用户点头。转录页和「提问」共用 */
 export function SandboxAskCard({ ask, onAnswer, className }: { ask: SandboxAsk; onAnswer(allow: boolean): void; className?: string }) {
   return (
     <section role="alertdialog" aria-label={ask.outside ? '提权请求' : '联网请求'} className={cn('rounded-lg border p-3 shadow-sm', className)}>

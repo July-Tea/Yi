@@ -115,7 +115,7 @@ export interface NoteDeps {
   addWidget(title: string, html: string): Promise<string>
   readWidget(path: string): Promise<string>
 }
-/** 只有「研究」有：笔记归它管。 */
+/** 只有「提问」有：笔记归它管。 */
 export function noteTools(d: NoteDeps): AgentTool[] {
   const change: Change = async (fn) => {
     let said = '已经是这样了，没有改动。'

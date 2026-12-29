@@ -1,6 +1,6 @@
 // 端到端：Agent 对话、偏好、对话记录落盘、从手改学习。
 // 第一部分不需要模型服务；设置环境变量 LIVE_CHAT=1 时再用项目 .env 里的模型实测（只发送下面自造的文稿）。
-import { launch as launchApp } from './launch.mjs'
+import { launch as launchApp, turnTo } from './launch.mjs'
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -63,7 +63,7 @@ const ensurePanel = async () => {
   const shown = await panel().waitFor({ timeout: 2500 }).then(() => true, () => false)
   if (!shown) await page.locator('button[aria-label="右侧面板"]').click()
   await panel().waitFor()
-  await panel().getByRole('tab', { name: '修改' }).click()
+  await turnTo(panel(), '修改')
 }
 
 await openDoc('Probe')

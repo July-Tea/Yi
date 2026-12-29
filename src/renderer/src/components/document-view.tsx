@@ -47,6 +47,7 @@ import { citePicked, useCiteSource } from '@/lib/cites'
 import { putInNotes, revealInNotes } from '@/lib/notes'
 import { getDock, isShown, showTab } from '@/lib/panel'
 import { shownIn } from '@shared/dock'
+import { FROM_ASK } from '@shared/work'
 import { citeDoc, inShown, wholeOf } from '@shared/cite'
 import { notesOpen, openNotes } from '@/lib/note-page'
 import { focusMark } from '@/lib/marks'
@@ -645,7 +646,7 @@ export function DocumentView({ doc, dock, onLocationSettings, ocrReady, search, 
     const sent = askFrom(doc.id, file, text ?? '', '对照 PDF 重做这张表：行、列、合并的格子和表头都照原页来。如果原页面上它其实是一张图，就把这段换成从 PDF 截的图。', 'edit', source)
     if (!(await Promise.race([sent, new Promise((r) => setTimeout(r, 300, true))]))) toast.info('AI 正在处理别的修改，等它做完再试')
   }
-  /** 引用到对话：眼下摆着研究或修改就给它，两个都摆着看现在在读还是在改 */
+  /** 引用到对话：眼下摆着提问或修改就给它，两个都摆着看现在在读还是在改 */
   const quoteToChat = (t: string) => {
     const [first, other] = mode === 'preview' ? (['ask', 'edit'] as const) : (['edit', 'ask'] as const)
     const to = shownIn(getDock(), first) || !shownIn(getDock(), other) ? first : other
@@ -769,6 +770,7 @@ export function DocumentView({ doc, dock, onLocationSettings, ocrReady, search, 
           <Suspense fallback={null}>
             <Dock
               docId={doc.id} file={file} text={text} translated={reading} quote={quote} onQuoted={() => setQuote(null)} hasPdf={doc.hasPdf} onApply={applyProposal}
+              onTake={(answer) => { showTab('edit'); setQuote({ text: FROM_ASK + answer, to: 'edit' }) }}
               onNote={takeNote} onMark={(m) => openMark(m, true)} onSource={openSource} onLink={followLink} draftOf={draftOf}
               note={{ full: dock.full, onFull: dock.onFull, onLink: followLink, onTrouble: () => showTab('ask') }}
             />

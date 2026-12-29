@@ -4,7 +4,7 @@ import { createServer } from 'node:http'
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { launch } from './launch.mjs'
+import { launch, turnTo } from './launch.mjs'
 
 const KEY = 'sk-e2efakekey1234567890'
 let reply = [402, { error: { message: 'Insufficient Balance', type: 'unknown_error', code: 'invalid_request_error' } }]
@@ -43,7 +43,7 @@ try {
   await page.waitForSelector('role=tab[name="编辑"]')
   await page.waitForTimeout(800)
   if (!(await panel.isVisible())) await page.locator('button[aria-label="右侧面板"]').click()
-  await panel.getByRole('tab', { name: '修改' }).click()
+  await turnTo(panel, '修改')
   await say('把标题改短')
   assert.match(await last(1), /^模型接口出错\n+402 Insufficient Balance\n+重试$/)
   assert.equal(await panel.getByText('执行失败').count(), 0, '没调用过工具时不再重复一行「执行失败」')

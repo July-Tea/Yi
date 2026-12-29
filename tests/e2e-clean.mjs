@@ -1,6 +1,6 @@
 // 端到端：整理阶段把抽成假表格的图截回来、看着原页重做、留下待确认的地方，以及界面上怎么走到那一处。
 // PDF 现场生成：两页的图标签完全一样，只有图号不同。模型与 Datalab 都是本机模拟的。
-import { launch as launchApp } from './launch.mjs'
+import { launch as launchApp, turnTo } from './launch.mjs'
 import http from 'node:http'
 import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -116,7 +116,7 @@ await page.waitForSelector('role=tab[name="预览"]')
 await page.click('role=tab[name="预览"]')
 await page.locator('button[aria-label="右侧面板"]').click()
 const panel = page.locator('aside[aria-label="右侧面板"]')
-await panel.getByRole('tab', { name: '修改' }).click()
+await turnTo(panel, '修改')
 await panel.locator('textarea').waitFor()
 assert.equal(await page.getByText('需要你确认').count(), 0)
 assert.deepEqual(errors, [])

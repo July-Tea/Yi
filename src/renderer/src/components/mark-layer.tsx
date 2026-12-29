@@ -62,7 +62,7 @@ export function MarkLayer({ docId, scroller, content, side, rows, translating, d
   zoomed: boolean
   target: MarkTarget | null
   actions: RefObject<MarkActions | null>
-  /** 「研究」正开着：直接在那里问，返回 true；没开就返回 false，就地问 */
+  /** 「提问」正开着：直接在那里问，返回 true；没开就返回 false，就地问 */
   onAsk(quote: string): boolean
   /** 就地问过的，转到侧栏接着聊 */
   onCarry(quote: string, turns: { q: string; a: string }[]): void

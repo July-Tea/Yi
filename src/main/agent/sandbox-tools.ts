@@ -1,4 +1,4 @@
-/** 「研究」的沙箱工具：执行命令、看沙箱里的 PDF 和图片、把图放进笔记。沙箱本身在 ../scribe/box.ts。依赖都从外面传入，不碰 Electron。 */
+/** 「提问」的沙箱工具：执行命令、看沙箱里的 PDF 和图片、把图放进笔记。沙箱本身在 ../scribe/box.ts。依赖都从外面传入，不碰 Electron。 */
 import type { PdfRect } from '@shared/pdf-location'
 import type { SandboxAsk } from '@shared/types'
 import type { Box } from '../scribe/box'

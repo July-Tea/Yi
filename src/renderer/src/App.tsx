@@ -74,7 +74,7 @@ export default function App() {
   const [configured, setConfigured] = useState(true)
   const active = docs.find((d) => d.id === activeId) ?? null
   const viewing = !!active && active.stage !== 'scribe' && active.stage !== 'converting' && active.stage !== 'queued' && active.stage !== 'failed' && active.files.length > 0
-  // 右侧栏（笔记、研究、修改、批注）：按钮在顶部栏右上角。内容放在贴着右边的一层里，下面的面板只负责给它占地方；
+  // 右侧栏（笔记、提问、修改、批注）：按钮在顶部栏右上角。内容放在贴着右边的一层里，下面的面板只负责给它占地方；
   // 点了「铺满」时，这一层盖住论文，论文不用跟着重排
   const [dock, setDock] = useState(dockWasOpen)
   const [dockMounted, setDockMounted] = useState(dock)

@@ -150,7 +150,7 @@ try {
   await panel().locator('textarea').fill('再说一句'); await panel().getByRole('button', { name: '发送' }).click()
   await until('第二句', () => prompt().includes('再说一句'))
   assert.equal(prompt().split('重试成功').length, 2, '转来的只带一次')
-  // 「研究」开着：直接在那里问
+  // 「提问」开着：直接在那里问
   await select('Survey weights'); await bar().getByRole('button', { name: '问 AI' }).click(); await wait(200)
   assert.equal(await ask().count(), 0)
   await page.locator('button[aria-label="右侧面板"]').click(); await wait(500)

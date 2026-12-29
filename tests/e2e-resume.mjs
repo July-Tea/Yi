@@ -1,5 +1,5 @@
 // 端到端：任务做到一半应用被强行杀掉，再启动后停着等用户，按了继续从断的地方接着做。模型是本地假的，内容都是自造的。
-import { launch as launchApp } from './launch.mjs'
+import { launch as launchApp, turnTo } from './launch.mjs'
 import { createServer } from 'node:http'
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -42,7 +42,7 @@ const launch = async () => {
   await page.click('[data-sidebar="menu-button"]:has-text("Probe")')
   await page.waitForSelector('role=tab[name="编辑"]')
   if (!(await panel().waitFor({ timeout: 2500 }).then(() => true, () => false))) await page.locator('button[aria-label="右侧面板"]').click()
-  await panel().getByRole('tab', { name: '修改' }).click()
+  await turnTo(panel(), '修改')
 }
 const panel = () => page.locator('aside[aria-label="右侧面板"]')
 const until = async (test, what) => { for (let i = 0; i < 300; i++) { if (test()) return; await new Promise((r) => setTimeout(r, 40)) } throw new Error('等不到：' + what) }
@@ -84,7 +84,7 @@ try {
   assert.ok(draft.includes('The first') && draft.includes('The second'), '断开前后的改动都在')
 
   // ── 普通的一问：答到一半被杀掉，再打开点「继续」接着答；研究和修改一样 ──
-  await panel().getByRole('tab', { name: '研究' }).click()
+  await turnTo(panel(), '提问')
   script.push(tool('read', { path: 'doc.md' }), 'hold')
   let count = asked.length
   await panel().getByRole('textbox').fill('讲了什么？')
@@ -94,7 +94,7 @@ try {
   app.process().kill('SIGKILL')
   await dead
   await launch()
-  await panel().getByRole('tab', { name: '研究' }).click()
+  await turnTo(panel(), '提问')
   await panel().getByText('退出 Yi 时停在这里').waitFor()
   count = asked.length
   await page.waitForTimeout(600)

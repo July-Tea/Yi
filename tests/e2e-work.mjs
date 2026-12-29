@@ -1,5 +1,5 @@
 // 端到端：目标和任务的状态条、「/」菜单、暂停、继续、补充说明、结束。模型是本地假的，内容都是自造的。
-import { launch as launchApp } from './launch.mjs'
+import { launch as launchApp, turnTo } from './launch.mjs'
 import { createServer } from 'node:http'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -54,7 +54,7 @@ const openPanel = async () => {
   await page.click('[data-sidebar="menu-button"]:has-text("Probe")')
   await page.waitForSelector('role=tab[name="编辑"]')
   if (!(await panel().waitFor({ timeout: 2500 }).then(() => true, () => false))) await page.locator('button[aria-label="右侧面板"]').click()
-  await panel().getByRole('tab', { name: '修改' }).click()
+  await turnTo(panel(), '修改')
   await box().waitFor()
 }
 
@@ -121,9 +121,9 @@ await panel().getByRole('button', { name: '发送' }).waitFor()
 const said = () => panel().getByText('把错字都改对').count()
 await page.waitForTimeout(600)
 assert.equal(await said(), 2) // 消息和状态条各一处
-await panel().getByRole('tab', { name: '研究' }).click()
+await turnTo(panel(), '提问')
 assert.equal(await bar().count(), 0, '研究里没有目标')
-await panel().getByRole('tab', { name: '修改' }).click()
+await turnTo(panel(), '修改')
 await bar().waitFor()
 await page.waitForTimeout(300)
 assert.equal(await said(), 2, '切回来不重复')
@@ -207,14 +207,14 @@ let release
 const later = (content) => new Promise((done) => { release = () => done({ content }) })
 await page.evaluate(() => window.yi.chat.reset('doc1', 'edit'))
 await reopen()
-for (const [tab, name, before] of [['修改', '普通问题', [{ content: 'plain' }]], ['研究', '研究问题', []]]) {
-  await panel().getByRole('tab', { name: tab }).click()
+for (const [tab, name, before] of [['修改', '普通问题', [{ content: 'plain' }]], ['提问', '研究问题', []]]) {
+  await turnTo(panel(), tab)
   script.push(...before, later(name + '答完了'))
   await box().fill(name)
   await page.keyboard.press('Enter')
   await until(() => script.length === 0, name + '的请求')
   await reopen()
-  await panel().getByRole('tab', { name: tab }).click()
+  await turnTo(panel(), tab)
   await panel().getByText(name, { exact: true }).waitFor()
   await panel().getByRole('button', { name: '停止' }).waitFor()
   release()

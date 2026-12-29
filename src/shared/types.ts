@@ -372,14 +372,14 @@ export interface ImageEdit {
   backup: string
 }
 
-/** ask：研究，只读稿子；edit：修改，给出改动由用户采纳。各有各的对话。 */
+/** ask：提问，只读稿子；edit：修改，给出改动由用户采纳。各有各的对话。 */
 export type ChatMode = 'ask' | 'edit'
 
 export interface ChatRequest {
   file?: string
   /** 发送时编辑器里的全文（Agent 在它的副本上改） */
   text: string
-  /** 用户眼前是译文时，译文的全文：研究就看着它答，引用的话才对得上 */
+  /** 用户眼前是译文时，译文的全文：提问就看着它答，引用的话才对得上 */
   translated?: string
   /** 用户选中的内容（可选） */
   selection?: string
@@ -410,7 +410,7 @@ export type ChatEvent = { id: string; mode: ChatMode } & (
   /** 这一条处理完了，前面的事件都已发出 */
   | { type: 'end' }
   | { type: 'remembered'; preference: Preference }
-  /** 研究时沙箱要联网或提权，等用户点头；null 是问完了 */
+  /** 提问时沙箱要联网或提权，等用户点头；null 是问完了 */
   | { type: 'ask'; ask: SandboxAsk | null }
   | { type: 'image'; edit: ImageEdit }
   | { type: 'capture'; capture: Capture }
@@ -465,7 +465,7 @@ export interface YiApi {
   chat: {
     /** 正在处理就接上：先发一个 live 事件补齐过程，返回 true；没在处理返回 false */
     attach(id: string, mode?: ChatMode): Promise<boolean>
-    /** 答复研究时的联网、提权请求 */
+    /** 答复提问时的联网、提权请求 */
     answer(id: string, allow: boolean): Promise<void>
     send(id: string, request: ChatRequest, mode?: ChatMode): Promise<ChatResult>
     /** 正在处理就等到有结果；没在处理时，给出窗口关着期间做完、还没进对话记录的那一轮 */

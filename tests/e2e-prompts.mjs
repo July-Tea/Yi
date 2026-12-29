@@ -1,5 +1,5 @@
 // 端到端：提示词。设置里写、改、排、删；打「/」搜、发、填空；气泡展开时不挪；存下说过的话；↑ 找回；笔记页、划词问 AI 也能用。
-import { launch } from './launch.mjs'
+import { launch, turnTo } from './launch.mjs'
 import { createServer } from 'node:http'
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -82,7 +82,7 @@ const openPanel = async () => {
   await page.getByRole('tab', { name: '预览' }).click()
   await page.waitForSelector('.reading-column .reading h1')
   if (!(await panel.waitFor({ timeout: 1500 }).then(() => true, () => false))) await page.locator('button[aria-label="右侧面板"]').click()
-  await panel.getByRole('tab', { name: '研究' }).click()
+  await turnTo(panel, '提问')
 }
 // 三份，都不长：PART=1 设置，2 对话栏，3 修改、笔记页、划词
 const runs = (n) => !process.env.PART || process.env.PART === n
@@ -169,16 +169,16 @@ try {
 
   if (runs('3')) {
     // ── 修改：只有命令，没有提示词 ──
-    await panel.getByRole('tab', { name: '修改' }).click(); await box.click(); await page.keyboard.type('/'); await menu.waitFor()
+    await turnTo(panel, '修改'); await box.click(); await page.keyboard.type('/'); await menu.waitFor()
     assert.deepEqual(await names(), ['/goal']); assert.equal(await panel.getByRole('button', { name: '管理' }).count(), 0); await wait(200); await shot('edit')
     await box.fill('/goal 全文'); assert.equal(await menu.count(), 0); await box.fill('')
     // ── 笔记页 ──
-    await panel.getByRole('tab', { name: '研究' }).click(); await page.keyboard.press('Meta+Shift+KeyN')
+    await turnTo(panel, '提问'); await page.keyboard.press('Meta+Shift+KeyN')
     const note = page.locator('[data-note-page]'), wish = note.locator('[data-ask-box] textarea'); await note.locator('.cm-content').waitFor()
     await wish.fill('/挑'); await menu.waitFor(); await wait(200); await shot('note'); script = [{ content: '毛病在这。' }]; await page.keyboard.press('Enter')
-    await note.getByRole('status').getByText('毛病在这').waitFor(); await panel.getByRole('tab', { name: '研究' }).click(); assert.equal(await panel.locator('[data-prompt-said]').innerText(), '挑毛病'); await panel.getByRole('tab', { name: '笔记' }).click()
+    await note.getByRole('status').getByText('毛病在这').waitFor(); await turnTo(panel, '提问'); assert.equal(await panel.locator('[data-prompt-said]').innerText(), '挑毛病'); await panel.getByRole('tab', { name: '笔记' }).click()
     await wish.press('ArrowUp'); await until('笔记页也能找回', async () => (await wish.inputValue()) === START[2].text); await wish.fill('')
-    await panel.getByRole('tab', { name: '研究' }).click(); await note.waitFor({ state: 'hidden' })
+    await turnTo(panel, '提问'); await note.waitFor({ state: 'hidden' })
     // ── 划词问 AI ──
     await page.locator('button[aria-label="右侧面板"]').click(); await panel.waitFor({ state: 'detached' })
     await page.evaluate(() => { const w = document.createTreeWalker(document.querySelector('.reading-column .reading'), NodeFilter.SHOW_TEXT); for (let n = w.nextNode(); n; n = w.nextNode()) { const i = n.data.indexOf('is much faster'); if (i < 0) continue; n.parentElement.scrollIntoView({ block: 'center' }); const r = document.createRange(); r.setStart(n, i); r.setEnd(n, i + 14); getSelection().removeAllRanges(); getSelection().addRange(r); return } })

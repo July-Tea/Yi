@@ -23,3 +23,16 @@ export const launch = async (data, env = {}) => {
   await app.evaluate(stayInside, !process.env.YI_E2E_SHOW && !env.YI_E2E_STAY)
   return app
 }
+
+/** 右侧栏换到哪一页。「修改」收成「提问」页上的一支铅笔，开着时盖住那一栏的页签 */
+export const turnTo = async (panel, name) => {
+  const back = panel.getByRole('button', { name: '收起修改' })
+  const open = await back.isVisible()
+  if (name === '修改') {
+    if (open) return
+    await panel.getByRole('tab', { name: '提问' }).click()
+    return panel.locator('button[title="修改"]').click()
+  }
+  if (open) await back.click()
+  await panel.getByRole('tab', { name }).click()
+}

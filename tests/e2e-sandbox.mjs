@@ -1,5 +1,5 @@
-// 端到端：「研究」在沙箱里动手：命令联网先问、看 PDF、把图裁下来写进笔记；「修改」没有这些工具。沙箱和 PDF 渲染都是真的。LIVE=1 从 arXiv 真的下载。
-import { launch } from './launch.mjs'
+// 端到端：「提问」在沙箱里动手：命令联网先问、看 PDF、把图裁下来写进笔记；「修改」没有这些工具。沙箱和 PDF 渲染都是真的。LIVE=1 从 arXiv 真的下载。
+import { launch, turnTo } from './launch.mjs'
 import { createServer } from 'node:http'
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -72,7 +72,7 @@ try {
   await page.getByRole('tab', { name: '预览' }).click()
   await page.waitForSelector('.reading-column .reading h1')
   if (!(await panel.waitFor({ timeout: 1500 }).then(() => true, () => false))) await page.locator('button[aria-label="右侧面板"]').click()
-  await panel.getByRole('tab', { name: '研究' }).click()
+  await turnTo(panel, '提问')
 
   const host = live ? 'arxiv.org' : 'a.invalid'
   const get = live ? 'curl -sSL -o ext.pdf https://arxiv.org/pdf/1706.03762' : `curl -sS -m 5 http://${host}/x.pdf; cp paper.pdf ext.pdf`
@@ -110,7 +110,7 @@ try {
   assert(results().some((r) => r.includes('OUTSIDE-FILE')), results().join('\n'))
 
   // ── 「修改」没有沙箱 ──
-  await panel.getByRole('tab', { name: '修改' }).click()
+  await turnTo(panel, '修改')
   script = [{ content: '好。' }]
   const before = seen.length
   await say('你好')

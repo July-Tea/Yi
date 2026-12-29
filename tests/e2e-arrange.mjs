@@ -1,5 +1,5 @@
 // 端到端：预览里排版面。真用鼠标拖：并排、三栏、调宽度、改图片大小、拖出来、撤销；编辑页和译文预览跟着对。
-import { launch } from './launch.mjs'
+import { launch, turnTo } from './launch.mjs'
 import { createServer } from 'node:http'
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -169,7 +169,7 @@ try {
   const saved = text()
   script = [{ name: 'arrange', args: { columns: ['assets/a.svg', 'assets/b.svg'], widths: [2, 1] } }, { name: 'set_image_width', args: { image: 'assets/c.svg', width: 50 } }, { content: '排好了。' }]
   await page.locator('button[aria-label="右侧面板"]').click()
-  await page.getByRole('tab', { name: '修改' }).click()
+  await turnTo(page, '修改')
   await page.locator('textarea').last().fill('左边那张图宽一倍'); await page.keyboard.press('Enter')
   const look = page.getByRole('region', { name: '建议改动' })
   await look.waitFor(); assert(await page.getByText('排版 2 处').isVisible()); assert.equal(text(), saved, '采纳前不动稿子')

@@ -49,7 +49,7 @@ export interface NotePageProps {
   onFull(full: boolean): void
   /** 笔记里的链接：#quote 原话、#page-3 页码、#mark-… 批注 */
   onLink(link: HTMLAnchorElement): void
-  /** AI 没写成：到「研究」里看原因 */
+  /** AI 没写成：到「提问」里看原因 */
   onTrouble(): void
 }
 

@@ -15,6 +15,7 @@ import { changeFile, layoutTools } from './layout-tools'
 import { styleTools } from './note-tools'
 import { createReadTool } from 'pi-tools/read.js'
 import { retryWords } from '../reason'
+import { FROM_ASK } from '@shared/work'
 import { runDurable, type RunEvent } from './durable'
 import { fileTools, guardPaths, type AgentTool } from './run'
 
@@ -23,7 +24,7 @@ export const CHAT_SYSTEM = `你是 Yi 里的编辑助手，陪用户修改一篇
 
 怎么做：
 - 用户要你改什么就改什么，没让改的地方不动；不改写、不总结、不翻译、不润色原文，除非用户明确要求。
-- 用户选中了一段内容时，指的就是它；用 read 在 doc.md 里找到它再改。
+- 用户选中了一段内容时，指的就是它；用 read 在 doc.md 里找到它再改。开头是「${FROM_ASK.trim()}」的那种，是用户从「提问」对话里带过来的参考，不是稿子里的话：不用在 doc.md 里找它，按用户说的、参照它去改；用户没说怎么改就先问。
 - 回复简短。需要展示表格、公式或代码时，可以用 Markdown；引用稿子时保留原文。
 - 改完用一两句话说清楚改了什么。没改的（只是提问）就直接回答。拿不准就问用户，不要猜。
 - 偏好（remember）：由你按意思判断，不看用户有没有说「以后」「总是」这类词。用户的要求如果反映的是他对论文整理结果的一般标准——换一篇论文、换一处位置也同样成立——就调用 remember 记下，并在回复里告诉用户记了什么、可以在设置里删除。
@@ -47,7 +48,7 @@ export const CHAT_SYSTEM = `你是 Yi 里的编辑助手，陪用户修改一篇
 论文整理的默认规范（用户的要求优先于它）：
 ${RULES}`
 
-export const ASK_SYSTEM = `你是 Yi 里的论文研究助手，陪用户研究一篇论文：读懂它在说什么，查证依据，看出方法和结论的问题。你不改稿子；用户要改稿子时，请他换到「修改」。
+export const ASK_SYSTEM = `你是 Yi 里的论文研究助手，陪用户研究一篇论文：读懂它在说什么，查证依据，看出方法和结论的问题。你不改稿子；用户要改稿子时，请他点「提问」右上角的铅笔，到「修改」里说。
 论文在工作目录的 doc.md；raw.md（如果有）是原始提取稿。用 read 查看，长文分段读。图、表和公式看不准时用 find_page 查页码、view_page 看原页面，图片用 view_image 看。
 
 怎么答：
@@ -100,7 +101,7 @@ export interface ChatAgent {
 /** 这份对话存在哪：说过的、查过的都在里面，重启后接着聊 */
 export const chatStore = (dir: string) => join(dir, 'chat.sqlite')
 
-/** 用户在看译文时，另外给的那一份：研究以译文为准，附上原文；修改动的是原文，附上译文 */
+/** 用户在看译文时，另外给的那一份：提问以译文为准，附上原文；修改动的是原文，附上译文 */
 export const OTHER = { ask: 'original.md', edit: 'translated.md' } as const
 const VIEW = {
   ask: '（用户正在看译文：doc.md 是译文，original.md 是对应的原文，段落一一对应。出处、批注和引用都从 doc.md 抄译文；在 PDF 里查找时用 original.md 里的原文。）\n\n',

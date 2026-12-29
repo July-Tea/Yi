@@ -58,7 +58,7 @@ interface Session {
   busy: boolean
 }
 
-/** 研究和修改各有各的对话，互不影响，也能同时进行。 */
+/** 提问和修改各有各的对话，互不影响，也能同时进行。 */
 const keyOf = (id: string, mode: ChatMode) => id + '|' + mode
 const sessions = new Map<string, Session>()
 
@@ -100,7 +100,7 @@ async function open(id: string, deps: ChatDeps, mode: ChatMode): Promise<Session
   }
   if (!configured(conf)) throw new Error('请先在设置中配置 Agent 模型')
   const dir = await chatDir(id, mode)
-  const prefs = mode === 'edit' ? preferenceSection(await listPreferences()) : '' // 偏好管的是怎么整理稿子，研究用不上
+  const prefs = mode === 'edit' ? preferenceSection(await listPreferences()) : '' // 偏好管的是怎么整理稿子，提问用不上
   const remember = rememberTool((text) => rememberPreference(text, 'chat'), (preference) => tell(deps, { id, mode, type: 'remembered', preference }))
   const resume = await exists(chatStore(dir)) ? '' : resumeNote(await history(id, mode))
   const folder = await docPath(id)
@@ -229,7 +229,7 @@ const answers = new Map<string, (allow: boolean) => void>()
 const allowed = new Map<string, Set<string>>()
 export const answer = (id: string, allow: boolean) => answers.get(id)?.(allow)
 
-/** 研究这一轮用的沙箱：工作文件夹在研究对话的目录里，用到才开，这一轮完了就关 */
+/** 提问这一轮用的沙箱：工作文件夹在提问对话的目录里，用到才开，这一轮完了就关 */
 function researchBox(id: string, conf: ReturnType<typeof agentOf>, deps: ChatDeps, signal: AbortSignal) {
   const codex = isCodex(conf)
   const hosts = allowed.get(id) ?? allowed.set(id, new Set()).get(id)!
@@ -432,7 +432,7 @@ async function execute(id: string, req: ChatRequest, deps: ChatDeps, controller:
     // 试截的、没插进稿子的图不留着
     const used = captured.filter((c) => result.proposal?.includes(c.file))
     for (const capture of used) tell(deps, { id, mode: chatMode, type: 'capture', capture })
-    log.info(`${editing ? '修改' : '研究'}对话 ${Math.round(performance.now() - t)}ms：${result.turns} 轮，工具 ${JSON.stringify(result.toolCalls)}，${result.proposal ? '有改动' : '无改动'}${result.stopped ? '，' + result.stopped.split('：')[0] : ''}`) // 接口返回的原因可能带着对话内容，不进日志
+    log.info(`${editing ? '修改' : '提问'}对话 ${Math.round(performance.now() - t)}ms：${result.turns} 轮，工具 ${JSON.stringify(result.toolCalls)}，${result.proposal ? '有改动' : '无改动'}${result.stopped ? '，' + result.stopped.split('：')[0] : ''}`) // 接口返回的原因可能带着对话内容，不进日志
     const { turns: _t, toolCalls: _c, ...rest } = result
     if (!checkpoint) {
       await saveTurn(id, chatMode, rest.stopped === '已停止' ? null : { ...turn!, state: 'done', result: rest })

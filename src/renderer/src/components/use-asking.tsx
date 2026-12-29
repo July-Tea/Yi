@@ -16,7 +16,7 @@ const origins = new Map<string, string>()
 export function useAsking({ keep, mode, value, onValue, input, past, commands = NONE, inline, onCommand, onSay }: {
   /** 哪一个框 */
   keep: string
-  /** 提示词只在研究里用；修改靠偏好，「/」只有命令 */
+  /** 提示词只在「提问」里用；修改靠偏好，「/」只有命令 */
   mode: ChatMode
   value: string
   onValue(value: string): void

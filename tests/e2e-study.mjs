@@ -1,5 +1,5 @@
 // 端到端：预览页的高亮与评论、笔记、研究 / 修改两个 Agent、从 PDF 截图补进稿子。模型是本机假服务，不联网。
-import { launch as launchApp } from './launch.mjs'
+import { launch as launchApp, turnTo } from './launch.mjs'
 import { createServer } from 'node:http'
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -84,7 +84,7 @@ const select = async (words) => {
 const bar = () => page.getByRole('toolbar', { name: '批注' })
 const card = () => page.locator('[data-thread]')
 const panel = () => page.locator('aside[aria-label="右侧面板"]')
-const panelTab = (name) => panel().getByRole('tab', { name }).click()
+const panelTab = (name) => turnTo(panel(), name)
 
 try {
   // 有译文、译文上有批注的一篇：看重新翻译前的提醒
@@ -244,7 +244,7 @@ try {
   await page.keyboard.press('Meta+Shift+KeyN')
   await notePage().locator('.cm-content').waitFor(); await wait(500)
   // 把笔记页签拖到左半边：和研究并排
-  await panel().getByRole('tab', { name: '研究' }).click(); await panel().getByRole('tab', { name: '笔记' }).dragTo(panel(), { targetPosition: { x: 30, y: 140 } })
+  await turnTo(panel(), '提问'); await panel().getByRole('tab', { name: '笔记' }).dragTo(panel(), { targetPosition: { x: 30, y: 140 } })
   await panel().locator('[data-tab-body="ask"] textarea').waitFor(); await wait(500)
   assert.equal(await panel().getByRole('separator', { name: '调整分屏' }).count(), 1, '分成两栏')
   let at = await boxes()

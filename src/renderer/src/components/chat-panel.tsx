@@ -70,7 +70,7 @@ function ErrorNote({ text, onRetry }: { text: string; onRetry?(): void }) {
 interface ChatState { msgs: Msg[]; busy: boolean; doing: string; loaded: boolean; work?: WorkView }
 
 const EMPTY: ChatState = { msgs: [], busy: false, doing: '', loaded: false }
-/** 研究和修改各有一份对话，键是「文档 id|模式」 */
+/** 提问和修改各有一份对话，键是「文档 id|模式」 */
 export const chatKey = (id: string, mode: ChatMode) => id + '|' + mode
 const split = (key: string): [string, ChatMode] => { const i = key.lastIndexOf('|'); return [key.slice(0, i), key.slice(i + 1) as ChatMode] }
 const chats = new Map<string, ChatState>()
@@ -157,7 +157,7 @@ export async function askFrom(id: string, file: string, text: string, message: s
   return !read(key).msgs.at(-1)?.error
 }
 
-/** 就地问过的几句转到「研究」里接着聊；正答着别的，就插在那一条前面 */
+/** 就地问过的几句转到「提问」里接着聊；正答着别的，就插在那一条前面 */
 export async function carryOver(id: string, quote: string, turns: { q: string; a: string; prompt?: string }[]) {
   const key = chatKey(id, 'ask')
   await ensureLoaded(key)
@@ -236,6 +236,16 @@ function inTurn(m: Msg): { run: RunPart[]; says: string[] } {
     else run.push({ said: p.text.trim() })
   })
   return { run, says }
+}
+
+/** 最近一次改动还等着采纳。只看界面里的：重启后没采纳的提议已经过期 */
+export const useEditWaiting = (id: string, file: string) => {
+  // 「修改」没打开过，也要收得到它的进度、接上窗口关着时做完的
+  useEffect(() => {
+    wire()
+    void ensureLoaded(chatKey(id, 'edit')).then(() => { if (!read(chatKey(id, 'edit')).busy) return restore(id, file, 'edit') })
+  }, [id, file])
+  return useSyncExternalStore(subscribe, () => read(chatKey(id, 'edit')).msgs.at(-1)?.proposal?.state === 'pending')
 }
 
 const REFIGURE = '把误认成表格的图换回原图'
@@ -356,11 +366,13 @@ export const pastOf = (msgs: Pick<Msg, 'role' | 'text'>[]) => msgs.filter((m) =>
 
 const STARTERS = ['它要解决什么问题，得出了什么结论？', '方法是怎么一步步做的？', '证据撑得住结论吗，有哪些局限？']
 
-export function ChatPanel({ mode, docId, file, text, translated, hasPdf, onLink, onApply, quote, onQuoted }: {
+export function ChatPanel({ mode, docId, file, text, translated, hasPdf, onLink, onApply, quote, onQuoted, onTake }: {
   mode: ChatMode
   /** 右键「引用到 Agent 对话」、划字「问 AI」送来的文字；收下后调 onQuoted */
   quote?: string | null
   onQuoted?(): void
+  /** 这段回答拿去修改 */
+  onTake?(text: string): void
   hasPdf?: boolean
   /** 点了回答里的出处 */
   onLink(link: HTMLAnchorElement): void
@@ -594,7 +606,12 @@ export function ChatPanel({ mode, docId, file, text, translated, hasPdf, onLink,
           </p>
         )}
         {m.error && <ErrorNote text={m.error} onRetry={retry} />}
-        {!editing && !m.live && says.length > 0 && <CopyAnswer docId={docId} text={says.join('\n\n')} latest={latest} />}
+        {!editing && !m.live && says.length > 0 && (
+          <div className="flex items-center gap-1">
+            <CopyAnswer docId={docId} text={says.join('\n\n')} latest={latest} />
+            {onTake && <Button size="xs" variant="ghost" className={cn('text-muted-foreground', !latest && 'opacity-0 group-hover/turn:opacity-100 focus-visible:opacity-100')} onClick={() => onTake(says.join('\n\n'))}>拿去修改</Button>}
+          </div>
+        )}
       </div>
     )
   }

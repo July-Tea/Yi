@@ -1,5 +1,5 @@
-// 端到端：「研究」、笔记页、就地问都能上网查；过程里看得到查了什么；网上的出处是普通链接，和页码分得清；「修改」没有这个工具。LIVE=1 连真的服务。
-import { launch } from './launch.mjs'
+// 端到端：「提问」、笔记页、就地问都能上网查；过程里看得到查了什么；网上的出处是普通链接，和页码分得清；「修改」没有这个工具。LIVE=1 连真的服务。
+import { launch, turnTo } from './launch.mjs'
 import { createServer } from 'node:http'
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -78,7 +78,7 @@ try {
   await page.getByRole('tab', { name: '预览' }).click()
   await page.waitForSelector('.reading-column .reading h1')
   if (!(await panel.waitFor({ timeout: 1500 }).then(() => true, () => false))) await page.locator('button[aria-label="右侧面板"]').click()
-  await panel.getByRole('tab', { name: '研究' }).click()
+  await turnTo(panel, '提问')
 
   // ── 查、打开看、回答 ──
   const page1 = live ? 'https://arxiv.org/abs/1706.03762' : 'https://example.org/later'
@@ -109,7 +109,7 @@ try {
     await say('再查一次'); await panel.getByText('没查成，先按论文说。').waitFor(); await idle()
     assert(last().includes('All providers failed'))
     // ── 修改里没有 ──
-    await panel.getByRole('tab', { name: '修改' }).click(); script = [{ content: 'plain' }, { content: '好。' }]; await say('改个错字'); await until('答了', () => seen.length > 5 && seen.at(-1).tools?.length > 3)
+    await turnTo(panel, '修改'); script = [{ content: 'plain' }, { content: '好。' }]; await say('改个错字'); await until('答了', () => seen.length > 5 && seen.at(-1).tools?.length > 3)
     assert(!tools().includes('web_search'), '「修改」不上网'); await idle()
     // ── 划词问 AI ──
     await page.locator('button[aria-label="右侧面板"]').click(); await panel.waitFor({ state: 'detached' })

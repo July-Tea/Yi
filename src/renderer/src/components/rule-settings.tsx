@@ -1,4 +1,4 @@
-/** 设置里的「指令」：转录是一直生效的偏好，研究是打「/」才用的提示词。 */
+/** 设置里的「指令」：转录是一直生效的偏好，提问是打「/」才用的提示词。 */
 import { useState } from 'react'
 import { PreferenceSettings } from '@/components/preference-settings'
 import { PromptEditor, PromptList } from '@/components/prompt-settings'
@@ -6,7 +6,7 @@ import { ScrollArea } from '@/components/ui/scroll-area'
 import { Segmented } from '@/components/settings-row'
 
 export type RuleSide = 'scribe' | 'ask'
-const SIDES = [['scribe', '转录'], ['ask', '研究']] as const
+const SIDES = [['scribe', '转录'], ['ask', '提问']] as const
 
 export function RuleSettings({ side, onSide }: { side: RuleSide; onSide(side: RuleSide): void }) {
   /** 正在写的那条提示词 */

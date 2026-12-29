@@ -4,7 +4,7 @@
  * - 只能写工作文件夹；用户目录、外接磁盘、临时文件夹都读不到，只有工作文件夹例外。
  * - 每篇论文各有一个沙箱进程（keeper.ts、sandbox.ts），放行和询问互不相干。
  * - 默认不能联网；要访问的网站逐个问用户。
- * 「研究」用 Codex 时换成它自带的沙箱（codex sandbox），读写范围一样；它不能按网站放行，联网只能按命令开（online）。
+ * 「提问」用 Codex 时换成它自带的沙箱（codex sandbox），读写范围一样；它不能按网站放行，联网只能按命令开（online）。
  */
 import type { SandboxRuntimeConfig } from '@anthropic-ai/sandbox-runtime'
 import { randomUUID } from 'node:crypto'
