@@ -41,6 +41,8 @@ const savedWidth = () => Math.min(SIDEBAR_MAX, Math.max(FLOOR.side, Number(local
 const DOCK_KEY = 'yi.dock.width'
 const SPLIT_KEY = 'yi.dock.split'
 const DOCK_MAX = 1200
+/** 正拖着侧栏或右侧栏的分隔条：这时去校正宽度，会把它从手里拽回去 */
+const dragging = () => !!document.querySelector('#sidebar-resize[data-separator="active"], #dock-resize[data-separator="active"]')
 const dockLeast = (split: boolean) => (split ? FLOOR.dock * 2 : FLOOR.dock)
 const savedDockWidth = (split: boolean) => {
   const one = Number(localStorage.getItem(DOCK_KEY) ?? localStorage.getItem('yi.note.width') ?? localStorage.getItem('yi.chat.width')) || 400
@@ -269,7 +271,7 @@ export default function App() {
     dockSlot.dataset.easing = ''
     if (!wide && !isSliding()) { const w = planned().dock; dockWidth.current = w; sized.dock(w) }
     // 面板刚换了限制时，这一下偶尔不作数：下一帧、滑完各看一眼，没让出地方就再来一次
-    const check = () => { if (!wide && !isSliding() && Math.abs(widths().dock - dockWidth.current) >= 1) sized.dock(dockWidth.current) }
+    const check = () => { if (!wide && !isSliding() && !dragging() && Math.abs(widths().dock - dockWidth.current) >= 1) sized.dock(dockWidth.current) }
     const raf = requestAnimationFrame(check)
     const timer = window.setTimeout(() => { delete dockSlot.dataset.easing; if (wide) dockPanel.current?.collapse(); else check() }, 280)
     return () => { cancelAnimationFrame(raf); window.clearTimeout(timer); delete dockSlot.dataset.easing }
@@ -277,7 +279,7 @@ export default function App() {
   // 窗口变窄变宽、哪一栏开合之后：重新分一次。拖分隔条时不管，以手上的为准
   const fit = useRef(() => {})
   fit.current = () => {
-    if (isSliding()) return
+    if (isSliding() || dragging()) return
     const [now, to] = [widths(), planned()]
     for (const c of ['side', 'dock'] as const) if (now[c] && to[c] && Math.abs(now[c] - to[c]) >= 1) sized[c](to[c])
     if (to.dock) dockWidth.current = to.dock
