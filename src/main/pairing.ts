@@ -5,7 +5,7 @@ import { followCaption, stripCaption } from '@shared/captions'
 import { copyNoteMarks } from '@shared/footnotes'
 import { markerOf, stripSize } from '@shared/columns'
 import { copyLayout, stripLayout } from '@shared/table-layout'
-import { splitParagraphs } from './cleaner'
+import { splitParagraphs } from '@shared/paragraphs'
 
 export interface Entry {
   hash: string

@@ -12,7 +12,7 @@ import { AT_ONCE, PAPER, SAID, WORKSPACE, type ScribeEvent, type ScribeSnapshot,
 import { runDurable, type RunEvent } from '../agent/durable'
 import { RETRY } from '../agent/model'
 import { captureTools } from '../agent/study-tools'
-import { describeStep, pageTools } from '../agent/review'
+import { describeStep, pageTools } from '../agent/page-tools'
 import type { AgentTool } from '../agent/run'
 import piGoal from '../agent/vendor/pi-goal'
 import { writeBaseline } from '../baseline'

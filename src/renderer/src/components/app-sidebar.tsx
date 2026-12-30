@@ -161,13 +161,11 @@ function BatchMenuItems({ docs }: { docs: DocRecord[] }) {
   const translatable = docs.filter(canTranslate)
   const translating = docs.filter((d) => d.translating)
   const again = docs.filter(canAgain)
-  const cancellable = docs.filter((d) => d.stage === 'converting' || d.stage === 'queued')
   // 所在位置不一致时，任何目标（含根目录）都可选
   const current = docs.every((d) => d.folder === docs[0].folder) ? docs[0].folder : '*'
   return (
     <>
       <MoveMenu current={current} onPick={(f) => { c.onMoveDocs(docs.filter((d) => (d.folder ?? null) !== f), f); c.clearSelection() }} onCreate={() => { c.onCreateFolder(undefined, docs); c.clearSelection() }} />
-      {cancellable.length > 0 && <Item onClick={() => { cancellable.forEach((d) => void window.yi.convert.cancel(d.id)); c.clearSelection() }}><X /> 取消 {cancellable.length} 篇</Item>}
       {translatable.length > 0 && <Item onClick={() => { c.onTranslate(translatable); c.clearSelection() }}><Languages /> 翻译 {translatable.length} 篇</Item>}
       {translating.length > 0 && <Item onClick={() => { c.onStopTranslate(translating); c.clearSelection() }}><X /> 停止翻译 {translating.length} 篇</Item>}
       {again.length > 0 && <Item onClick={() => { c.onAgain(again); c.clearSelection() }}><ScanText /> 重新识别 {again.length} 篇</Item>}
@@ -256,11 +254,11 @@ function DocNode({ doc }: { doc: DocRecord }) {
       <ContextMenuTrigger asChild onContextMenu={(e) => { stop(e); if (!picked) c.clearSelection() }}>
       <SidebarMenuItem>
         <SidebarMenuButton isActive={c.selected.length ? picked : doc.id === c.activeId} aria-selected={picked} onClick={(e) => c.clickDoc(doc, e)} data-result={c.search && !found ? row : undefined} className={cn('h-auto py-2', c.current === row && 'bg-sidebar-accent')}>
-          {doc.stage === 'converting' || (doc.scribing && doc.scribing !== 'queued') || (doc.translating && doc.stage !== 'queued') ? <Loader2 className="animate-spin" /> : doc.stage === 'queued' || doc.scribing === 'queued' ? <Clock className="text-muted-foreground" /> : doc.stage === 'failed' ? <AlertCircle className="text-destructive" /> : <FileText />}
+          {(doc.scribing && doc.scribing !== 'queued') || doc.translating ? <Loader2 className="animate-spin" /> : doc.scribing === 'queued' ? <Clock className="text-muted-foreground" /> : doc.stage === 'failed' ? <AlertCircle className="text-destructive" /> : <FileText />}
           <div className="min-w-0 flex-1">
             <div className="truncate"><Title text={doc.title} /></div>
             <div className="text-muted-foreground text-xs">
-              {doc.stage === 'scribe' ? (doc.scribing === 'queued' ? '排队中' : doc.scribing ? '转录中…' : '还没转录完') : doc.stage === 'converting' ? '转换中…' : doc.translating ? '翻译中…' : doc.stage === 'queued' ? '排队中' : doc.stage === 'failed' ? <span className="text-destructive line-clamp-2 break-words">{doc.error ?? '转换失败'}</span> : cardLine(doc) ?? new Date(doc.updated).toLocaleDateString('zh-CN')}{doc.duplicateOf && doc.stage === 'ready' && <span className="text-signal ml-1.5">疑似重复</span>}
+              {doc.stage === 'scribe' ? (doc.scribing === 'queued' ? '排队中' : doc.scribing ? '转录中…' : '还没转录完') : doc.translating ? '翻译中…' : doc.stage === 'failed' ? <span className="text-destructive line-clamp-2 break-words">{doc.error ?? '转换失败'}</span> : cardLine(doc) ?? new Date(doc.updated).toLocaleDateString('zh-CN')}{doc.duplicateOf && doc.stage === 'ready' && <span className="text-signal ml-1.5">疑似重复</span>}
             </div>
           </div>
           {found && <span className="text-muted-foreground self-start text-xs leading-5 tabular-nums" aria-label={`${found.count} 处`}>{found.count}</span>}
@@ -456,7 +454,6 @@ export function AppSidebar(input: Props) {
   const matches = (d: DocRecord) => !search || search.matches(d)
   const matched = search ? docs.filter(matches).length : 0
   const places = search ? [...search.found.values()].reduce((n, f) => n + f.count, 0) : 0
-  const busy = props.docs.filter((d) => d.stage === 'converting' || d.stage === 'queued').length
   const topFolders = props.folders.filter((f) => !f.parent)
   const loose = props.docs.filter((d) => !d.folder && matches(d))
 
@@ -464,7 +461,7 @@ export function AppSidebar(input: Props) {
     list, line, docs, folders, manual: sort === 'manual', collapsed: search ? [] : collapsed, setCollapsed, selected,
     onMoveDocs: (moved, folder, level) => { props.onMoveDocs(moved, folder, level); clearSelection() }, onMoveFolder: props.onMoveFolder
   })
-  const shape = useMemo(() => JSON.stringify([docs.map((d) => [d.id, d.folder, d.stage, d.error, d.reviewError]), folders.map((f) => [f.id, f.parent]), collapsed]), [docs, folders, collapsed])
+  const shape = useMemo(() => JSON.stringify([docs.map((d) => [d.id, d.folder, d.stage, d.error]), folders.map((f) => [f.id, f.parent]), collapsed]), [docs, folders, collapsed])
   const ctx: Ctx = {
     ...props, shape, search, current, collapsed,
     openPlace: (doc, p) => {
@@ -488,12 +485,6 @@ export function AppSidebar(input: Props) {
             <Button className="flex-1" size="sm" onClick={props.onImportPdf}><Plus /> 导入 PDF</Button>
             <Button size="sm" variant="outline" onClick={props.onImportMarkdown}><FileDown /> MD</Button>
           </div>
-          {busy > 0 && (
-            <div className="text-muted-foreground flex items-center justify-between px-1 text-xs [-webkit-app-region:no-drag]">
-              <span>处理中 {props.docs.filter((d) => d.stage === 'converting').length} · 排队 {props.docs.filter((d) => d.stage === 'queued').length}</span>
-              {busy > 1 && <button className="hover:text-foreground underline-offset-2 hover:underline" onClick={() => void window.yi.convert.cancelAll()}>全部取消</button>}
-            </div>
-          )}
           <div className="relative [-webkit-app-region:no-drag]">
             <Search className="pointer-events-none absolute top-1/2 left-2 size-4 -translate-y-1/2 opacity-50" />
             <SidebarInput

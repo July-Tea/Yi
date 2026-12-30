@@ -7,7 +7,6 @@ import { buildIndex } from '@shared/references'
 import { mergeUp } from '@shared/rows'
 import { sourceKind } from '@shared/source-kind'
 import { buildRows, hashOf, validateTranslation } from '../src/main/pairing'
-import { tableProblems } from '../src/main/agent/check'
 import { parseTree } from '../src/renderer/src/lib/markdown-tree'
 
 const kind = (b: string) => captionOf(b)?.kind ?? null
@@ -76,7 +75,6 @@ describe('题注：显示', () => {
   it('空了一行的注释不算；稿子里自己写的属性进不来', () => {
     expect(shown('正文\n\n<!-- caption -->')).toEqual([])
     expect(shown('<p data-caption="caption center evil">x</p>')).toEqual([])
-    expect(tableProblems('正文\n\n<!-- caption -->').join()).toMatch(/题注的注释没有紧跟/)
   })
 })
 

@@ -5,8 +5,7 @@ import { access, readFile, readdir } from 'node:fs/promises'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import type { ScribeEvent } from '@shared/scribe'
-import type { Ask, ModelCheck, ChatEvent, ChatMode, ChatRequest, ConvertEvent, ExportKind, LastPage, LibraryState, MarkEvent, MarkerEvent, QuickRequest, Settings, StoredChatMessage, TranslateEvent } from '@shared/types'
-import * as convert from './convert'
+import type { Ask, ModelCheck, ChatEvent, ChatMode, ChatRequest, ExportKind, LastPage, LibraryState, MarkEvent, QuickRequest, Settings, StoredChatMessage, TranslateEvent } from '@shared/types'
 import * as translator from './translator'
 import { addWidget, serveWidget, widgetFile } from './widgets'
 import { citePages, pageStart } from './cite-pages'
@@ -14,6 +13,7 @@ import { addNoteImage, changeMarks, listMarks, noteVersions, readNotes, writeNot
 import type { MarkOp } from '@shared/marks'
 import type { TwinJob } from '@shared/twin'
 import { twin } from './twins'
+import { killAll as killCommands } from './subprocess'
 import { refigure } from './refigure'
 import { searchLibrary, warmSearch } from './search'
 import type { LibraryQuery } from '@shared/library-search'
@@ -23,8 +23,7 @@ import { atomicWrite, createFolder, docPath, importMarkdownFile, libraryDir, lis
 import { claudeStatus } from './claude/cli'
 import { codexStatus } from './codex/server'
 import { onUsage } from './quota'
-import { appVersion, getSettings, markerHome, setSettings } from './settings'
-import { cancelInstall, installMarker, killAll as killMarker, markerStatus, uninstallMarker } from './marker'
+import { appVersion, getSettings, setSettings } from './settings'
 import { logPath, logger, ms, summarize } from './log'
 import { assetFile, VIEWABLE, applyImage, restoreImage } from './images'
 import { imageEngine } from './image-engine'
@@ -146,14 +145,6 @@ function createWindow() {
   else void win.loadFile(join(__dirname, '../renderer/index.html'))
 }
 
-/** 每篇在办文档的最新进度：窗口关掉再打开时补给渲染进程。 */
-const convertProgress = new Map<string, ConvertEvent>()
-const emit = (event: ConvertEvent) => {
-  if (['complete', 'error', 'cancelled'].includes(event.stage)) convertProgress.delete(event.id)
-  else convertProgress.set(event.id, event)
-  BrowserWindow.getAllWindows().forEach((w) => w.webContents.send('convert:event', event))
-}
-
 // 对话 Agent 依赖很重，第一次对话时才加载
 let chat: typeof import('./agent/chat') | null = null
 const loadChat = async () => (chat ??= await import('./agent/chat'))
@@ -179,7 +170,7 @@ const withScribing = (list: LibraryState): LibraryState => (scribe
   : list)
 
 const chatDeps = {
-  busy: (id: string) => convert.isActive(id) || translator.isTranslating(id),
+  busy: (id: string) => translator.isTranslating(id),
   emit: (event: ChatEvent) => BrowserWindow.getAllWindows().forEach((w) => w.webContents.send('chat:event', event)),
   emitMark: (event: MarkEvent) => BrowserWindow.getAllWindows().forEach((w) => w.webContents.send('marks:event', event))
 }
@@ -260,7 +251,7 @@ function registerIpc() {
   handle('chat:adopt', async (_e, id: string, before: string, after: string) => (await loadChat()).adopt(id, before, after))
   handle('chat:changes', async (_e, id: string, text: string) => (await loadChat()).changes(id, text))
   handle('chat:ignoreChanges', async (_e, id: string, text: string) => (await loadChat()).ignoreChanges(id, text))
-  handle('chat:learn', async (_e, id: string, text: string) => (await loadChat()).learn(id, text, { busy: (d) => convert.isActive(d) || translator.isTranslating(d) }))
+  handle('chat:learn', async (_e, id: string, text: string) => (await loadChat()).learn(id, text, { busy: (d) => translator.isTranslating(d) }))
   handle('marks:list', (_e, id: string) => listMarks(id))
   handle('marks:change', async (_e, id: string, op: MarkOp) => { await changeMarks(id, op) })
   handle('marks:ask', async (_e, id: string, mark: string, text: string, translated?: string) => (await loadChat()).reply(id, mark, text, chatDeps, translated))
@@ -295,7 +286,7 @@ function registerIpc() {
   handle('memory:remove', (_e, id: string) => deletePreference(id))
   handle('settings:get', () => getSettings())
   handle('settings:set', async (_e, value: Settings) => { await setSettings(value); await scribe?.settingsChanged(emitScribe) })
-  handle('settings:busy', async () => convert.activeCount() + translator.translatingCount() + (scribe?.activeCount() ?? 0))
+  handle('settings:busy', async () => translator.translatingCount() + (scribe?.activeCount() ?? 0))
   onUsage((usage) => BrowserWindow.getAllWindows().forEach((w) => w.webContents.send('claude:usage', usage)))
   handle('settings:claude', (_e, force?: boolean) => claudeStatus(force))
   handle('settings:codex', (_e, force?: boolean) => codexStatus(force))
@@ -338,8 +329,8 @@ function registerIpc() {
     const early = firstList
     firstList = null
     const list = await early
-    // 有没做完的转换或复核时状态马上会变，重新读
-    return withScribing(list && !list.docs.some((d) => d.stage === 'failed' || d.reviewIncomplete) ? list : await listDocs(convert.isActive, translator.isTranslating))
+    // 有转录失败的文档时可能已经变了，重新读
+    return withScribing(list && !list.docs.some((d) => d.stage === 'failed') ? list : await listDocs(translator.isTranslating))
   })
   handle('library:read', async (_e, id: string, file: string) => readFile(await docPath(id, file), 'utf8'))
   handle('library:readPdf', async (_e, id: string) => readFile(await docPath(id, '00_original.pdf')))
@@ -352,7 +343,7 @@ function registerIpc() {
   handle('library:removeFolder', (_e, id: string) => removeFolder(id))
   handle('library:moveDoc', (_e, id: string | string[], folder: string | null, order?: string[]) => moveDoc(id, folder, order))
   handle('library:rename', (_e, id: string, title: string) => renameDoc(id, title))
-  handle('library:remove', async (_e, id: string) => { cancelLocationOcr(id); translator.cancelDoc(id, emitTranslate); await chat?.dispose(id); await scribe?.dispose(id); await convert.cancel(id); await trashDoc(id) }) // 在翻译或排队的先停掉，免得往已删的文件夹里写
+  handle('library:remove', async (_e, id: string) => { cancelLocationOcr(id); translator.cancelDoc(id, emitTranslate); await chat?.dispose(id); await scribe?.dispose(id); await trashDoc(id) }) // 在翻译的先停掉，免得往已删的文件夹里写
   handle('library:path', (_e, id: string) => docPath(id))
   handle('library:reveal', async (_e, id: string) => { // 直接打开这一篇的文件夹
     const failed = await shell.openPath(await docPath(id))
@@ -366,7 +357,6 @@ function registerIpc() {
   handle('scribe:create', async (_e, paths: string[]) => (await loadScribe()).create(paths))
   handle('scribe:again', async (_e, id: string) => {
     if (chat?.isActive(id)) throw new Error('这篇文档正在处理对话请求')
-    if (convert.isActive(id)) throw new Error('这篇文档正在转换')
     translator.cancelDoc(id, emitTranslate) // 稿子要换，译到一半的先停
     await (await loadScribe()).again(id)
   })
@@ -382,45 +372,18 @@ function registerIpc() {
   handle('scribe:answer', (_e, id: string, allow: boolean) => scribe?.answer(id, allow === true))
   handle('scribe:draft', async (_e, id: string) => (await loadScribe()).draft(id))
 
-  handle('convert:pickPdfs', async () => {
+  handle('library:pickPdfs', async () => {
     const r = await dialog.showOpenDialog({ properties: ['openFile', 'multiSelections'], filters: [{ name: 'PDF', extensions: ['pdf'] }] })
     return r.canceled ? [] : r.filePaths
   })
-  handle('convert:startMany', (_e, paths: string[]) => convert.startMany(paths, emit))
-  handle('convert:cancelAll', () => convert.cancelAll())
-  handle('convert:start', (_e, pdf: string) => convert.start(pdf, emit))
-  handle('convert:retry', (_e, id: string) => convert.retry(id, emit))
-  handle('convert:cancel', (_e, id: string) => convert.cancel(id))
-  handle('convert:review', (_e, id: string, fresh?: boolean) => {
-    if (chat?.isActive(id)) throw new Error('这篇文档正在处理对话请求')
-    return convert.review(id, emit, fresh === true)
-  })
-  handle('convert:dismissReview', (_e, id: string) => convert.dismissReview(id))
-  handle('convert:draft', (_e, id: string) => convert.draftNow(id))
-  handle('convert:progress', () => [...convertProgress.values()])
-
-  // 本机 Marker：状态、一键安装、卸载。安装的输出实时推给设置页。
-  const emitMarker = (event: MarkerEvent) => BrowserWindow.getAllWindows().forEach((w) => w.webContents.send('marker:event', event))
-  handle('marker:status', async (_e, options?: { version?: boolean; path?: string }) => markerStatus(markerHome(), options?.path ?? (await getSettings()).markerPath, options?.version !== false))
-  handle('marker:install', async () => {
-    try {
-      await installMarker(markerHome(), (line) => emitMarker({ phase: 'line', line }))
-      emitMarker({ phase: 'done' })
-    } catch (e) {
-      emitMarker({ phase: 'error', error: e instanceof Error ? e.message : String(e) })
-      throw e
-    }
-  })
-  handle('marker:cancelInstall', () => cancelInstall())
-  handle('marker:uninstall', () => uninstallMarker(markerHome()))
 }
 
 process.on('exit', (code) => log.info(`进程退出 code=${code}`))
 app.on('before-quit', (e) => {
   if (askFirst(e, 'quit')) return
   log.info('应用即将退出')
+  killCommands() // 退出时不留下还在跑的本地 OCR
   scribe?.stopAll()
-  killMarker() // 退出时不留下还在跑的 Marker
 })
 app.on('child-process-gone', (_e, d) => log.error(`子进程异常：${d.type} ${d.reason} exitCode=${d.exitCode}`))
 
@@ -446,11 +409,8 @@ app.whenReady().then(() => {
   // 打包版用 Info.plist 里的 icns；开发模式跑的是 Electron.app，需手动替换 Dock 图标
   if (!app.isPackaged && !hidden) app.dock?.setIcon(join(__dirname, '../../build/icon.png'))
   registerIpc()
-  // 「自动翻译」打开时，转换完成后接着翻译（默认关闭）。
-  convert.onReady(translateNew)
   // 先开窗口，页面加载与下面的日志并行；启动信息不挡界面
-  const recovering = convert.recover(emit).catch(() => log.warn('恢复复核失败'))
-  chatRecovery = recovering.then(chatInterrupted).then(async (left) => { if (left) await (await loadChat()).recover(chatDeps) }).catch(() => log.warn('恢复对话任务失败'))
+  chatRecovery = chatInterrupted().then(async (left) => { if (left) await (await loadChat()).recover(chatDeps) }).catch(() => log.warn('恢复对话任务失败'))
   createWindow()
   setTimeout(() => void loadChat().catch(() => {}), 4000) // 界面都稳下来了再载入，第一次打开对话时不用等
   app.on('activate', () => (mainWindow ? mainWindow.show() : createWindow()))
@@ -460,7 +420,7 @@ app.whenReady().then(() => {
       `启动 Yi ${await appVersion()} | electron ${process.versions.electron} chrome ${process.versions.chrome} node ${process.versions.node} | ${process.platform}-${process.arch} | packaged=${app.isPackaged}`
     )
     log.info(`日志=${logPath()} userData=${app.getPath('userData')} 文档库=${settings.libraryDir}`)
-    log.info(`配置状态：datalabKey=${!!settings.datalabKey} pipeline=${!!settings.pipelineId} agentKey=${!!settings.agentKey} agentModel=${settings.agentModel} agentBase=${settings.agentBaseUrl} 翻译模型=${settings.model || '沿用 Agent'} 语言=${settings.targetLanguage}`)
+    log.info(`配置状态：agentKey=${!!settings.agentKey} agentModel=${settings.agentModel} agentBase=${settings.agentBaseUrl} 翻译模型=${settings.model || '沿用 Agent'} 语言=${settings.targetLanguage}`)
   })()
 })
 

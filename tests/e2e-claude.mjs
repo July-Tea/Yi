@@ -1,4 +1,4 @@
-// 端到端：检测到 Claude Code 才出现，看得到额度；正在做的不受改设置影响，之后开始的才用它。claude 是假的，不花额度。
+// 端到端：检测到 Claude Code 才出现，看得到额度，快用完时提醒。claude 是假的，不花额度。
 import assert from 'node:assert/strict'
 import { createServer } from 'node:http'
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
@@ -6,27 +6,11 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { launch } from './launch.mjs'
 
-/** 接口模型：第一步改好一处，第二步一直不回，等着被换掉；放行后才答 */
-let release, slow = 0, used = 0.1
-const held = new Promise((r) => (release = r))
-const local = []
+let used = 0.1
 const server = createServer(async (req, res) => {
   let body = ''
   for await (const c of req) body += c
-  const { messages, tools = [] } = JSON.parse(body)
-  if (!req.url.startsWith('/v1')) {
-    local.push(messages); if (local.length === 1) await new Promise((r) => setTimeout(r, 1500)) // 停一下，看得清进度页
-    const goal = tools.some((t) => t.name === 'update_goal') && messages.at(-1).role !== 'tool'
-    return res.end(JSON.stringify(goal ? { calls: [{ name: 'update_goal', args: { status: 'complete' } }] } : { text: '好了', used }))
-  }
-  const edited = messages.some((m) => m.role === 'tool')
-  if (edited) { slow++; await held }
-  const file = /part-\d+\.md/.exec(JSON.stringify(messages[1] ?? ''))?.[0] ?? 'full.md'
-  const call = (name, args) => ({ tool_calls: [{ index: 0, id: 'c1', type: 'function', function: { name, arguments: JSON.stringify(args) } }] })
-  const delta = edited ? call('edit', { path: file, edits: [{ oldText: 'regionnal', newText: 'regional' }] }) : call('edit', { path: file, edits: [{ oldText: 'sampel', newText: 'sample' }] })
-  res.writeHead(200, { 'content-type': 'text/event-stream' })
-  const chunk = (d, r) => `data: ${JSON.stringify({ id: 'x', model: 'mock', choices: [{ index: 0, delta: d, finish_reason: r }] })}\n\n`
-  res.end(chunk(delta, null) + chunk({}, 'tool_calls') + 'data: [DONE]\n\n')
+  res.end(JSON.stringify({ text: '好了', used }))
 })
 await new Promise((r) => server.listen(0, '127.0.0.1', r))
 const base = `http://127.0.0.1:${server.address().port}`
@@ -64,13 +48,7 @@ await app.close()
 ;({ app, page, settings } = await open(join(import.meta.dirname, 'fixtures/fake-claude.mjs')))
 const shot = (name) => page.screenshot({ path: join(data, name + '.png') })
 try {
-  // ── 复核做到一半 ──
-  await page.locator('[data-doc="d1"]').click()
-  await page.evaluate(() => window.yi.convert.review('d1'))
-  await page.locator('[data-using]').filter({ hasText: 'mock-pro' }).waitFor()
-  while (!slow) await page.waitForTimeout(100)
-
-  // ── 装了：Agent 和清洗与翻译各能换来源；换到 Claude Code 就选模型、看额度 ──
+  // ── 装了：Agent 和翻译各能换来源；换到 Claude Code 就选模型、看额度 ──
   await settings()
   const box = page.locator('section').filter({ has: page.getByRole('heading', { name: 'Agent 模型' }) })
   const worker = page.locator('section').filter({ has: page.getByRole('heading', { name: '翻译模型' }) })
@@ -86,24 +64,9 @@ try {
   await worker.scrollIntoViewIfNeeded(); await page.waitForTimeout(300); await shot('settings-worker')
   await pick(worker, '来源', '自定义'); await worker.locator('#apiKey').waitFor()
   await page.getByRole('button', { name: '保存' }).click()
+  await page.getByRole('dialog').waitFor({ state: 'detached' })
 
-  // ── 有在做的不问也不换：用原来的做完；之后开始的才用新的 ──
-  await page.getByText('正在处理的 1 篇仍用原来的模型做完').waitFor(); await shot('saved')
-  assert.equal(await page.getByRole('alertdialog').count(), 0)
-  const meta = () => JSON.parse(readFileSync(join(folder, 'document.json'), 'utf8'))
-  await page.waitForTimeout(500); assert.equal(local.length, 0, '中途没有换过去')
-  await page.evaluate(() => window.yi.convert.cancel('d1')); release()
-  for (let i = 0; i < 100 && meta().reviewing; i++) await page.waitForTimeout(100)
-  assert.equal(local.length, 0)
-  await page.evaluate(() => window.yi.convert.review('d1', true))
-  await page.locator('[data-using]').filter({ hasText: 'Claude Code（Opus）' }).waitFor()
-  await page.locator('[data-left]').waitFor()
-  const left = await page.locator('[data-left]').innerText(); await shot('using')
-  assert.match(left, /5 小时剩 \d+%[\s\S]*每周剩 \d+%/, '看得到剩余额度')
-  for (let i = 0; i < 100 && meta().reviewing; i++) await page.waitForTimeout(100)
-  assert(local.length >= 1, '之后开始的由 Claude Code 做')
-
-  // ── 重开设置还是它；清洗和翻译用着、额度少了会提醒 ──
+  // ── 重开设置还是它；翻译用着、额度少了会提醒 ──
   await settings()
   assert.equal(await box.getByRole('combobox', { name: '哪个 Claude' }).innerText(), 'Opus')
   used = 0.93
@@ -114,4 +77,4 @@ try {
   assert(!log.includes('example.com') && !log.includes('household'))
   assert.deepEqual(errors, [])
   console.log('Claude Code：通过', data)
-} catch (e) { await shot('failed'); console.error('截图在', data); throw e } finally { release(); await app.close(); server.close() }
+} catch (e) { await shot('failed'); console.error('截图在', data); throw e } finally { await app.close(); server.close() }

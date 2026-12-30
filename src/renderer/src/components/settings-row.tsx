@@ -4,23 +4,6 @@ import { cn } from '@/lib/utils'
 
 /* ── 版式：分组列表。组标题在上，组内每行「说明在左，控件在右」，行与行之间一条细线 ── */
 
-/** 分段开关：几个选项并排，选中的一个浮起来 */
-export function Segmented<T extends string>({ label, value, options, onChange }: { label: string; value: T; options: readonly (readonly [T, string])[]; onChange(v: T): void }) {
-  return (
-    <div role="radiogroup" aria-label={label} className="bg-muted inline-flex shrink-0 rounded-lg p-0.5">
-      {options.map(([id, title]) => {
-        const on = value === id
-        return (
-          <button key={id} type="button" role="radio" aria-checked={on} onClick={() => { if (!on) onChange(id) }}
-            className={cn('focus-visible:ring-ring h-8 rounded-md px-3.5 text-sm transition-[background-color,color,box-shadow] outline-none focus-visible:ring-2', on ? 'bg-background text-foreground font-medium shadow-sm' : 'text-muted-foreground hover:text-foreground')}>
-            {title}
-          </button>
-        )
-      })}
-    </div>
-  )
-}
-
 export function Group({ title, note, children }: { title?: string; note?: string; children: ReactNode }) {
   return (
     <section className="grid gap-2">

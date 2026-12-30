@@ -8,48 +8,14 @@ import type { Mark, MarkOp } from './marks'
 import type { Span, TwinJob } from './twin'
 import type { NoteEdit, NotePatch, NoteVersion } from './notes'
 import type { OcrLanguage, OcrOptions, OcrStatus, PdfTextPage } from './pdf-location'
-/** PDF 提取引擎：云端 Datalab，或本机运行的 Marker */
-export type ExtractEngine = 'datalab' | 'marker'
-export type MarkerMode = 'auto' | 'fast' | 'balanced' | 'vllm' | 'no_ocr'
-
-export interface MarkerStatus {
-  installed: boolean
-  /** 实际会用的 marker_single 路径 */
-  binary: string
-  /** 由 Yi 安装并管理（而不是用户自己指定的路径） */
-  managed: boolean
-  version?: string
-  /** 能找到 uv（一键安装需要） */
-  uv: boolean
-  /** 能找到 llama-server（均衡、高精度模式要靠它跑视觉模型） */
-  llama: boolean
-  installing: boolean
-  /** 安装过程最近一行输出 */
-  line?: string
-}
-
-export interface MarkerEvent {
-  phase: 'line' | 'done' | 'error'
-  line?: string
-  error?: string
-}
-
 export interface Settings {
-  /** PDF 提取用哪个引擎 */
-  extractEngine: ExtractEngine
-  /** Marker 的识别模式（auto 由 Marker 按设备自选） */
-  markerMode: MarkerMode
-  /** 自己装好的 marker_single 路径；留空用 Yi 安装的那份 */
-  markerPath: string
-  /** 清洗与翻译的模型（可选）：留空的项沿用 Agent 模型 */
+  /** 翻译的模型（可选）：留空的项沿用 Agent 模型 */
   baseUrl: string
   model: string
   apiKey: string
-  datalabKey: string
-  pipelineId: string
   libraryDir: string
   targetLanguage: string
-  /** Agent 模型（主配置）：复核与对话用，需支持工具调用和图片输入 */
+  /** Agent 模型（主配置）：转录和对话用，需支持工具调用和图片输入 */
   agentBaseUrl: string
   agentModel: string
   agentKey: string
@@ -57,22 +23,16 @@ export interface Settings {
   agentClaude: string
   /** 或用本机的 Codex：模型名。和 agentClaude 只填一个 */
   agentCodex: string
-  /** 清洗与翻译模型同样 */
+  /** 翻译模型同样 */
   workerClaude: string
   /** 翻译模型用本机的 Codex：模型名；空的就是不用。和 workerClaude 只填一个 */
   workerCodex: string
-  /** 转换后用视觉模型对着 PDF 页面自动复核 */
-  agentReview: boolean
   /** 转换完成后，按内容把文献放进已有的合适文件夹（不会新建文件夹） */
   autoFile: boolean
   /** 转换完成后自动开始翻译 */
   autoTranslate: boolean
   /** 批注同步到另一种语言时，请翻译模型找出对应的是哪几个字；关掉只标到句子 */
   syncMarks: boolean
-  /** 批量导入时同时提取（Datalab）的文档数 */
-  extractConcurrency: number
-  /** 同时整理、同时复核的文档数（两段各自计数）；某篇做完一段就让出名额，下一篇马上接上 */
-  concurrency: number
 }
 
 /** Claude Code 的一项额度：用了百分之几，什么时候恢复 */
@@ -84,7 +44,7 @@ export interface CodexStatus extends ClaudeStatus { models: { id: string; name: 
 /** 额度有变化。low：清洗、翻译在用，而且剩得不多了，要提醒的那几项 */
 export interface ClaudeUsage { source: 'claude' | 'codex'; limits: ClaudeLimit[]; low: ClaudeLimit[] }
 
-/** 设置里测试模型的各项：前四项是 Agent 模型要会的，translate 给清洗与翻译模型。用 Claude Code、Codex 时只试 toolImage，它把前三项都包含了 */
+/** 设置里测试模型的各项：前四项是 Agent 模型要会的，translate 给翻译模型。用 Claude Code、Codex 时只试 toolImage，它把前三项都包含了 */
 export type ModelCheck = 'reply' | 'image' | 'tool' | 'toolImage' | 'translate'
 export interface ModelCheckResult {
   ok: boolean
@@ -118,7 +78,7 @@ export interface PaperCard {
 }
 
 /** scribe：交给转录 Agent，还没做完（停在哪一步见 shared/scribe.ts） */
-export type DocStage = 'scribe' | 'queued' | 'converting' | 'ready' | 'failed' | 'imported'
+export type DocStage = 'scribe' | 'ready' | 'failed' | 'imported'
 
 export interface Refigured { after: string; restored: number; missed: number; /** 截下来的图片（相对路径），放弃时要删掉 */ files: string[] }
 
@@ -140,81 +100,12 @@ export interface DocRecord {
   paper?: PaperCard
   /** 与库中另一篇文献的 DOI 或标题相同 */
   duplicateOf?: string
-  /** 上次复核有 Agent 没跑成 */
-  reviewIncomplete?: boolean
-  /** 没跑成的原因 */
-  reviewError?: string
-  /** 复核跑成的个数，如 "10/11" */
-  reviewCount?: string
-  /** 还差哪一步，如「第 15 部分和终审没做完，还差 9 页」 */
-  reviewLeft?: string
-  /** 上次复核的进度还在，可以接着做 */
-  reviewResumable?: boolean
-  /** 正在单独重新复核 */
-  reviewing?: boolean
   /** 已有译文文件（译了一部分也算） */
   translated?: boolean
   /** 正在翻译，或在翻译队列里等着 */
   translating?: boolean
   /** 转录 Agent 正在做这一篇 */
   scribing?: 'running' | 'queued'
-}
-
-export interface ConvertEvent {
-  id: string
-  stage: 'queued' | 'extracting' | 'cleaning' | 'reviewing' | 'complete' | 'error' | 'cancelled'
-  message?: string
-  current?: number
-  total?: number
-  /** 这一段做完了，在等名额（stage 是即将进入的那一段） */
-  waiting?: boolean
-  /** 整理与复核阶段正在做什么（只含页码、次数，不含正文） */
-  agents?: AgentActivity[]
-  /** 复核阶段：各页走到哪了 */
-  flow?: ReviewFlow
-  /** 只重新复核（不重新提取、整理） */
-  reviewOnly?: boolean
-  /** 结束时：有 Agent 没能完成复核 */
-  incomplete?: boolean
-  /** 没能完成的原因 */
-  reason?: string
-  /** 结束时：整理阶段做了什么（只有数量） */
-  summary?: { figures: number; rescued: number }
-}
-
-/** 复核的四个阶段，按先后 */
-export type ReviewStage = 'part' | 'copy' | 'table' | 'final'
-
-/** 复核走到哪了，按页记（只有页码和原因的种类，不含正文） */
-export interface ReviewFlow {
-  startedAt: number
-  /** 原页一共几页 */
-  pages: number
-  /** 分段要看的页、看过的页 */
-  mine: number[]
-  looked: number[]
-  /** 抄过表格的页 */
-  copied: number[]
-  /** 终审要重看的页和原因；看过的页 */
-  again: { page: number; why: string }[]
-  rechecked: number[]
-  /** 正在用哪个模型 */
-  using?: string
-}
-
-export interface AgentActivity {
-  name: string
-  doing: string
-  /** 复核里属于哪个阶段 */
-  stage?: ReviewStage
-  /** 正在看（或负责）原页第几页 */
-  page?: number
-  /** 还没轮到 */
-  waiting?: boolean
-  /** 接口断了，等着接上 */
-  retrying?: boolean
-  done?: boolean
-  failed?: boolean
 }
 
 export type RowStatus = 'done' | 'stale' | 'pending' | 'running' | 'failed'
@@ -606,6 +497,7 @@ export interface YiApi {
     path(id: string): Promise<string>
     reveal(id: string): Promise<void>
     importMarkdown(): Promise<string | null>
+    pickPdfs(): Promise<string[]>
   }
   export: {
     text(id: string, file: string, kind: ExportKind): Promise<{ text: string; missing: number }>
@@ -613,26 +505,6 @@ export interface YiApi {
     save(docs: { id: string; file: string }[], kind: ExportKind): Promise<ExportResult[] | null>
     /** 在访达中显示刚导出的文件 */
     reveal(): Promise<void>
-  }
-  convert: {
-    pickPdfs(): Promise<string[]>
-    start(pdfPath: string): Promise<string>
-    /** 批量入队：每个 PDF 一份文档，按并发数依次处理，返回文档 id（与入参顺序一致）；库里已有的同一份 PDF 不重复导入，复用原文档并列在 reused */
-    startMany(pdfPaths: string[]): Promise<{ ids: string[]; reused: string[] }>
-    /** 取消所有排队中和进行中的转换 */
-    cancelAll(): Promise<void>
-    retry(id: string): Promise<void>
-    /** 只对已转换好的文档重新跑一遍复核 */
-    /** 上次没做完的接着做；fresh：整篇从头来 */
-    review(id: string, fresh?: boolean): Promise<void>
-    /** 不再提示这篇的复核未完成 */
-    dismissReview(id: string): Promise<void>
-    cancel(id: string): Promise<void>
-    /** 复核改到一半的全文；没在复核时为 null */
-    draft(id: string): Promise<string | null>
-    /** 排队中和进行中文档的最新进度 */
-    progress(): Promise<ConvertEvent[]>
-    onEvent(listener: (event: ConvertEvent) => void): () => void
   }
   scribe: {
     /** 每份 PDF 建一篇等着开始的文档，返回文档 id */
@@ -668,15 +540,6 @@ export interface YiApi {
     cancelMany(items: { id: string; file: string }[]): Promise<void>
     saveRow(id: string, file: string, index: number, text: string): Promise<void>
     onEvent(listener: (event: TranslateEvent) => void): () => void
-  }
-  marker: {
-    /** version 为 false 时跳过取版本号（要启动一次 Marker，较慢）；path 是还没保存的自备路径，缺省用已保存的 */
-    status(options?: { version?: boolean; path?: string }): Promise<MarkerStatus>
-    /** 一键安装；安装期间的输出经 onEvent 推送，结束时返回 */
-    install(): Promise<void>
-    cancelInstall(): Promise<void>
-    uninstall(): Promise<void>
-    onEvent(listener: (event: MarkerEvent) => void): () => void
   }
   pathForFile(file: File): string
 }

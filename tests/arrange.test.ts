@@ -4,11 +4,7 @@ import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { groupsOf } from '@shared/columns'
 import { layoutDiff, paragraphDiff } from '@shared/diff'
-import type { PdfTextPage } from '@shared/pdf-location'
-import { bestRows, describeAbreast, findAbreast, ratioOf } from '../src/main/abreast'
-import { formatProblems } from '../src/main/agent/check'
 import { arrangeBlocks, findBlock, layoutTools } from '../src/main/agent/layout-tools'
-import { PageFinder } from '../src/main/figures'
 
 const img = (n: string) => `![](assets/${n}.png)`
 const t1 = '| Group | Mean |\n| --- | --- |\n| Young | 1.2 |'
@@ -54,46 +50,5 @@ describe('排版工具', () => {
     expect(paragraphDiff(before, after)).toEqual({ removed: [], added: [] })
     expect(layoutDiff(before, after)).toMatchObject({ gone: 0, groups: [expect.stringContaining('<!-- /columns -->')] })
     expect(layoutDiff(after, before)).toEqual({ groups: [], gone: 1 })
-    expect(formatProblems('# T\n\n<!-- columns: 1 1 -->\n\nx', '').join()).toContain('并排标记')
-    expect(formatProblems(after, '').join()).not.toContain('并排标记')
-  })
-})
-
-describe('原页上的并排', () => {
-  it('宽高比：三张一行、两行两列、上下排', () => {
-    expect(bestRows([1.5, 1.5, 1.5], 4.3)).toEqual([3])
-    expect(bestRows([1.5, 1.5, 1.5, 1.5], 1.45)).toEqual([2, 2])
-    expect(bestRows([1.5, 1.5], 0.74)).toBeNull()
-    expect(bestRows([1.5, 1.5], 12)).toBeNull()
-  })
-  it('图片文件头', () => {
-    const png = Buffer.alloc(32); png.writeUInt32BE(0x89504e47, 0); png.writeUInt32BE(300, 16); png.writeUInt32BE(200, 20)
-    expect(ratioOf(png)).toBe(1.5)
-    const jpg = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0, 4, 0, 0, 0xff, 0xc0, 0, 17, 8, 0, 100, 0, 200, 0, 0, 0])
-    expect(ratioOf(jpg)).toBe(2)
-    expect(ratioOf(Buffer.from('nope'))).toBeNull()
-  })
-  const run = (text: string, x: number, y: number, w = text.length * 0.008) => ({ text, x, y, w, h: 0.012 })
-  const page = (runs: ReturnType<typeof run>[]): PdfTextPage => ({ width: 600, height: 800, runs })
-  const shots = (region: number) => ({ ratio: async () => 1.5, region: async () => region })
-  const prose = (y: number, x = 0.1, w = 0.8) => run('This is an ordinary sentence of body text, long enough to count as real prose here', x, y, w)
-  it('共用图注：看那块图的宽高比', async () => {
-    const finder = new PageFinder({ pages: 1, layout: async () => page([prose(0.1), run('Figure 1. Growth of output by group and year', 0.1, 0.5)]) })
-    const blocks = [img('a'), img('b'), img('c'), '> Figure 1. Growth of output by group and year']
-    const hit = await findAbreast(blocks, finder, shots(4.4))
-    expect(hit).toEqual([{ page: 1, columns: ['assets/a.png', 'assets/b.png', 'assets/c.png'] }])
-    expect(describeAbreast(hit)).toContain('第 1 页')
-    expect(await findAbreast(blocks, finder, shots(0.5))).toEqual([])
-  })
-  it('各有题注的两张表：题注同高才算；双栏页面不算', async () => {
-    const blocks = ['> Table 1. Means by age group', t1, '> Table 2. Shares by region', t2]
-    const cells = (x: number, list: string[]) => list.map((t, i) => run(t, x, 0.44 + i * 0.02, 0.06))
-    const body = [...cells(0.1, ['Group', 'Mean', 'Young', '1.2']), ...cells(0.55, ['Region', 'Share', 'North', '0.4'])]
-    const caps = (dy: number) => [run('Table 1. Means by age group', 0.1, 0.4), run('Table 2. Shares by region', 0.55, 0.4 + dy)]
-    const look = (runs: ReturnType<typeof run>[]) => findAbreast(blocks, new PageFinder({ pages: 1, layout: async () => page(runs) }), shots(1))
-    expect(await look([prose(0.1), ...caps(0), ...body])).toEqual([{ page: 1, columns: ['Table 1. Means by age group', 'Table 2. Shares by region'] }])
-    expect(await look([prose(0.1), ...caps(0.2), ...body])).toEqual([])
-    const columns = Array.from({ length: 10 }, (_, i) => [prose(0.6 + i * 0.02, 0.08, 0.4), prose(0.6 + i * 0.02, 0.52, 0.4)]).flat()
-    expect(await look([...columns, ...caps(0), ...body])).toEqual([])
   })
 })

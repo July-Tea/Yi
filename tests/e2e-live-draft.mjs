@@ -1,4 +1,4 @@
-// 端到端：复核时读现在的稿子。内容由测试换：上面增删段落、眼前那段被改、正选着文字，读到的地方都不能动。
+// 端到端：转录时读正在写的稿子。内容由测试换：上面增删段落、眼前那段被改、正选着文字，读到的地方都不能动。
 import { launch } from './launch.mjs'
 import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -18,9 +18,10 @@ const app = await launch(data)
 const page = await app.firstWindow()
 await page.setViewportSize({ width: 1280, height: 860 })
 await app.evaluate(({ ipcMain }) => {
-  ipcMain.removeHandler('library:list'); ipcMain.removeHandler('convert:draft')
-  ipcMain.handle('library:list', () => ({ docs: [{ id: 'd1', title: '长稿子', updated: '2026-01-01T00:00:00.000Z', files: ['a_cleaned.md'], primary: 'a_cleaned.md', hasPdf: true, stage: 'converting', reviewing: true }], folders: [], order: [] }))
-  ipcMain.handle('convert:draft', () => globalThis.draft ?? null)
+  for (const c of ['library:list', 'scribe:get', 'scribe:draft']) ipcMain.removeHandler(c)
+  ipcMain.handle('library:list', () => ({ docs: [{ id: 'd1', title: '长稿子', updated: '2026-01-01T00:00:00.000Z', files: ['a_cleaned.md'], primary: 'a_cleaned.md', hasPdf: true, stage: 'scribe', scribing: 'running' }], folders: [], order: [] }))
+  ipcMain.handle('scribe:get', () => ({ id: 'd1', state: 'running', goal: '', rules: '', doing: '', spent: 0, startedAt: Date.now(), parts: [] }))
+  ipcMain.handle('scribe:draft', () => globalThis.draft ?? '')
 })
 const errors = []
 page.on('pageerror', (e) => errors.push(e.message))
@@ -34,7 +35,6 @@ try {
   await page.reload()
   await page.click('text=长稿子')
   await put(text())
-  await page.getByRole('button', { name: '先读现在的稿子' }).click()
   await shows('Block 1.')
   await page.evaluate(() => { const b = document.querySelector('[data-draft]'); b.scrollTop = b.scrollHeight * 0.5 }); await settle()
   await page.evaluate(() => { document.querySelector('[data-draft]').scrollTop += 137 }); await settle()
@@ -72,12 +72,9 @@ try {
   await page.evaluate(() => getSelection().removeAllRanges())
   await shows('WAITING-1'); await still('放开选区后换上', y)
 
-  // 复核快结束时取不到了：留着最后看到的，不退回旧稿子
-  await put(null); await page.waitForTimeout(3500)
-  assert.ok(await page.evaluate(() => document.querySelector('[data-draft]').textContent.includes('WAITING-1')))
-  // 回到进度再进来，还在原处
-  await page.getByRole('button', { name: '回到进度' }).click()
-  await put(text()); await page.getByRole('button', { name: '先读现在的稿子' }).click(); await shows('WAITING-1'); await settle()
+  // 去别处再回来，还在原处
+  await page.reload()
+  await page.click('text=长稿子'); await shows('WAITING-1'); await settle()
   assert.ok(Math.abs((await top(word)) - y) <= 40, '再进来还在原处')
   await page.screenshot({ path: join(data, 'live.png') })
   assert.deepEqual(errors, [])

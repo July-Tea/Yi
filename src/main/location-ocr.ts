@@ -2,7 +2,7 @@ import { access, constants, mkdtemp, readFile, rm, stat } from 'node:fs/promises
 import { delimiter, isAbsolute, join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { atomicWrite, docPath } from './library'
-import { run, searchPath } from './marker'
+import { run, searchPath } from './subprocess'
 import type { OcrLanguage, OcrOptions, OcrStatus, PdfTextPage } from '@shared/pdf-location'
 import { logger, ms } from './log'
 

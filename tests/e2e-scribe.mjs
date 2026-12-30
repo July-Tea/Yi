@@ -51,7 +51,7 @@ const data = mkdtempSync(join(tmpdir(), CLAUDE ? `yi-scribe-${process.env.ENGINE
 mkdirSync(join(data, 'lib'))
 writeFileSync(join(data, '.env'), `LIBRARY_DIR="${join(data, 'lib')}"\n`)
 const url = `http://127.0.0.1:${server.address().port}/v1`
-const env = { YI_REVIEW: '', AGENT_API_KEY: 'fake-secret-key', AGENT_MODEL: 'mock', AGENT_BASE_URL: url, LLM_BASE_URL: '', LLM_MODEL: '', LLM_API_KEY: '', YI_CLAUDE_BIN: join(import.meta.dirname, 'fixtures/fake-claude.mjs'), FAKE_CLAUDE_URL: url.replace('/v1', '/local'), YI_CODEX_BIN: join(import.meta.dirname, 'fixtures/fake-codex.mjs'), FAKE_CODEX_URL: url.replace('/v1', '/local'), AGENT_CLAUDE_CODE: CLAUDE && !CODEX ? 'opus' : '', AGENT_CODEX: CODEX ? 'gpt-small' : '' }
+const env = { AGENT_API_KEY: 'fake-secret-key', AGENT_MODEL: 'mock', AGENT_BASE_URL: url, LLM_BASE_URL: '', LLM_MODEL: '', LLM_API_KEY: '', YI_CLAUDE_BIN: join(import.meta.dirname, 'fixtures/fake-claude.mjs'), FAKE_CLAUDE_URL: url.replace('/v1', '/local'), YI_CODEX_BIN: join(import.meta.dirname, 'fixtures/fake-codex.mjs'), FAKE_CODEX_URL: url.replace('/v1', '/local'), AGENT_CLAUDE_CODE: CLAUDE && !CODEX ? 'opus' : '', AGENT_CODEX: CODEX ? 'gpt-small' : '' }
 const NAME = CODEX ? 'Codex（gpt-small）' : CLAUDE ? 'Claude Code（Opus）' : 'mock'
 let app = await launch(data, env)
 let page = await app.firstWindow()
@@ -68,7 +68,7 @@ try {
   }, `<body style="font:14px Georgia"><svg width="480" height="220">${bars}</svg><p>Figure 1: Headcount by month.</p><p style="margin:70px 0">The sample covers every branch.</p><p>Quarterly revenue grew steadily across northern regions.</p></body>`)
   const source = join(data, 'probe.pdf')
   writeFileSync(source, Buffer.from(pdf, 'base64'))
-  await app.evaluate(({ ipcMain }, path) => { ipcMain.removeHandler('convert:pickPdfs'); ipcMain.handle('convert:pickPdfs', () => [path]) }, source)
+  await app.evaluate(({ ipcMain }, path) => { ipcMain.removeHandler('library:pickPdfs'); ipcMain.handle('library:pickPdfs', () => [path]) }, source)
 
   // ── 定目标 ──
   await page.locator('[data-main]').getByRole('button', { name: '导入 PDF' }).click()

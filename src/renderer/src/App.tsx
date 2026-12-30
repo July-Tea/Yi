@@ -3,14 +3,13 @@ import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useSta
 import { flushSync } from 'react-dom'
 import { AnimatePresence, motion } from 'motion/react'
 import { useDropzone } from 'react-dropzone'
-import { FileDown, FileUp, KeyRound, PanelRight } from 'lucide-react'
+import { FileDown, FileUp, KeyRound, PanelRight, RotateCcw } from 'lucide-react'
 import { usePanelRef } from 'react-resizable-panels'
 import { toast } from 'sonner'
 import { agentReady, leftOf, whenOf } from '@/lib/claude'
 import type { DocRecord, FolderRecord } from '@shared/types'
 import type { LibraryQuery } from '@shared/library-search'
 import { AppSidebar, SidebarToggle } from '@/components/app-sidebar'
-import { ConvertStatus } from '@/components/convert-status'
 import { ScribePage } from '@/components/scribe-page'
 import { DeleteDialog, DeleteFolderDialog, NameDialog, type NameRequest } from '@/components/doc-dialogs'
 import type { SearchTarget } from '@/components/document-view'
@@ -53,7 +52,7 @@ const savedDockWidth = (split: boolean) => {
 const SIDEBAR_OPEN_KEY = 'yi.sidebar.open'
 
 export default function App() {
-  const { docs, folders, order, progress, loaded, refresh, edit } = useLibrary()
+  const { docs, folders, order, loaded, refresh, edit } = useLibrary()
   const [activeId, setActiveId] = useState<string | null>(window.yi.app.lastPage?.id ?? null)
   useEffect(() => { if (!activeId) window.yi.app.keepPage(null) }, [activeId])
   // 侧边栏的全局查找：正在查的词，和刚点开的那一处
@@ -73,7 +72,7 @@ export default function App() {
   const [deleting, setDeleting] = useState<DocRecord[]>([])
   const [configured, setConfigured] = useState(true)
   const active = docs.find((d) => d.id === activeId) ?? null
-  const viewing = !!active && active.stage !== 'scribe' && active.stage !== 'converting' && active.stage !== 'queued' && active.stage !== 'failed' && active.files.length > 0
+  const viewing = !!active && active.stage !== 'scribe' && active.stage !== 'failed' && active.files.length > 0
   // 右侧栏（笔记、提问、修改、批注）：按钮在顶部栏右上角。内容放在贴着右边的一层里，下面的面板只负责给它占地方；
   // 点了「铺满」时，这一层盖住论文，论文不用跟着重排
   const [dock, setDock] = useState(dockWasOpen)
@@ -175,15 +174,15 @@ export default function App() {
       setConfigured(agentReady(s))
     })
   }, [settingsOpen])
-  // 转换完成时若用户正停留在该文档，则刷新为可阅读状态；不抢走用户当前所在文档。
+  // 转录完成时若用户正停留在该文档，则刷新为可阅读状态；不抢走用户当前所在文档。
   useEffect(() => {
     for (const d of docs) {
-      if ((lastStage.current[d.id] === 'scribe' || lastStage.current[d.id] === 'converting' || lastStage.current[d.id] === 'queued') && d.stage === 'ready' && d.id === activeId) setActiveId(null), setTimeout(() => setActiveId(d.id), 0)
+      if (lastStage.current[d.id] === 'scribe' && d.stage === 'ready' && d.id === activeId) setActiveId(null), setTimeout(() => setActiveId(d.id), 0)
       lastStage.current[d.id] = d.stage
     }
   }, [docs, activeId])
 
-  const startConversion = useCallback(async (paths: string[]) => {
+  const startScribing = useCallback(async (paths: string[]) => {
     if (!paths.length) return
     // 导入的 PDF 交给转录 Agent
     const s = await window.yi.settings.get()
@@ -259,7 +258,7 @@ export default function App() {
   const renameDoc = (d: DocRecord) =>
     setNameRequest({ title: '重命名', initial: d.title, submit: '确定', onSubmit: async (name) => { await window.yi.library.rename(d.id, name); setNameRequest(null); void refresh() } })
 
-  const importPdf = async () => startConversion(await window.yi.convert.pickPdfs())
+  const importPdf = async () => startScribing(await window.yi.library.pickPdfs())
   const importMarkdown = async () => {
     const id = await window.yi.library.importMarkdown()
     if (id) { await refresh(); setActiveId(id) }
@@ -327,7 +326,7 @@ export default function App() {
 
   const { getRootProps, isDragActive, rootRef: mainBox } = useDropzone({
     accept: { 'application/pdf': ['.pdf'] }, noClick: true, noKeyboard: true, multiple: true,
-    onDrop: (files) => void startConversion(files.map((f) => window.yi.pathForFile(f))),
+    onDrop: (files) => void startScribing(files.map((f) => window.yi.pathForFile(f))),
     onDropRejected: () => toast.error('只支持 PDF 文件')
   })
 
@@ -390,8 +389,12 @@ export default function App() {
                 </div>
               ) : active.stage === 'scribe' ? (
                 <ScribePage key={active.id} doc={active} onKept={() => void refresh()} onLocationSettings={openLocationSettings} ocrReady={ocrReady} />
-              ) : active.stage === 'converting' || active.stage === 'queued' || active.stage === 'failed' ? (
-                <ConvertStatus doc={active} onAgain={() => void againDocs([active])} event={progress[active.id]} />
+              ) : active.stage === 'failed' ? (
+                <div className="mx-auto flex w-full max-w-2xl flex-col items-start gap-3 px-8 pt-24" data-failed="">
+                  <h2 className="font-serif text-2xl font-semibold">转换失败</h2>
+                  <p className="text-destructive text-sm break-words select-text">{active.error}</p>
+                  {active.hasPdf && <Button onClick={() => void againDocs([active])}><RotateCcw /> 重新识别</Button>}
+                </div>
               ) : active.files.length ? (
                 <Suspense fallback={null}><DocumentView key={active.id} doc={active} dock={dockMounted && dockSlot ? { slot: dockSlot, full: wide, onFull: setWide } : null} onLocationSettings={openLocationSettings} ocrReady={ocrReady} search={search} target={target} onArrived={() => setTarget(null)} /></Suspense>
               ) : (

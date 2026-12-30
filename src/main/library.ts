@@ -87,20 +87,11 @@ export async function listDocs(isActive: (id: string) => boolean, isTranslating:
     const files = names.filter((n) => n.toLowerCase().endsWith('.md') && n !== NOTES_FILE).sort((a, b) => rank(a) - rank(b) || a.localeCompare(b))
     const meta = await readMeta(id)
     if (!meta && !files.length) return
-    let stage = meta?.stage ?? 'imported'
-    let error = meta?.error
-    let reviewing = !!meta?.reviewing
-    let reviewIncomplete = meta?.reviewIncomplete
-    // 只重新复核时被打断：文档本身是好的，不算转换失败。
-    if (reviewing && !isActive(id)) {
-      stage = 'ready'
-      reviewing = false
-      reviewIncomplete = true
-    }
-    if ((stage === 'converting' || stage === 'queued') && !isActive(id)) {
-      stage = 'failed'
-      error = error ?? '转换被中断，可以重新识别。'
-    }
+    // 旧版本的转换流水线没做完的：只重新复核的那种稿子是好的，别的要重新识别
+    const old = meta?.stage as string | undefined
+    const stopped = !meta?.reviewing && (old === 'queued' || old === 'converting')
+    const stage = meta?.reviewing ? 'ready' : stopped ? 'failed' : meta?.stage ?? 'imported'
+    const error = meta?.error ?? (stopped ? '转换被中断，可以重新识别。' : undefined)
     const updated = meta?.updated ?? (await stat(folder)).mtime.toISOString()
     out.push({
       id,
@@ -114,12 +105,6 @@ export async function listDocs(isActive: (id: string) => boolean, isTranslating:
       folder: meta?.folder,
       paper: meta?.paper,
       duplicateOf: meta?.duplicateOf,
-      reviewIncomplete,
-      reviewError: reviewIncomplete ? meta?.reviewError : undefined,
-      reviewCount: meta?.reviewCount,
-      reviewLeft: meta?.reviewLeft,
-      reviewResumable: names.includes('review-pending.json') || names.includes('.pi-review'),
-      reviewing,
       translated: !!files[0] && names.includes(pairFiles(files[0]).translated),
       translating: isTranslating(id)
     })

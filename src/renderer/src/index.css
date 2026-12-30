@@ -624,25 +624,6 @@
 :root[data-slide-left] [data-main] { box-shadow: -1px 0 0 var(--border); }
 :root[data-slide-left] [data-header-toggle] { display: block; overflow: hidden; }
 
-/* 复核进度的页片：一页一片，四个阶段上下对齐。没有这一页的事只留一个点 */
-.yi-leaves { display: grid; grid-template-columns: repeat(var(--n), minmax(0, 1fr)); column-gap: var(--gap); align-items: end; height: 1.75rem; margin-top: .625rem; }
-.yi-leaves > i { height: 1.25rem; border-radius: 1.5px; background: transparent; transition: height .25s ease, background-color .25s ease; }
-.yi-leaves > [data-leaf=none] { height: 2px; background: color-mix(in oklab, var(--foreground) 14%, transparent); }
-.yi-leaves > [data-leaf=todo] { box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--foreground) 26%, transparent); }
-.yi-leaves[data-dense] > [data-leaf=todo] { box-shadow: none; background: color-mix(in oklab, var(--foreground) 13%, transparent); }
-.yi-leaves > [data-leaf=done] { background: color-mix(in oklab, var(--signal) 42%, var(--background)); }
-.yi-leaves > [data-leaf=now] { height: 1.75rem; background: var(--signal); }
-.yi-leaves > [data-at] { outline: 1.5px solid var(--foreground); outline-offset: 1px; }
-.yi-leaves[data-dense] > i { border-radius: 0; min-width: 1px; }
-.yi-leaves[data-dense] > [data-leaf=now] { box-shadow: 0 0 0 .5px var(--signal); }
-/* 明细按窗口高低留地方，四个阶段和按钮不被顶出去；还有没露出来的，那一头淡出（和宽表格同一套） */
-.yi-lines {
-  position: relative; scroll-margin-bottom: 6.5rem; max-height: clamp(8rem, 100vh - 44rem, 20rem); overflow-y: auto;
-  mask-image: linear-gradient(to bottom, transparent, #000 var(--yi-fade-start), #000 calc(100% - var(--yi-fade-end)), transparent);
-  animation: yi-fade linear both;
-}
-.yi-lines:not([hidden]) { animation-timeline: scroll(self block); }
-
 /* 提示词里的空：一个色块，写法本身的括号留着占位、不显示 */
 .yi-blank { border-radius: .35em; background: color-mix(in oklch, var(--signal) 17%, transparent); color: color-mix(in oklch, var(--signal) 80%, var(--foreground)); -webkit-box-decoration-break: clone; box-decoration-break: clone; }
 .yi-blank > i { color: transparent; font-style: normal; }

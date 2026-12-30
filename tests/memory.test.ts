@@ -6,11 +6,8 @@ import type { Preference } from '../src/shared/types'
 import { pairChanges, paragraphDiff, rebase } from '../src/shared/diff'
 import { readBaseline, writeBaseline } from '../src/main/baseline'
 import { LEARN_SYSTEM, learnPrompt, resumeNote } from '../src/main/agent/chat-core'
-import { mergeQuestions } from '../src/shared/questions'
 import { addPreference, parsePreferences, preferenceSection, removePreference, updatePreference } from '../src/main/memory-store'
 import { rememberTool } from '../src/main/agent/chat-tools'
-import { reviewWithAgents } from '../src/main/agent/review'
-import type { Runner, RunInput } from '../src/main/agent/run'
 
 const add = (list: Preference[], text: string) => addPreference(list, text, 'chat')
 
@@ -78,63 +75,6 @@ describe('段落对比', () => {
     expect(paragraphDiff('a\n\nb\n\nc\n', 'c\n\na\n\nb\n')).toEqual({ removed: [], added: [] })
     expect(paragraphDiff('a\n\nb\n\nc\n', 'a\n\nB\n\nc\n\nd\n')).toEqual({ removed: ['b'], added: ['B', 'd'] })
     expect(paragraphDiff('a\n\na\n', 'a\n')).toEqual({ removed: ['a'], added: [] })
-  })
-})
-
-describe('偏好进入复核', () => {
-  const doc = '# Title\n\n> Authors\n\n# Introduction\n\nShort paragraph one about methods.\n'
-  const pdf = { pages: 1, text: async () => '', image: async () => 'data:image/jpeg;base64,AAAA' }
-  const systems: string[] = []
-  const spy: Runner = async (input: RunInput) => (systems.push(input.system), { turns: 1, toolCalls: {} })
-  const opt = () => ({ conf: { model: 'm', baseUrl: 'http://x', apiKey: 'k' }, pdf, raw: doc, workdir: join(mkdtempSync(join(tmpdir(), 'yi-mem-')), '.agent'), signal: new AbortController().signal, run: spy })
-  it('分段 Agent 和终审都带上偏好；没有偏好时提示词不变', async () => {
-    const section = preferenceSection(add([], '公式说明文字拆到公式外').list)
-    await reviewWithAgents(doc, { ...opt(), preferences: section })
-    expect(systems.length).toBeGreaterThanOrEqual(2)
-    expect(systems.every((s) => s.endsWith('1. 公式说明文字拆到公式外'))).toBe(true)
-    systems.length = 0
-    await reviewWithAgents(doc, opt())
-    expect(systems.some((s) => s.includes('个人偏好'))).toBe(false)
-  })
-})
-
-describe('复核疑问', () => {
-  const doc = '# Title\n\n> Authors\n\n# Introduction\n\nShort paragraph one about methods.\n'
-  const pdf = { pages: 1, text: async () => '', image: async () => 'data:image/jpeg;base64,AAAA' }
-  const opt = (run: Runner) => ({ conf: { model: 'm', baseUrl: 'http://x', apiKey: 'k' }, pdf, raw: doc, workdir: join(mkdtempSync(join(tmpdir(), 'yi-q-')), '.agent'), signal: new AbortController().signal, run })
-  const ask = async (input: RunInput, where: string, question: string) => {
-    const tool = input.tools.find((t) => t.name === 'uncertain')!
-    const out = await tool.execute('1', { where, question } as never, undefined as never)
-    return (out.content[0] as { text: string }).text
-  }
-
-  it('Agent 记下的疑问随结果返回；同一处只留一条，条数不设上限', async () => {
-    const replies: string[] = []
-    const r = await reviewWithAgents(doc, opt(async (input) => {
-      replies.push(await ask(input, 'Short paragraph one', '这是正文还是图注？'))
-      replies.push(await ask(input, 'Short  paragraph one', '重复'))
-      for (let i = 0; i < 40; i++) replies.push(await ask(input, `place ${i}`, 'q'))
-      replies.push(await ask(input, '', 'x'))
-      return { turns: 1, toolCalls: {} }
-    }))
-    expect(r.questions[0]).toEqual({ where: 'Short paragraph one', question: '这是正文还是图注？' })
-    expect(replies.some((x) => /已经记过|已记过/.test(x))).toBe(true)
-    expect(replies.some((x) => /都要填/.test(x))).toBe(true)
-    expect(r.questions.length).toBe(41)
-    expect(new Set(r.questions.map((q) => q.where)).size).toBe(r.questions.length)
-  })
-  it('没做完的 Agent 记下的疑问也留着', async () => {
-    const r = await reviewWithAgents(doc, opt(async (input) => {
-      const part = input.editable.startsWith('part')
-      await ask(input, part ? 'failed part' : 'final', '?')
-      return { turns: 1, toolCalls: {}, ...(part ? { stopped: '模型接口出错：502' } : {}) }
-    }))
-    expect(r.questions.map((q) => q.where)).toEqual(['failed part', 'final'])
-  })
-  it('合并：同一处去重，总数不封顶', () => {
-    const q = (where: string) => ({ where, question: '?' })
-    expect(mergeQuestions([q('a'), q('b')], [q('b'), q('c')]).map((x) => x.where)).toEqual(['a', 'b', 'c'])
-    expect(mergeQuestions(Array.from({ length: 50 }, (_, i) => q(String(i))))).toHaveLength(50)
   })
 })
 

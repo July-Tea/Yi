@@ -1,6 +1,6 @@
 import { contextBridge, ipcRenderer, webUtils } from 'electron'
 import type { ScribeEvent } from '@shared/scribe'
-import type { ChatEvent, ConvertEvent, MarkEvent, MarkerEvent, TranslateEvent, YiApi, ClaudeUsage } from '@shared/types'
+import type { ChatEvent, MarkEvent, TranslateEvent, YiApi, ClaudeUsage } from '@shared/types'
 
 const invoke = (channel: string, ...args: unknown[]) => ipcRenderer.invoke(channel, ...args)
 
@@ -140,24 +140,8 @@ const api: YiApi = {
     remove: (id) => invoke('library:remove', id),
     path: (id) => invoke('library:path', id),
     reveal: (id) => invoke('library:reveal', id),
-    importMarkdown: () => invoke('library:importMarkdown')
-  },
-  convert: {
-    pickPdfs: () => invoke('convert:pickPdfs'),
-    start: (p) => invoke('convert:start', p),
-    startMany: (paths) => invoke('convert:startMany', paths),
-    cancelAll: () => invoke('convert:cancelAll'),
-    retry: (id) => invoke('convert:retry', id),
-    review: (id, fresh) => invoke('convert:review', id, fresh),
-    dismissReview: (id) => invoke('convert:dismissReview', id),
-    cancel: (id) => invoke('convert:cancel', id),
-    draft: (id) => invoke('convert:draft', id),
-    progress: () => invoke('convert:progress'),
-    onEvent: (listener) => {
-      const handler = (_: unknown, event: ConvertEvent) => listener(event)
-      ipcRenderer.on('convert:event', handler)
-      return () => ipcRenderer.removeListener('convert:event', handler)
-    }
+    importMarkdown: () => invoke('library:importMarkdown'),
+    pickPdfs: () => invoke('library:pickPdfs')
   },
   scribe: {
     create: (paths) => invoke('scribe:create', paths),
@@ -190,17 +174,6 @@ const api: YiApi = {
       const handler = (_: unknown, event: TranslateEvent) => listener(event)
       ipcRenderer.on('translate:event', handler)
       return () => ipcRenderer.removeListener('translate:event', handler)
-    }
-  },
-  marker: {
-    status: (options) => invoke('marker:status', options),
-    install: () => invoke('marker:install'),
-    cancelInstall: () => invoke('marker:cancelInstall'),
-    uninstall: () => invoke('marker:uninstall'),
-    onEvent: (listener) => {
-      const handler = (_: unknown, event: MarkerEvent) => listener(event)
-      ipcRenderer.on('marker:event', handler)
-      return () => ipcRenderer.removeListener('marker:event', handler)
     }
   },
   pathForFile: (file) => webUtils.getPathForFile(file)

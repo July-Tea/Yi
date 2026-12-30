@@ -28,7 +28,7 @@ step('检查 .env')
 const envPath = join(root, '.env')
 if (!existsSync(envPath)) fail('找不到 .env。请先 `cp .env.example .env` 并填写密钥。')
 const env = parse(readFileSync(envPath, 'utf8'))
-const required = ['DATALAB_API_KEY', 'DATALAB_PIPELINE_ID', 'AGENT_MODEL', 'AGENT_API_KEY']
+const required = ['AGENT_MODEL', 'AGENT_API_KEY']
 // 版本号以 .env 的 APP_VERSION 为准，同步到 package.json（打包进 Info.plist）
 const version = env.APP_VERSION?.trim()
 if (!version) fail('.env 缺少 APP_VERSION，例如 APP_VERSION="2.0.0"')

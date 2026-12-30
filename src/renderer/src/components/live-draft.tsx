@@ -1,6 +1,4 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react'
-import { ArrowLeft } from 'lucide-react'
-import type { DocRecord } from '@shared/types'
 import { splitParagraphs } from '@shared/paragraphs'
 import { lineStarts } from '@shared/rows'
 import { savedPlace, savePlace } from '@/hooks/use-reading-position'
@@ -10,7 +8,6 @@ import { scrollToLocation } from '@/lib/location-scroll'
 import { useLocationClick } from '@/hooks/use-location-click'
 import { followPlace } from '@shared/follow'
 import { Markdown, warmPage } from '@/components/markdown'
-import { Button } from '@/components/ui/button'
 
 /** 多久问一次有没有新改动 */
 const EVERY = 3000
@@ -19,24 +16,6 @@ const STILL = 500
 
 type Shown = { text: string; blocks: string[]; starts: number[] }
 const layOut = (text: string): Shown => { const blocks = splitParagraphs(text); return { text, blocks, starts: lineStarts(blocks, text) } }
-
-/**
- * 复核时读现在的稿子：各个 Agent 改到哪，这里就显示到哪。只能看：这时改了稿子，复核结果就写不回去。
- * 换内容时眼前那一段留在原来的高度；正在滚动、选着文字时先不换。
- */
-export function LiveDraft({ doc, headline, onBack }: { doc: DocRecord; headline: string; onBack(): void }) {
-  const file = doc.files[0]
-  const load = useCallback(async (now: string | undefined) => (await window.yi.convert.draft(doc.id)) ?? now ?? window.yi.library.read(doc.id, file), [doc.id, file])
-  return (
-    <div className="flex h-full flex-col">
-      <div className="flex h-11 shrink-0 items-center gap-3 border-b px-3">
-        <Button variant="ghost" size="sm" autoFocus onClick={onBack}><ArrowLeft /> 回到进度</Button>
-        <p role="status" className="text-muted-foreground min-w-0 truncate text-xs">{headline}。改好的地方会自动出现在这里，复核完才能编辑。</p>
-      </div>
-      <LivePage docId={doc.id} load={load} />
-    </div>
-  )
-}
 
 /**
  * 只能看的稿子，隔一会儿取一次最新的。load 收到的是眼前这一版；live 为假时取一次就停。

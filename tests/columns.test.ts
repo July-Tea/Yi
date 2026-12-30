@@ -4,7 +4,6 @@ import { splitParagraphs } from '@shared/paragraphs'
 import { joinBlocks, mergeUp, selectionText } from '@shared/rows'
 import { buildRows, hashOf } from '../src/main/pairing'
 import { verify } from '../src/main/verify'
-import { gate } from '../src/main/agent/check'
 import { parseTree } from '../src/renderer/src/lib/markdown-tree'
 import type { Element, Root } from 'hast'
 
@@ -36,7 +35,7 @@ describe('并排：格式', () => {
   it('校验不把标记当内容', () => {
     const text = `Some long paragraph with quite a few ordinary words that must be kept in the output at all times.\n\n${a}\n\n${b}\n`
     const after = joinBlocks(arrange(splitParagraphs(text), [[1], [2]]))
-    expect([verify(text, after).ok, gate(text, after, text)]).toEqual([true, []])
+    expect(verify(text, after).ok).toBe(true)
   })
 })
 

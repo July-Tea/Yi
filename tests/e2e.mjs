@@ -1,61 +1,26 @@
-// 端到端：模拟 Datalab 与 OpenAI 兼容服务，驱动真实 Electron 窗口完成 PDF→Markdown→编辑。
+// 端到端：模拟 OpenAI 兼容服务，驱动真实 Electron 窗口看文档、编辑、翻译、整理。文档直接摆进文档库。
 import { launch as launchApp } from './launch.mjs'
 import http from 'node:http'
-import { copyFileSync, mkdtempSync, writeFileSync, readFileSync, readdirSync, existsSync } from 'node:fs'
+import { copyFileSync, mkdirSync, mkdtempSync, writeFileSync, readFileSync, readdirSync, existsSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import assert from 'node:assert/strict'
 
 const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64')
-const raw = '# Test Paper\n\nDOI: 10.1/x\n\n# Abstract\n\nHello $x^2$.\n\n![f](_p1.png)\n\n> **Figure 1.** A figure.\n\nClosing words.\n'
+const body0 = '# Test Paper\n\n> DOI: 10.1/x\n\n# Abstract\n\nHello $x^2$.\n\n![f](assets/_p1.png)\n\n> **Figure 1.** A figure.\n\nClosing words.\n'
 const json = (res, body, code = 200) => (res.writeHead(code, { 'content-type': 'application/json' }), res.end(JSON.stringify(body)))
-let polls = 0, llmCalls = 0, translateCalls = 0, agentCalls = 0, agentTools = [], titleCalls = 0, visionImages = 0, filingCalls = 0
-// 复核 Agent 的固定剧本：看页面并校验 → 立计划 → 记证据 → 完成任务 → 完成目标
-const REVIEW = [
-  [['view_page', { n: 1 }], ['check', {}]],
-  [['update_goal', { status: 'complete' }]]
-]
-const sure = (value) => ({ value, confidence: 1 })
-const JUDGMENTS = {
-  submit_plan_semantic_assessment: { steps: [{ index: 0, specific: sure(true), actionCount: sure('one'), outputCount: sure('one'), verificationCount: sure('one'), hiddenSubtasks: sure(false) }] },
-  submit_evidence_semantic_assessment: { decision: 'supported', confidence: 1, issues: [] }
-}
+let translateCalls = 0
 const server = http.createServer((req, res) => {
   let body = ''
   req.on('data', (c) => (body += c))
   req.on('end', () => {
-    if (req.url.endsWith('/run')) return json(res, { execution_id: 'pex_1' })
-    if (req.url.endsWith('/steps/0/result')) return json(res, { markdown: raw, images: { '_p1.png': png.toString('base64') } })
-    if (req.url.includes('/executions/')) return json(res, { execution_id: 'pex_1', status: ++polls < 2 ? 'running' : 'completed', steps: [] })
     if (req.url.endsWith('/chat/completions')) {
       const msgs = JSON.parse(body).messages
-      // 复核 Agent（流式 + 工具）：按 REVIEW 一轮一步，走完就收尾。
-      if (JSON.parse(body).tools) {
-        const tools = JSON.parse(body).tools.map((t) => t.function.name)
-        const judging = tools.find((n) => n.startsWith('submit_')) // Pi Tasks 另发的语义评估请求
-        if (!judging) { agentCalls++; agentTools = [...new Set([...agentTools, ...tools])] }
-        const called = msgs.flatMap((m) => m.tool_calls ?? []).map((c) => c.function.name)
-        visionImages += msgs.flatMap((m) => (Array.isArray(m.content) ? m.content : [])).filter((p) => p.type === 'image_url' && /^data:image\/jpeg;base64,/.test(p.image_url.url)).length
-        const call = (i, name, args) => ({ index: i, id: 'call_' + name, type: 'function', function: { name, arguments: JSON.stringify(args) } })
-        const next = judging ? [call(0, judging, JUDGMENTS[judging])] : REVIEW.find((turn) => !called.includes(turn[0][0]) && tools.includes(turn[0][0]))?.map(([name, args], i) => call(i, name, args))
-        const delta = next ? { tool_calls: next } : { content: '复核完成' }
-        res.writeHead(200, { 'content-type': 'text/event-stream' })
-        const send = (choice) => res.write(`data: ${JSON.stringify({ id: 'x', object: 'chat.completion.chunk', created: 0, model: 'm', choices: [{ index: 0, ...choice }] })}\n\n`)
-        send({ delta: { role: 'assistant', ...delta }, finish_reason: null })
-        send({ delta: {}, finish_reason: next ? 'tool_calls' : 'stop' })
-        return res.end('data: [DONE]\n\n')
-      }
       if (msgs[0].content.startsWith('将用户提供')) {
         translateCalls++
         const src = JSON.parse(msgs[1].content).source_markdown
         return json(res, { id: 'x', object: 'chat.completion', created: 0, model: 'm', choices: [{ index: 0, finish_reason: 'stop', message: { role: 'assistant', content: src.replace(/\$([^$\n]+)\$/g, '\\($1\\)') + ' 〔译〕' } }] })
       }
-      const reply = (content) => json(res, { id: 'x', object: 'chat.completion', created: 0, model: 'm', choices: [{ index: 0, finish_reason: 'stop', message: { role: 'assistant', content } }] })
-      if (msgs[0].content.startsWith('你从学术文档')) { titleCalls++; return reply('```json\n{"title":"Test Paper","authors":[],"year":null,"venue":"","doi":""}\n```') }
-      if (msgs[0].content.startsWith('你是文献管理员')) { filingCalls++; return reply(JSON.stringify({ folder: /^(\S+)\t/m.exec(msgs[1].content)?.[1] ?? null })) }
-      llmCalls++
-      const chunk = JSON.parse(body).messages[1].content.split('CURRENT CHUNK (output this only):\n')[1]
-      return json(res, { id: 'x', object: 'chat.completion', created: 0, model: 'm', choices: [{ index: 0, finish_reason: 'stop', message: { role: 'assistant', content: chunk } }] })
     }
     json(res, { detail: 'nope' }, 404)
   })
@@ -66,21 +31,26 @@ const base = `http://127.0.0.1:${server.address().port}`
 const data = mkdtempSync(join(tmpdir(), 'yi-e2e-'))
 const lib = join(data, 'lib')
 writeFileSync(join(data, '.env'), Object.entries({
-  APP_VERSION: '9.9.9', DATALAB_API_KEY: 'dl-secret-abcdef', DATALAB_PIPELINE_ID: 'pl_x', LLM_BASE_URL: base + '/v1', LLM_MODEL: 'm',
+  APP_VERSION: '9.9.9', LLM_BASE_URL: base + '/v1', LLM_MODEL: 'm',
   LLM_API_KEY: 'sk-test-secret-123456', TARGET_LANGUAGE: '简体中文', LIBRARY_DIR: lib
 }).map(([k, v]) => `${k}="${v}"`).join('\n'))
 copyFileSync(new URL('./fixtures/sample.pdf', import.meta.url), join(data, 'in.pdf'))
 
-const app = await launchApp(data, { DATALAB_HOST: base })
+const id = 'doc1', folder = join(lib, id)
+mkdirSync(join(folder, 'assets'), { recursive: true })
+copyFileSync(join(data, 'in.pdf'), join(folder, '00_original.pdf'))
+writeFileSync(join(folder, 'assets', '_p1.png'), png)
+for (const f of ['in_source.md', 'in_cleaned.md']) writeFileSync(join(folder, f), body0)
+writeFileSync(join(folder, 'document.json'), JSON.stringify({ title: 'Test Paper', stem: 'in', stage: 'ready' }))
+
+const app = await launchApp(data)
 const page = await app.firstWindow()
 page.on('pageerror', (e) => console.error('PAGE ERROR', e))
 await page.waitForSelector('text=把 PDF 拖到这里')
 
-// 通过预加载 API 触发转换（原生文件对话框无法自动化）。
-const id = await page.evaluate((p) => window.yi.convert.start(p), join(data, 'in.pdf'))
+await page.waitForSelector('text=Test Paper')
 await page.waitForSelector('[data-sidebar="menu-button"]:has-text("Test Paper")', { timeout: 30000 })
 await page.click('[data-sidebar="menu-button"]:has-text("Test Paper")')
-const folder = join(lib, id)
 // PART=1 转换、翻译、对照；2 长文档编辑、配色；3 侧边栏、文件夹、设置、版式；4 查找替换；5 外部链接、批量。run-e2e.mjs 用它并行，不设则全跑
 const part = process.env.PART
 const runs = (n) => !part || part === n
@@ -140,27 +110,6 @@ await page.keyboard.press('Meta+e')
 await page.waitForSelector('.yi-inline')
 await page.click('role=tab[name="编辑"]')
 await page.waitForSelector('.yi-row-src')
-const files = readdirSync(folder)
-console.log('files:', files.join(', '))
-for (const f of ['00_original.pdf', '01_datalab_raw.md', '01_images.json', 'in_source.md', 'in_cleaned.md', 'document.json', 'assets']) assert(files.includes(f), 'missing ' + f)
-assert(!files.some((f) => f.endsWith('.partial.md')))
-assert(existsSync(join(folder, 'assets/_p1.png')))
-assert.match(readFileSync(join(folder, 'in_source.md'), 'utf8'), /\(assets\/_p1\.png\)/)
-const cleaned = readFileSync(join(folder, 'in_cleaned.md'), 'utf8')
-assert.match(cleaned, /^# Test Paper/)
-assert.match(cleaned, /> DOI: 10\.1\/x/) // 前置元信息引用化（finalize_layout）
-assert(llmCalls >= 1)
-// Agent：视觉复核真的用隐藏窗口把页面渲染成图片发给了模型，命名走了模型，过程报告不含正文
-assert(agentCalls >= 4 && visionImages >= 1, `复核 Agent 应看过页面图片：calls=${agentCalls} images=${visionImages}`)
-assert.deepEqual(agentTools.filter((n) => !n.startsWith('task_')).sort(), ['read', 'edit', 'find_page', 'view_page', 'uncertain', 'check', 'compare_page', 'find_figure', 'capture_figure', 'arrange', 'create_goal', 'dispatch', 'yi_enable_tasks', 'get_goal', 'hand_over', 'set_image_width', 'unarrange', 'update_goal', 'view_render', 'yi_blocked', 'zoom_page'].sort(), 'Agent 只应有这几个工具（没有 bash；uncertain 只是记下疑问，goal / task 只管进度；排版的三个只写版面标记）')
-assert(titleCalls >= 1, '应调用模型命名')
-assert(files.includes('review.json'))
-const review = JSON.parse(readFileSync(join(folder, 'review.json'), 'utf8'))
-assert(review.review.length === 2 && review.review.every((a) => a.accepted && a.toolCalls.view_page === 1 && a.toolCalls.check === 1) && review.final.ok === true && review.cleaner.fallback === 0, JSON.stringify(review))
-assert(!existsSync(join(folder, '.agent')), '复核工作目录应清掉')
-assert(!JSON.stringify(review).includes('Hello'), 'review.json 不应含文档正文')
-assert.equal(app.windows().length, 1, '复核用的隐藏窗口应在完成后关闭')
-
 // 预览：公式渲染 + 本地图片经 yi-asset 协议加载。
 await page.waitForSelector('.katex')
 const loaded = await page.evaluate(() => { const i = document.querySelector('.reading img'); return i && i.complete && i.naturalWidth > 0 })
@@ -627,53 +576,17 @@ await page.waitForTimeout(500)
 assert.equal(page.url(), home, '应用窗口不应跳转到外部网页')
 assert.deepEqual(await app.evaluate(() => globalThis.opened), ['https://example.com/'])
 
-// 批量：三篇同时入队，并发上限 2，先完成的腾出位置给排队的；一篇失败（坏 PDF 以外无法模拟，这里只验证顺序与并发）
-{
-  await page.evaluate(() => { window.__ev = []; window.yi.convert.onEvent((e) => window.__ev.push(e)) })
-  // 内容不同的三份 PDF（末尾加不同的注释字节，哈希不同）；同一份 PDF 再导入会被识别为重复
-  const pdfs = [1, 2, 3].map((n) => { const f = join(data, `batch${n}.pdf`); writeFileSync(f, Buffer.concat([readFileSync(join(data, 'in.pdf')), Buffer.from(`\n% batch ${n}\n`)])); return f })
-  const { ids } = await page.evaluate((p) => window.yi.convert.startMany(p), pdfs)
-  assert.equal(new Set(ids).size, 3, '同一秒导入的三篇应各有独立文件夹')
-  for (let t = 0; ; t++) {
-    const l = (await page.evaluate(() => window.yi.library.list())).docs
-    const stages = ids.map((i) => l.find((d) => d.id === i)?.stage)
-    if (stages.every((x) => x === 'ready')) break
-    assert(!stages.includes('failed'), '批量中有文档失败：' + JSON.stringify(l.filter((d) => ids.includes(d.id)).map((d) => d.error)))
-    assert(t < 240, '批量超时：' + stages)
-    await page.waitForTimeout(250)
-  }
-  const ev = await page.evaluate(() => window.__ev)
-  const at = (id, stage) => ev.findIndex((e) => e.id === id && e.stage === stage)
-  if (process.env.DUMP) console.log(JSON.stringify(ev.map((e) => [ids.indexOf(e.id), e.stage])))
-  assert(at(ids[2], 'queued') >= 0 && at(ids[2], 'queued') < at(ids[0], 'complete'), '第三篇应先排队')
-  // 提取最多同时 2 篇，某篇提取完（进入整理）就让出名额给排队的。整理、复核的并发由 tests/pipeline.test.ts 覆盖：
-  // 排队等名额的文档也会发该阶段的事件，事件流区分不了「在跑」和「在等」，所以这里只看提取阶段。
-  const peak = (stage) => { const cur = new Map(); let top = 0; for (const e of ev) { cur.set(e.id, e.stage); top = Math.max(top, [...cur.values()].filter((x) => x === stage).length) } return top }
-  assert.equal(peak('extracting'), 2, '提取并发上限 2：前两篇同时提取，第三篇不能挤进来')
-  const leftExtract = (id) => ev.findIndex((e, i) => i > at(id, 'extracting') && e.id === id && e.stage !== 'extracting')
-  assert(at(ids[2], 'extracting') > Math.min(leftExtract(ids[0]), leftExtract(ids[1])), '并发上限 2：第三篇要等前面有一篇提取完（进入整理）才开始提取')
-  for (const i of ids) assert(existsSync(join(lib, i, 'review.json')))
-  assert(filingCalls >= 3, '库里有文件夹时，转换完成后应请模型挑选已有文件夹归档')
-  const filed = (await page.evaluate(() => window.yi.library.list()))
-  assert(ids.every((i) => filed.folders.some((f) => f.id === filed.docs.find((d) => d.id === i).folder)), '批量文档应被放进已有文件夹')
-  // 查重：同一份 PDF 再导入，复用原文档，不新建
-  const again = await page.evaluate((p) => window.yi.convert.startMany(p), [pdfs[0], join(data, 'in.pdf')])
-  assert.deepEqual(again.reused.sort(), [ids[0], id].sort(), '已导入过的 PDF 应被识别为重复')
-  assert.equal((await page.evaluate(() => window.yi.library.list())).docs.filter((d) => d.stage !== 'imported').length, 4, '重复导入不应新增文档')
-}
-
 }
 await app.close().catch(() => {})
 {
 // ── 日志：记录完整、密钥不落盘、不含正文 ──
 const logText = readFileSync(join(data, 'logs', 'main.log'), 'utf8')
 const mine = logText.slice(logText.lastIndexOf('启动 Yi'))
-for (const needle of ['启动 Yi', '(ipc)', '(datalab)', '(cleaner)', '模型响应', '执行状态', '全部完成', ...(runs('1') ? ['开始翻译', '翻译结束'] : []), ...(runs('3') ? ['新建文件夹', '移动文档', '删除文件夹'] : [])])
+for (const needle of ['启动 Yi', '(ipc)', ...(runs('1') ? ['开始翻译', '翻译结束'] : []), ...(runs('3') ? ['新建文件夹', '移动文档', '删除文件夹'] : [])])
   assert(mine.includes(needle), '日志缺少：' + needle)
-for (const secret of ['sk-test-secret-123456', 'dl-secret-abcdef', 'Test Paper', 'Hello $x^2$'])
+for (const secret of ['sk-test-secret-123456', 'Test Paper', 'Hello $x^2$'])
   assert(!mine.includes(secret), '日志泄露：' + secret)
-const docLog = readFileSync(join(folder, 'debug.log'), 'utf8')
-assert(docLog.includes('提取完成') && docLog.includes('清洗完成') && (!runs('1') || docLog.includes('翻译结束')))
+if (runs('1')) assert(readFileSync(join(folder, 'debug.log'), 'utf8').includes('翻译结束'))
 }
 console.log('E2E OK; screenshot:', join(data, 'shot.png'))
 server.close()

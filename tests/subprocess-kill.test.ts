@@ -1,12 +1,12 @@
-// 从 marker.test.ts 单独拿出来：这一项要反复等扫尾，最慢；独立成文件才能与其他项并行。
+// 这一项要反复等扫尾，最慢；独立成文件才能与其他项并行。
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { killAll, run } from '../src/main/marker'
+import { killAll, run } from '../src/main/subprocess'
 
 let dir: string
-beforeAll(() => void (dir = mkdtempSync(join(tmpdir(), 'yi-markerkill-'))))
+beforeAll(() => void (dir = mkdtempSync(join(tmpdir(), 'yi-kill-'))))
 afterAll(() => rmSync(dir, { recursive: true, force: true }))
 
 const script = (name: string, body: string) => {

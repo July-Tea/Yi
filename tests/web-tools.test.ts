@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest'
 import { webTools } from '../src/main/agent/web-tools'
-import { describeStep } from '../src/main/agent/review'
+import { describeStep } from '../src/main/agent/page-tools'
 
 const make = (answer = '', known = '') => {
   const asked: [string, Record<string, unknown>][] = []

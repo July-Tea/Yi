@@ -6,7 +6,6 @@ import remarkRehype from 'remark-rehype'
 import type { Element, Root } from 'hast'
 import { annotateTable, copyLayout, layoutProblems, layoutComment, layoutOf, mergeCells, parseLayout, pipeGrid, setLayout, splitCell, setLooks, stripLayout, usableMerges, shownLayout, inferLayout, alignHeader, isNumeric } from '../src/shared/table-layout'
 import { cellMath, rehypeTables, remarkTableLayout } from '../src/renderer/src/lib/tables'
-import { cleanExtractionMarkup } from '../src/main/markup'
 import { buildRows, hashOf } from '../src/main/pairing'
 import { splitParagraphs } from '../src/shared/paragraphs'
 import { tableCells } from '../src/shared/table-cells'
@@ -64,12 +63,6 @@ describe('表格版式注释', () => {
     expect(mergeCells(t, 0, 0, 1, 0)).toBeNull()
     expect(mergeCells(t, 2, 1, 0, 1)).toBeNull()
     expect(splitCell(right, 1, 1)).toBe('| a | b |\n|---|---|\n| c d |  |\n| e |  |')
-  })
-  it('HTML 表格转成管道表时，合并信息不丢', () => {
-    const html = '<table><tr><th rowspan="2">G</th><th colspan="2">S</th></tr><tr><th>M</th><th>SD</th></tr><tr><td rowspan="9">x</td><td>1</td><td>2</td></tr><tr><td colspan="2">3</td></tr></table>'
-    const out = cleanExtractionMarkup(html).trim()
-    expect(out).toContain('<!-- table: header=2 merge=A1:A2,B1:C1,A3:A4,B4:C4 -->')
-    expect(pipeGrid(out)).toEqual([['G', 'S', ''], ['', 'M', 'SD'], ['x', '1', '2'], ['', '3', '']])
   })
   it('译文沿用原文的版式；改了合并方式译文不作废', () => {
     const src = T + '\n' + N

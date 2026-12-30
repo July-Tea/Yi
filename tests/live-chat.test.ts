@@ -7,8 +7,6 @@ import type { Preference } from '../src/shared/types'
 import { addPreference } from '../src/main/memory-store'
 import { rememberTool } from '../src/main/agent/chat-tools'
 import { createChatAgent, runTurn } from '../src/main/agent/chat-core'
-import { reviewWithAgents } from '../src/main/agent/review'
-import { runAgent } from '../src/main/agent/run'
 import { preferenceSection } from '../src/main/memory-store'
 
 /**
@@ -128,28 +126,4 @@ describe.skipIf(!process.env.LIVE_CHAT)('真实模型：按意思判断要不要
     await say(doc, '把 Results 标题改成 Findings。')
     expect(saved).toHaveLength(0)
   }, 200_000)
-})
-
-describe.skipIf(!process.env.LIVE_CHAT)('真实模型：复核 Agent 带偏好', () => {
-  const pdf = { pages: 1, text: async () => doc, image: async () => PNG }
-  const review = (markdown: string, preferences: string) =>
-    reviewWithAgents(markdown, { conf: conf as never, run: runAgent, pdf, raw: markdown, workdir: join(mkdtempSync(join(tmpdir(), 'yi-livereview-')), '.agent'), signal: new AbortController().signal, preferences })
-
-  it('偏好会改变复核结果，护栏照常生效，疑问不泛滥', async () => {
-    const pref = preferenceSection(addPreference([], '一级标题 Results 一律改叫 Findings。', 'chat').list)
-    const withToc = doc.replace('# Method', '# Contents\n\nMethod ...... 2\n\nResults ...... 3\n\n# Method')
-    const r = await review(withToc, pref)
-    expect(r.agents.every((a) => !a.failed)).toBe(true)
-    expect(r.markdown).toMatch(/^# Findings$/m) // 偏好生效
-    expect(r.markdown).not.toMatch(/^# Contents$/m) // 原有规则照旧
-    expect(r.markdown).toContain('Estimated values are reported') // 正文还在
-    expect(r.questions.length).toBeLessThanOrEqual(10)
-    console.log('疑问：', JSON.stringify(r.questions))
-  }, 600_000)
-
-  it('没有偏好时同一份稿子不会被改标题', async () => {
-    const r = await review(doc, '')
-    expect(r.markdown).toMatch(/^# Results$/m)
-    expect(r.markdown).not.toMatch(/Findings/)
-  }, 600_000)
 })
