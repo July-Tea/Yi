@@ -1,8 +1,9 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import { useTheme } from 'next-themes'
 import { toast } from 'sonner'
-import { BookOpen, Check, Info, ListChecks, SlidersHorizontal, Waypoints, X } from 'lucide-react'
+import { Bell, BookOpen, Check, Info, ListChecks, SlidersHorizontal, Waypoints, X } from 'lucide-react'
 import type { AppInfo, Settings } from '@shared/types'
+import { NoticeSettings } from '@/components/notice-settings'
 import { OcrSettings } from '@/components/ocr-settings'
 import { ReadingSettings } from '@/components/reading-settings'
 import { RuleSettings, type RuleSide } from '@/components/rule-settings'
@@ -22,7 +23,7 @@ import { Switch } from '@/components/ui/switch'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 
-type Section = 'general' | 'reading' | 'services' | 'rules' | 'about'
+type Section = 'general' | 'notices' | 'reading' | 'services' | 'rules' | 'about'
 /** 改了这些就是换了模型 */
 const MODEL_KEYS = ['agentClaude', 'agentCodex', 'workerClaude', 'workerCodex', 'agentBaseUrl', 'agentModel', 'agentKey', 'baseUrl', 'model', 'apiKey'] as const
 const languages = ['简体中文', '繁體中文', 'English', '日本語', '한국어', 'Français', 'Deutsch', 'Español']
@@ -205,6 +206,7 @@ export function SettingsDialog({ open, onOpenChange, locationRequest, promptsReq
             {nav('general', '通用', SlidersHorizontal)}
             {nav('services', '服务', Waypoints)}
             {nav('reading', '阅读', BookOpen)}
+            {nav('notices', '通知', Bell)}
             {nav('rules', '指令', ListChecks)}
             <div className="flex-1" />
             {nav('about', '关于', Info)}
@@ -213,7 +215,7 @@ export function SettingsDialog({ open, onOpenChange, locationRequest, promptsReq
           <div className="flex h-full min-h-0 min-w-0 flex-1 flex-col">
             {/* 固定标题栏：与左侧「设置」同一条 48px 横带，关闭按钮垂直居中，不随内容滚动 */}
             {section !== 'rules' && <header className="flex h-12 shrink-0 items-center justify-between border-b pr-3 pl-8">
-              <h3 className="text-sm font-semibold">{{ general: '通用', reading: '阅读', services: '服务', about: '关于' }[section]}</h3>
+              <h3 className="text-sm font-semibold">{{ general: '通用', notices: '通知', reading: '阅读', services: '服务', about: '关于' }[section]}</h3>
               <DialogClose asChild>
                 <Button variant="ghost" size="icon" className="text-muted-foreground hover:text-foreground size-7" aria-label="关闭设置"><X className="size-4" /></Button>
               </DialogClose>
@@ -252,6 +254,8 @@ export function SettingsDialog({ open, onOpenChange, locationRequest, promptsReq
                     </Group>
                   </>
                 )}
+
+                {section === 'notices' && <NoticeSettings value={value} onChange={set} />}
 
                 {section === 'reading' && <ReadingSettings />}
 

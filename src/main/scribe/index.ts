@@ -25,6 +25,7 @@ import { atomicWrite, docPath, newFolderName, readMeta, sha256File, writeMeta } 
 import { configured } from '../llm'
 import { preferencePrompt } from '../memory'
 import { agentOf, modelName, workerOf } from '../models'
+import { notify, waitingForUser } from '../notify'
 import { PdfPages } from '../pdfpages'
 import { reasonOf, retryWords } from '../reason'
 import { getSettings } from '../settings'
@@ -165,6 +166,8 @@ const active = new Set<string>()
 const line: { id: string; doc: Doc; emit: Emit }[] = []
 let quitting = false
 export const activeCount = () => active.size
+/** 载入过的那篇眼下什么样；没载入过返回空 */
+export const peek = async (id: string) => (await docs.get(id))?.view
 export const stateOf = (id: string): 'running' | 'queued' | undefined => (active.has(id) ? 'running' : line.some((w) => w.id === id) ? 'queued' : undefined)
 
 /** 还没开始时改的目标和规则：记在这一篇里，切走、退出再回来都在 */
@@ -311,6 +314,8 @@ function go(id: string, doc: Doc, emit: Emit) {
       doc.parts = settle(doc.parts)
       docLogger(id, 'scribe')[done || controller.signal.aborted ? 'info' : 'warn'](`转录${done ? '完成' : controller.signal.aborted ? '暂停' : '停下'}，本次 ${Date.now() - startedAt}ms`)
       push({ state: done ? 'done' : 'paused', error, doing: '', ask: undefined, spent: view.spent + Date.now() - startedAt, startedAt: undefined })
+      if (done) notify('notifyDone', id, '转录完成')
+      else if (error) notify('notifyTrouble', id, `转录停下了：${error.slice(0, 120)}`)
       next()
       await save(id, doc).catch(() => {})
     })
@@ -334,7 +339,8 @@ async function work(id: string, doc: Doc, conf: ReturnType<typeof agentOf>, sign
     const from = command
     const asked = turn.then(() => new Promise<boolean>((resolve) => {
       if (signal.aborted) return resolve(false)
-      const finish = (allow: boolean) => { signal.removeEventListener('abort', no); doc.answer = undefined; if (allow) doc.hosts.push(host); else refused.add(host); push({ ask: undefined }); resolve(allow) }
+      const answered = waitingForUser(id, `等你决定能不能联网访问 ${host}`)
+      const finish = (allow: boolean) => { answered(); signal.removeEventListener('abort', no); doc.answer = undefined; if (allow) doc.hosts.push(host); else refused.add(host); push({ ask: undefined }); resolve(allow) }
       const no = () => finish(false)
       signal.addEventListener('abort', no, { once: true })
       doc.answer = finish
@@ -423,7 +429,11 @@ async function work(id: string, doc: Doc, conf: ReturnType<typeof agentOf>, sign
       if (event.type === 'turn_end' && !event.failed && spoke) add({ type: 'text', delta: '\n\n' })
       if (event.type === 'tool_start') silent = 0
       if (event.type === 'tool_end' && event.name === 'update_goal' && !event.failed) finished = true
-      if (event.type === 'retry') push({ doing: retryWords(event.reason, event.wait, event.attempt, event.max) })
+      if (event.type === 'retry') {
+        push({ doing: retryWords(event.reason, event.wait, event.attempt, event.max) })
+        // 偶尔一两次不用惊动人；连着第三次才说，一轮只说一次
+        if (event.attempt === 3) notify('notifyTrouble', id, '模型一直没有回应，还在重试')
+      }
     }
     const store = join(await dirOf(id), 'session.sqlite')
     // 上次已经说做完、只是没交出来：不用再跑
@@ -472,7 +482,9 @@ async function work(id: string, doc: Doc, conf: ReturnType<typeof agentOf>, sign
     signal.throwIfAborted()
     if (!finished) return result.stopped ?? '它停下来了，但没有说做完。看看过程，可以补充一句再继续'
     push({ doing: '正在收尾' })
-    await publish(id, box, lock(await getSettings(), doc.engine!), signal)
+    // 收尾要请求翻译模型认标题和归档，它连不上时会拖很久
+    const slow = setTimeout(() => notify('notifyTrouble', id, '收尾超过 3 分钟了，看看翻译模型能不能连上'), 3 * 60_000)
+    try { await publish(id, box, lock(await getSettings(), doc.engine!), signal) } finally { clearTimeout(slow) }
     return undefined
   } finally {
     doc.closing = false

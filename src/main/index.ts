@@ -7,6 +7,7 @@ import { pathToFileURL } from 'node:url'
 import type { ScribeEvent } from '@shared/scribe'
 import type { Ask, ModelCheck, ChatEvent, ChatMode, ChatRequest, ExportKind, LastPage, LibraryState, MarkEvent, QuickRequest, Settings, StoredChatMessage, TranslateEvent } from '@shared/types'
 import * as translator from './translator'
+import { setStatusSources, statusOf, touch, translated } from './status'
 import { addWidget, serveWidget, widgetFile } from './widgets'
 import { citePages, pageStart } from './cite-pages'
 import { addNoteImage, changeMarks, listMarks, noteVersions, readNotes, writeNotes, listAsks, saveAsks } from './marks'
@@ -24,6 +25,7 @@ import { claudeStatus } from './claude/cli'
 import { codexStatus } from './codex/server'
 import { onUsage } from './quota'
 import { appVersion, getSettings, setSettings } from './settings'
+import { setNotifyHost } from './notify'
 import { logPath, logger, ms, summarize } from './log'
 import { assetFile, VIEWABLE, applyImage, restoreImage } from './images'
 import { imageEngine } from './image-engine'
@@ -145,6 +147,15 @@ function createWindow() {
   else void win.loadFile(join(__dirname, '../renderer/index.html'))
 }
 
+/** 点了通知：把窗口叫出来，打开那一篇 */
+function openFromNotice(id: string) {
+  if (!mainWindow) { lastPage = { id }; createWindow(); return }
+  if (mainWindow.isMinimized()) mainWindow.restore()
+  mainWindow.show()
+  app.focus({ steal: true })
+  mainWindow.webContents.send('app:open-doc', id)
+}
+
 // 对话 Agent 依赖很重，第一次对话时才加载
 let chat: typeof import('./agent/chat') | null = null
 const loadChat = async () => (chat ??= await import('./agent/chat'))
@@ -164,19 +175,31 @@ const loadScribe = async () => {
   if (!scribe) { scribe = await import('./scribe'); scribe.onReady(translateNew) }
   return scribe
 }
-const emitScribe = (event: ScribeEvent) => BrowserWindow.getAllWindows().forEach((w) => w.webContents.send('scribe:event', event))
+const emitScribe = (event: ScribeEvent) => {
+  BrowserWindow.getAllWindows().forEach((w) => w.webContents.send('scribe:event', event))
+  if (event.type === 'view') touch(event.id, event.view.state === 'done' ? '转录完成' : undefined)
+}
 const withScribing = (list: LibraryState): LibraryState => (scribe
   ? { ...list, docs: list.docs.map((d) => (d.stage === 'scribe' ? { ...d, scribing: scribe!.stateOf(d.id) } : d)) }
   : list)
 
 const chatDeps = {
   busy: (id: string) => translator.isTranslating(id),
-  emit: (event: ChatEvent) => BrowserWindow.getAllWindows().forEach((w) => w.webContents.send('chat:event', event)),
+  emit: (event: ChatEvent) => {
+    BrowserWindow.getAllWindows().forEach((w) => w.webContents.send('chat:event', event))
+    // 正文是一个字一个字来的，不影响状态
+    if (event.type === 'end') touch(event.id, event.mode === 'ask' ? '回答好了' : '改好了')
+    else if (event.type === 'step' || event.type === 'ask' || event.type === 'work') touch(event.id)
+  },
   emitMark: (event: MarkEvent) => BrowserWindow.getAllWindows().forEach((w) => w.webContents.send('marks:event', event))
 }
 
-const emitTranslate = (event: TranslateEvent) =>
+const emitTranslate = (event: TranslateEvent) => {
   BrowserWindow.getAllWindows().forEach((w) => w.webContents.send('translate:event', event))
+  const ended = event.type === 'end' && !event.cancelled
+  if (ended) translated(event.id, event.failed ?? 0)
+  touch(event.id, ended && !event.failed ? '翻译完成' : undefined)
+}
 
 /** 所有 IPC 统一经此注册：记录调用、耗时与错误。 */
 function handle(channel: string, fn: (event: Electron.IpcMainInvokeEvent, ...args: any[]) => unknown) {
@@ -210,7 +233,7 @@ function registerIpc() {
   handle('translate:start', (_e, id: string, file: string, indices?: number[]) =>
     translator.start(id, file, emitTranslate, indices)
   )
-  handle('translate:startMany', (_e, items: { id: string; file: string }[]) => translator.enqueue(items, emitTranslate))
+  handle('translate:startMany', (_e, items: { id: string; file: string }[]) => { translator.enqueue(items, emitTranslate); items.forEach((i) => touch(i.id)) })
   handle('translate:cancelMany', (_e, items: { id: string; file: string }[]) => translator.cancelMany(items, emitTranslate))
   handle('translate:cancel', (_e, id: string, file: string) => translator.cancel(id, file, emitTranslate))
   handle('translate:saveRow', (_e, id: string, file: string, i: number, text: string) =>
@@ -330,7 +353,8 @@ function registerIpc() {
     firstList = null
     const list = await early
     // 有转录失败的文档时可能已经变了，重新读
-    return withScribing(list && !list.docs.some((d) => d.stage === 'failed') ? list : await listDocs(translator.isTranslating))
+    const state = withScribing(list && !list.docs.some((d) => d.stage === 'failed') ? list : await listDocs(translator.isTranslating))
+    return { ...state, docs: await Promise.all(state.docs.map(async (d) => ({ ...d, status: (await statusOf(d.id).catch(() => null)) ?? undefined }))) }
   })
   handle('library:read', async (_e, id: string, file: string) => readFile(await docPath(id, file), 'utf8'))
   handle('library:readPdf', async (_e, id: string) => readFile(await docPath(id, '00_original.pdf')))
@@ -359,8 +383,9 @@ function registerIpc() {
     if (chat?.isActive(id)) throw new Error('这篇文档正在处理对话请求')
     translator.cancelDoc(id, emitTranslate) // 稿子要换，译到一半的先停
     await (await loadScribe()).again(id)
+    touch(id)
   })
-  handle('scribe:keep', async (_e, id: string) => (await loadScribe()).keep(id))
+  handle('scribe:keep', async (_e, id: string) => { await (await loadScribe()).keep(id); touch(id) })
   handle('scribe:get', async (_e, id: string) => (await loadScribe()).get(id))
   handle('scribe:defaults', async () => (await loadScribe()).defaults())
   handle('scribe:edit', async (_e, id: string, goal: string, rules: string) => (await loadScribe()).edit(id, goal, rules))
@@ -409,6 +434,8 @@ app.whenReady().then(() => {
   // 打包版用 Info.plist 里的 icns；开发模式跑的是 Electron.app，需手动替换 Dock 图标
   if (!app.isPackaged && !hidden) app.dock?.setIcon(join(__dirname, '../../build/icon.png'))
   registerIpc()
+  setStatusSources({ chat: () => chat, scribe: () => scribe, emit: (event) => BrowserWindow.getAllWindows().forEach((w) => w.webContents.send('status:event', event)) })
+  setNotifyHost({ focused: () => !!mainWindow?.isFocused(), open: openFromNotice, muted: hidden })
   // 先开窗口，页面加载与下面的日志并行；启动信息不挡界面
   chatRecovery = chatInterrupted().then(async (left) => { if (left) await (await loadChat()).recover(chatDeps) }).catch(() => log.warn('恢复对话任务失败'))
   createWindow()

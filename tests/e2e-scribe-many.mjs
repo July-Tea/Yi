@@ -66,7 +66,7 @@ try {
   const states = await Promise.all(Object.keys(names).map(state))
   assert.deepEqual([...states].sort(), ['queued', 'running', 'running'])
   const waiting = Object.keys(names)[states.indexOf('queued')], [one, two] = Object.keys(names).filter((id) => id !== waiting)
-  await row(waiting).getByText('排队中').waitFor(); await row(one).getByText('转录中…').waitFor()
+  await row(waiting).getByText('排队转录').waitFor(); await row(one).getByText('转录中', { exact: true }).waitFor()
   await row(waiting).locator('button').first().click()
   await page.getByRole('status').filter({ hasText: '排队中' }).waitFor()
   await page.getByText('前面有一篇做完就自动开始').waitFor()

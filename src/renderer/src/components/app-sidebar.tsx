@@ -1,9 +1,11 @@
 import { createContext, useContext, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent } from 'react'
+import type { DocStatus } from '@shared/status'
+import { useDocStatus, useUrgent } from '@/lib/doc-status'
 import { createPortal } from 'react-dom'
 import { AnimatePresence, motion } from 'motion/react'
 import { DndContext, DragOverlay, PointerSensor, useDraggable, useSensor, useSensors, type Modifier } from '@dnd-kit/core'
 import {
-  AlertCircle, ArrowDownUp, CaseSensitive, ChevronRight, Clock, Copy, Download, FileDown, FileText, Folder, FolderInput, FolderOpen, FolderPlus, Languages, Loader2, PanelLeft, Pencil, Plus, ScanText, Search, Settings, Trash2, WholeWord, X
+  AlertCircle, ArrowDownUp, CaseSensitive, ChevronRight, Clock, Copy, Download, FileDown, FileText, Folder, FolderInput, FolderOpen, FolderPlus, Hand, Languages, Loader2, PanelLeft, Pause, Pencil, Plus, ScanText, Search, Settings, Trash2, WholeWord, X
 } from 'lucide-react'
 import type { DocRecord, ExportKind, FolderRecord } from '@shared/types'
 import { copyMarkdown, exportFiles, KIND_NAME } from '@/lib/export'
@@ -248,17 +250,21 @@ function DocNode({ doc }: { doc: DocRecord }) {
   const batch = picked && c.selected.length > 1
   const found = c.search?.found.get(doc.id)
   const row = 'doc:' + doc.id
+  const { status, fresh } = useDocStatus(doc)
   return (
     <motion.li data-doc={doc.id} ref={setNodeRef} {...(listeners as object)} layout={c.search ? false : 'position'} layoutDependency={c.shape} initial={c.search ? false : { opacity: 0, y: -6 }} animate={{ opacity: c.held.includes(doc.id) ? 0.4 : 1, y: 0 }} exit={c.search ? undefined : { opacity: 0, height: 0 }} transition={{ duration: 0.16 }} className="group/menu-item relative list-none select-none">
       <ContextMenu>
       <ContextMenuTrigger asChild onContextMenu={(e) => { stop(e); if (!picked) c.clearSelection() }}>
       <SidebarMenuItem>
         <SidebarMenuButton isActive={c.selected.length ? picked : doc.id === c.activeId} aria-selected={picked} onClick={(e) => c.clickDoc(doc, e)} data-result={c.search && !found ? row : undefined} className={cn('h-auto py-2', c.current === row && 'bg-sidebar-accent')}>
-          {(doc.scribing && doc.scribing !== 'queued') || doc.translating ? <Loader2 className="animate-spin" /> : doc.scribing === 'queued' ? <Clock className="text-muted-foreground" /> : doc.stage === 'failed' ? <AlertCircle className="text-destructive" /> : <FileText />}
+          <StatusIcon doc={doc} status={status} fresh={fresh} />
           <div className="min-w-0 flex-1">
             <div className="truncate"><Title text={doc.title} /></div>
             <div className="text-muted-foreground text-xs">
-              {doc.stage === 'scribe' ? (doc.scribing === 'queued' ? '排队中' : doc.scribing ? '转录中…' : '还没转录完') : doc.translating ? '翻译中…' : doc.stage === 'failed' ? <span className="text-destructive line-clamp-2 break-words">{doc.error ?? '转换失败'}</span> : cardLine(doc) ?? new Date(doc.updated).toLocaleDateString('zh-CN')}{doc.duplicateOf && doc.stage === 'ready' && <span className="text-signal ml-1.5">疑似重复</span>}
+              {doc.stage === 'failed' && !status ? <span className="text-destructive line-clamp-2 break-words">{doc.error ?? '转换失败'}</span>
+                : status ? <span title={status.more && [status.text, ...status.more].join('、')}><span className={TONE[status.kind]}>{status.text}</span>{status.more && <span className="ml-1.5">+{status.more.length}</span>}</span>
+                : fresh ? <span className="text-signal">{fresh}</span>
+                : cardLine(doc) ?? new Date(doc.updated).toLocaleDateString('zh-CN')}{doc.duplicateOf && doc.stage === 'ready' && <span className="text-signal ml-1.5">疑似重复</span>}
             </div>
           </div>
           {found && <span className="text-muted-foreground self-start text-xs leading-5 tabular-nums" aria-label={`${found.count} 处`}>{found.count}</span>}
@@ -270,6 +276,25 @@ function DocNode({ doc }: { doc: DocRecord }) {
       </ContextMenu>
     </motion.li>
   )
+}
+
+const TONE = { need: 'text-amber-700 dark:text-amber-400', bad: 'text-destructive', run: '', wait: '', idle: '' }
+
+function StatusIcon({ doc, status, fresh }: { doc: DocRecord; status?: DocStatus; fresh?: string }) {
+  if (status?.kind === 'need') return <Hand className={TONE.need} />
+  if (status?.kind === 'bad' || (!status && doc.stage === 'failed')) return <AlertCircle className="text-destructive" />
+  if (status?.kind === 'run') return <Loader2 className="animate-spin" />
+  if (status?.kind === 'wait') return <Clock className="text-muted-foreground" />
+  if (status?.kind === 'idle' && status.text !== '未开始') return <Pause className="text-muted-foreground" />
+  return fresh ? <span className="flex size-4 shrink-0 items-center justify-center"><span className="bg-signal size-2 rounded-full" /></span> : <FileText />
+}
+
+/** 收起来的文件夹：里面有要紧的事，点一个点 */
+function FolderDot({ docs }: { docs: DocRecord[] }) {
+  const urgent = useUrgent(docs)
+  if (!urgent) return null
+  const color = { need: 'bg-amber-600 dark:bg-amber-400', bad: 'bg-destructive', new: 'bg-signal', run: 'bg-muted-foreground/60' }[urgent]
+  return <span data-urgent={urgent} className={cn('mr-6 ml-auto size-2 shrink-0 rounded-full', color)} />
 }
 
 /** 拖拽时「放进这里」的高亮，由 useLibraryDrag 打标记 */
@@ -296,6 +321,7 @@ function FolderNode({ folder }: { folder: FolderRecord }) {
                   <ChevronRight className={'transition-transform ' + (open ? 'rotate-90' : '')} />
                   {open ? <FolderOpen /> : <Folder />}
                   <span className="truncate">{folder.name}</span>
+                  {!open && <FolderDot docs={c.docs.filter((d) => d.folder && ids.has(d.folder))} />}
                 </SidebarMenuButton>
               </CollapsibleTrigger>
             </div>

@@ -1,5 +1,6 @@
 import type { LiveRun } from './live'
 import type { ScribeEvent, ScribeSnapshot } from './scribe'
+import type { DocStatus, StatusEvent } from './status'
 import type { PauseReason, WorkDone, WorkView } from './work'
 import type { NoteDraft, NoteView } from './notes'
 import type { FoundDoc, LibraryQuery } from './library-search'
@@ -33,6 +34,11 @@ export interface Settings {
   autoTranslate: boolean
   /** 批注同步到另一种语言时，请翻译模型找出对应的是哪几个字；关掉只标到句子 */
   syncMarks: boolean
+  /** 系统通知：要授权、做完了、出问题了，和要不要出声 */
+  notifyAsk: boolean
+  notifyDone: boolean
+  notifyTrouble: boolean
+  notifySound: boolean
 }
 
 /** Claude Code 的一项额度：用了百分之几，什么时候恢复 */
@@ -106,6 +112,8 @@ export interface DocRecord {
   translating?: boolean
   /** 转录 Agent 正在做这一篇 */
   scribing?: 'running' | 'queued'
+  /** 读列表时的状态；之后的变化走 status 事件 */
+  status?: DocStatus
 }
 
 export type RowStatus = 'done' | 'stale' | 'pending' | 'running' | 'failed'
@@ -360,6 +368,7 @@ export interface ChatResult {
 export interface LastPage { id: string; mode?: string }
 
 export interface YiApi {
+  status: { onEvent(listener: (event: StatusEvent) => void): () => void }
   locationOcr: {
     status(options: OcrOptions): Promise<OcrStatus>
     cached(id: string, language: OcrLanguage): Promise<{ stamp: string; pages: Record<number, PdfTextPage> }>
@@ -375,6 +384,8 @@ export interface YiApi {
     /** 有没保存的设置：关窗口、退出前先来问 */
     hold(on: boolean): void
     onAskLeave(listener: () => void): () => void
+    /** 点了通知：打开那一篇 */
+    onOpenDoc(listener: (id: string) => void): () => void
     /** 问过了，接着关窗口或退出 */
     leave(): void
     reveal(what: 'log' | 'config'): Promise<void>

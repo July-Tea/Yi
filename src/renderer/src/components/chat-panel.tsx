@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import { setPending } from '@/lib/doc-status'
 import { ArrowDown, Bookmark, Check, Copy, CornerUpLeft, Image as ImageIcon, Loader2, Target, X } from 'lucide-react'
 import { toast } from 'sonner'
 import type { SandboxAsk, Capture, ChatActivity, ChatEvent, ChatMode, ChatRequest, ChatReplyPart, ChatResult, Handed, ImageEdit, Preference, StoredChatMessage, Wrote } from '@shared/types'
@@ -85,6 +86,8 @@ const read = (id: string) => chats.get(id) ?? EMPTY
 const update = (id: string, fn: (s: ChatState) => ChatState) => {
   chats.set(id, fn(read(id)))
   listeners.forEach((l) => l())
+  const [doc, mode] = split(id)
+  if (mode === 'edit') setPending(doc, read(id).msgs.at(-1)?.proposal?.state === 'pending')
   saveSoon(id)
 }
 

@@ -31,6 +31,10 @@ const KEYS: Record<keyof Settings, string> = {
   autoFile: 'AUTO_FILE',
   autoTranslate: 'AUTO_TRANSLATE',
   syncMarks: 'SYNC_MARKS',
+  notifyAsk: 'NOTIFY_ASK',
+  notifyDone: 'NOTIFY_DONE',
+  notifyTrouble: 'NOTIFY_TROUBLE',
+  notifySound: 'NOTIFY_SOUND',
 }
 
 
@@ -61,6 +65,10 @@ const defaults = (): Settings => ({
   autoFile: true,
   autoTranslate: false,
   syncMarks: true,
+  notifyAsk: true,
+  notifyDone: true,
+  notifyTrouble: true,
+  notifySound: true,
 })
 
 const truthy = (v: string) => /^(1|true|yes|on)$/i.test(v)
@@ -85,7 +93,7 @@ export async function getSettings(): Promise<Settings> {
   for (const field of Object.keys(KEYS) as (keyof Settings)[]) {
     const value = pick(KEYS[field])
     if (!value) continue
-    if (field === 'autoTranslate' || field === 'autoFile' || field === 'syncMarks') out[field] = truthy(value)
+    if (typeof out[field] === 'boolean') (out[field] as boolean) = truthy(value)
     else (out[field] as string) = value
   }
   // 旧的 .env 可能只写了 LLM 的密钥、没写地址，那时默认是 DeepSeek

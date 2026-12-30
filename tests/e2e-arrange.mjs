@@ -174,7 +174,7 @@ try {
   const look = page.getByRole('region', { name: '建议改动' })
   await look.waitFor(); assert(await page.getByText('排版 2 处').isVisible()); assert.equal(text(), saved, '采纳前不动稿子')
   await page.locator('[data-layout-change] .yi-columns').waitFor(); await wait(300); await shot('agent')
-  await page.getByRole('button', { name: '采纳' }).click()
+  await page.getByRole('button', { name: '采纳', exact: true }).click()
   await until('采纳后写进稿子', () => text().includes('<!-- columns: 2 1 -->') && text().includes('width=50%'))
   await wait(300); await shot('applied')
 

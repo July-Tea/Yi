@@ -2,6 +2,7 @@
  * 对话 Agent 的会话管理（依赖 Electron：文档库路径、设置、PDF 页面）。
  * 日志只记轮数、工具次数、耗时与状态，不记对话和稿子的内容。
  */
+import { waitingForUser } from '../notify'
 import { headingAt, patchOf, sectionAt, type NoteDraft, type NoteEdit } from '@shared/notes'
 import { reasonOf } from '../reason'
 import { randomUUID } from 'node:crypto'
@@ -208,6 +209,9 @@ export async function work(id: string): Promise<WorkView | null> {
   return saved?.view && saved.state !== 'done' ? { ...saved.view, state: 'paused' } : null
 }
 
+/** 侧边栏要知道这一篇眼下在干什么 */
+export const activity = (id: string) => ({ ask: running.has(keyOf(id, 'ask')), edit: running.has(keyOf(id, 'edit')), allow: answers.has(id), work: works.get(id) })
+
 const running = new Map<string, Promise<ChatResult>>()
 const controllers = new Map<string, AbortController>()
 export const isActive = (id: string, mode: ChatMode = 'edit') => running.has(keyOf(id, mode))
@@ -247,7 +251,8 @@ function researchBox(id: string, conf: ReturnType<typeof agentOf>, deps: ChatDep
   const ask = (what: SandboxAsk) => {
     const asked = turn.then(() => new Promise<boolean>((resolve) => {
       if (signal.aborted) return resolve(false)
-      const finish = (allow: boolean) => { signal.removeEventListener('abort', no); answers.delete(id); tell(deps, { id, mode: 'ask', type: 'ask', ask: null }); resolve(allow) }
+      const answered = waitingForUser(id, what.host ? `等你决定能不能联网访问 ${what.host}` : '有一条命令在等你同意')
+      const finish = (allow: boolean) => { answered(); signal.removeEventListener('abort', no); answers.delete(id); tell(deps, { id, mode: 'ask', type: 'ask', ask: null }); resolve(allow) }
       const no = () => finish(false)
       signal.addEventListener('abort', no, { once: true })
       answers.set(id, finish)
@@ -308,6 +313,7 @@ export function send(id: string, req: ChatRequest, deps: ChatDeps, chatMode: Cha
     deps.emit({ id, mode: chatMode, type: 'end' })
   })
   running.set(key, run)
+  tell(deps, { id, mode: chatMode, type: 'step', doing: '思考中' })
   return run
 }
 

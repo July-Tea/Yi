@@ -9,6 +9,13 @@ const pageArg = process.argv.find((a) => a.startsWith('--yi-page='))
 const lastPage = pageArg ? JSON.parse(decodeURIComponent(pageArg.slice('--yi-page='.length))) : null
 
 const api: YiApi = {
+  status: {
+    onEvent: (listener) => {
+      const handler = (_: unknown, event: Parameters<typeof listener>[0]) => listener(event)
+      ipcRenderer.on('status:event', handler)
+      return () => { ipcRenderer.removeListener('status:event', handler) }
+    }
+  },
   locationOcr: {
     status: (options) => invoke('locationOcr:status', options),
     cached: (id, language) => invoke('locationOcr:cached', id, language),
@@ -21,6 +28,11 @@ const api: YiApi = {
     lastPage,
     keepPage: (page) => ipcRenderer.send('app:page', page),
     hold: (on) => ipcRenderer.send('app:hold', on),
+    onOpenDoc: (listener) => {
+      const handler = (_: unknown, id: string) => listener(id)
+      ipcRenderer.on('app:open-doc', handler)
+      return () => { ipcRenderer.removeListener('app:open-doc', handler) }
+    },
     onAskLeave: (listener) => {
       const handler = () => listener()
       ipcRenderer.on('app:ask-leave', handler)

@@ -26,6 +26,7 @@ import { cn } from '@/lib/utils'
 import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from '@/components/ui/resizable'
 import { SidebarProvider } from '@/components/ui/sidebar'
 import { useLibrary } from '@/hooks/use-library'
+import { setViewing } from '@/lib/doc-status'
 
 // 阅读和编辑那一套代码很大，启动时还用不上：列表画出来之后马上在后台载入，点开文章时通常已经好了
 let ready: typeof import('@/components/document-view').DocumentView | null = null
@@ -168,6 +169,8 @@ export default function App() {
   useEffect(() => window.yi.settings.onClaudeUsage(({ source, low }) => {
     for (const l of low) toast.warning(`${source === 'codex' ? 'Codex' : 'Claude Code'} 的${/^\d/.test(l.name) ? ' ' : ''}${l.name}额度${leftOf(l) ? `只剩 ${leftOf(l)}%` : '用完了'}`, { id: `${source}-${l.name}`, description: `翻译正在用它${l.resets ? `，${whenOf(l.resets)} 恢复` : ''}。可以在设置里换成自定义。` })
   }), [])
+  useEffect(() => window.yi.app.onOpenDoc(setActiveId), [])
+  useEffect(() => setViewing(activeId), [activeId])
   const lastStage = useRef<Record<string, string>>({})
   useEffect(() => {
     void window.yi.settings.get().then((s) => {
