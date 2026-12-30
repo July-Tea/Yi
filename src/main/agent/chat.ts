@@ -2,7 +2,9 @@
  * 对话 Agent 的会话管理（依赖 Electron：文档库路径、设置、PDF 页面）。
  * 日志只记轮数、工具次数、耗时与状态，不记对话和稿子的内容。
  */
-import { waitingForUser } from '../notify'
+import { SAID } from '@shared/scribe'
+import { notify, waitingForUser } from '../notify'
+import { noticeOf } from './notice'
 import { headingAt, patchOf, sectionAt, type NoteDraft, type NoteEdit } from '@shared/notes'
 import { reasonOf } from '../reason'
 import { randomUUID } from 'node:crypto'
@@ -11,7 +13,7 @@ import { tmpdir } from 'node:os'
 import { extname, join } from 'node:path'
 import { pairChanges, paragraphDiff, rebase } from '@shared/diff'
 import type { Mark } from '@shared/marks'
-import type { Capture, ChatEvent, ChatMode, ChatRequest, ChatResult, LearnResult, MarkEvent, SandboxAsk, Preference, QuickRequest, StoredChatMessage, Wrote } from '@shared/types'
+import type { ChatActivity, Capture, ChatEvent, ChatMode, ChatRequest, ChatResult, LearnResult, MarkEvent, SandboxAsk, Preference, QuickRequest, StoredChatMessage, Wrote } from '@shared/types'
 import { configured } from '../llm'
 import { callWeb } from '../web'
 import { webTools } from './web-tools'
@@ -175,9 +177,9 @@ async function open(id: string, deps: ChatDeps, mode: ChatMode): Promise<Session
   return session
 }
 
-type Checkpoint = { req: ChatRequest; mode: Exclude<WorkflowMode, 'plain'>; version: string; state: 'running' | 'stopped' | 'done'; result?: ChatResult; view?: WorkView; ask?: string }
+type Checkpoint = { req: ChatRequest; mode: Exclude<WorkflowMode, 'plain'>; version: string; state: 'running' | 'stopped' | 'done'; result?: ChatResult; view?: WorkView; ask?: string; /** 还没开始就暂停了：那之前插的话 */ said?: string }
 /** 用户按了继续：draft 是上次做到一半的稿子还要不要，text 是用户去掉几处以后的那一份，said 是补充的话 */
-interface Again { draft: boolean; text?: string; said: string }
+interface Again { draft: boolean; text?: string; said: string; /** 上次还没交给模型就停了：当新的一句重新问 */ fresh?: boolean }
 const checkpointFile = async (id: string) => join(await chatDir(id), 'workflow.json')
 const readCheckpoint = async (id: string): Promise<Checkpoint | undefined> => readFile(await checkpointFile(id), 'utf8').then(JSON.parse).catch(() => undefined)
 const STEPS = 'workflow-steps.json' // 步骤的最新进度；突然退出时靠它知道做到哪
@@ -185,7 +187,7 @@ const STORE = 'workflow.sqlite' // 目标和任务自己的库，和随口聊的
 const DRAFT = 'workflow.md' // 停下时的半成品；之后随便聊几句会改掉 doc.md，所以另存一份
 
 /** 正在答的这一句。答到一半退出了，下次打开能接着答；窗口关着时答完的，打开时补上 */
-type Turn = { req: ChatRequest; version: string; state: 'running' | 'cut' | 'done'; result?: ChatResult }
+type Turn = { req: ChatRequest; version: string; state: 'running' | 'cut' | 'done'; result?: ChatResult; /** 问题交给模型了没有；没有的话接着答时要重新问 */ begun?: boolean; /** 还没交给模型的补充 */ said?: string }
 const turnFile = async (id: string, mode: ChatMode) => join(await chatDir(id, mode), 'turn.json')
 const readTurn = async (id: string, mode: ChatMode): Promise<Turn | undefined> => readFile(await turnFile(id, mode), 'utf8').then(JSON.parse).catch(() => undefined)
 const saveTurn = async (id: string, mode: ChatMode, turn: Turn | null) => turn ? atomicWrite(await turnFile(id, mode), JSON.stringify(turn)) : rm(await turnFile(id, mode), { force: true })
@@ -213,6 +215,12 @@ export async function work(id: string): Promise<WorkView | null> {
 export const activity = (id: string) => ({ ask: running.has(keyOf(id, 'ask')), edit: running.has(keyOf(id, 'edit')), allow: answers.has(id), work: works.get(id) })
 
 const running = new Map<string, Promise<ChatResult>>()
+/** 正在按暂停的：停下时留着进度 */
+const pausing = new Set<string>()
+/** 正在跑的那一轮，往里插话用 */
+const steers = new Map<string, (text: string) => Promise<void>>()
+/** 还没开始就插的话，开始了马上交给它 */
+const early = new Map<string, string[]>()
 const controllers = new Map<string, AbortController>()
 export const isActive = (id: string, mode: ChatMode = 'edit') => running.has(keyOf(id, mode))
 
@@ -304,13 +312,25 @@ export function send(id: string, req: ChatRequest, deps: ChatDeps, chatMode: Cha
   if (running.has(key)) return Promise.reject(new Error('上一条还在处理'))
   const controller = new AbortController()
   controllers.set(key, controller)
-  const message = resume?.ask ?? (again ? '继续' : req.message)
+  const message = resume?.ask ?? (again ? again.said || '继续' : req.message)
   lives.set(key, { req: { ...req, message }, run: { message, prompt: resume || again ? undefined : req.prompt, quote: req.selection, from: req.handed?.id, doing: '思考中', reply: {} } })
-  const run = execute(id, req, deps, controller, chatMode, resume, again).finally(() => {
+  let how: 'done' | 'stopped' | 'failed' = 'failed'
+  const startedAt = Date.now()
+  const run = execute(id, req, deps, controller, chatMode, resume, again).then((r) => {
+    how = !r.stopped ? 'done' : r.stopped === '已停止' || r.paused ? 'stopped' : 'failed' // 停着的任务自己有状态
+    const notice = noticeOf(r, chatMode, Date.now() - startedAt)
+    if (notice) notify(notice.kind, id, notice.body)
+    return r
+  }, (e) => {
+    notify('notifyTrouble', id, `${chatMode === 'ask' ? '回答' : '修改'}没有完成：${reasonOf(e).slice(0, 120)}`)
+    throw e
+  }).finally(() => {
     running.delete(key)
     controllers.delete(key)
     lives.delete(key)
-    deps.emit({ id, mode: chatMode, type: 'end' })
+    steers.delete(key)
+    early.delete(key)
+    deps.emit({ id, mode: chatMode, type: 'end', how })
   })
   running.set(key, run)
   tell(deps, { id, mode: chatMode, type: 'step', doing: '思考中' })
@@ -319,6 +339,7 @@ export function send(id: string, req: ChatRequest, deps: ChatDeps, chatMode: Cha
 
 async function execute(id: string, req: ChatRequest, deps: ChatDeps, controller: AbortController, chatMode: ChatMode, resume?: Checkpoint, again?: Again): Promise<ChatResult> {
   const editing = chatMode === 'edit'
+  if (again?.fresh) again = undefined
   if (editing && deps.busy(id)) throw new Error('这篇文档正在转换、复核或翻译，稍后再和 Agent 对话')
   if (!req.message.trim()) throw new Error('请输入内容')
   const session = await open(id, deps, chatMode)
@@ -347,10 +368,16 @@ async function execute(id: string, req: ChatRequest, deps: ChatDeps, controller:
     const result = { ...out, paused: by }
     const view = held(works.get(id) ?? checkpoint!.view!, by)
     await copyFile(join(session.chat.dir, 'doc.md'), join(session.chat.dir, DRAFT)).catch(() => {})
-    await atomicWrite(await checkpointFile(id), JSON.stringify({ ...checkpoint, state: 'stopped', result, view }))
+    await atomicWrite(await checkpointFile(id), JSON.stringify({ ...checkpoint, state: 'stopped', result, view, said: [checkpoint!.said, ...(early.get(keyOf(id, 'edit')) ?? [])].filter(Boolean).join('\n') || undefined }))
     works.delete(id) // 之后以落盘的为准
     tell(deps, { id, mode: 'edit', type: 'work', work: view })
     return result
+  }
+  /** 普通的一句按了暂停：记下来，等用户继续 */
+  const cutShort = async (was: Turn, out: ChatResult): Promise<ChatResult> => {
+    const said = [was.said, ...(early.get(keyOf(id, chatMode)) ?? [])].filter(Boolean).join('\n')
+    await saveTurn(id, chatMode, { ...was, state: 'cut', said: said || undefined })
+    return { ...out, cut: true }
   }
   try {
     if (resume && await versionOf(id, req.file) !== resume.version) {
@@ -364,14 +391,28 @@ async function execute(id: string, req: ChatRequest, deps: ChatDeps, controller:
     if (!resume) {
       await mkdir(dir, { recursive: true })
       if (!again?.draft) await atomicWrite(join(dir, 'doc.md'), req.text)
-      turn = { req, version, state: 'running' }
+      turn = { req, version, state: 'running', begun: !!again, said: again?.said || undefined }
       await saveTurn(id, chatMode, turn)
     }
     const prefs = editing ? preferenceSection(await listPreferences()) : ''
     // 用户在设置里改过偏好：告诉 Agent 最新的
     const note = (session.resume ?? (editing ? await asideWork(id) : resumeNote(req.carried ?? []))) + (prefs !== session.prefs ? `（用户当前启用的偏好已更新：${prefs.trim() || '没有偏好'}）\n\n` : '')
-    session.resume = undefined
-    session.prefs = prefs
+    /** 话已经交给模型了 */
+    const begin = (steer: (text: string) => Promise<void>) => {
+      const key = keyOf(id, chatMode)
+      session.resume = undefined
+      session.prefs = prefs
+      if (turn) {
+        turn = { ...turn, begun: true, said: undefined }
+        const now = turn
+        saving = saving.then(() => saveTurn(id, chatMode, now)).catch(() => {})
+      }
+      if (checkpoint) checkpoint = { ...checkpoint, said: undefined }
+      steers.set(key, steer)
+      const words = early.get(key)
+      early.delete(key)
+      if (words) void steer(words.map(interjected).join('')).catch(() => log.warn('开始前插的话没有交到'))
+    }
     const folder = await docPath(id)
     const source = (await readdir(folder)).find((n) => n.endsWith('_source.md'))
     // 有停着的目标时，随口说的话只当普通消息，不另起一个把它顶掉；明写 /goal 才换
@@ -427,7 +468,7 @@ async function execute(id: string, req: ChatRequest, deps: ChatDeps, controller:
         conf: session.conf, cwd: dir, store, system: CHAT_SYSTEM + prefs,
         prompt, objective, mode, resume: handover, readable: ['doc.md', ...(source ? ['raw.md'] : []), ...(req.translated ? [OTHER.edit] : [])], editable: 'doc.md',
         tools: [...base.filter((tool) => !['read', 'edit'].includes(tool.name)), ...tools],
-        signal: controller.signal, onEvent, onSteps: (steps) => {
+        signal: controller.signal, onEvent, onLive: begin, onSteps: (steps) => {
           const view = works.get(id)
           if (!view) return
           showWork(id, deps, { ...view, steps })
@@ -435,6 +476,13 @@ async function execute(id: string, req: ChatRequest, deps: ChatDeps, controller:
         }
       }),
       signal: controller.signal,
+      keep: () => pausing.has(keyOf(id, chatMode)),
+      restate: !!again?.said,
+      onLive: begin,
+      onTurn: (has) => {
+        for (const said of lives.get(keyOf(id, chatMode))?.run.reply.waiting ?? [])
+          if (has(interjected(said.label))) tell(deps, { id, mode: chatMode, type: 'activity', activity: { ...said, status: 'succeeded', finishedAt: Date.now() } })
+      },
       onText: (delta) => tell(deps, { id, mode: chatMode, type: 'text', delta }),
       onRetract: () => tell(deps, { id, mode: chatMode, type: 'retract' }),
       onStep: (doing) => tell(deps, { id, mode: chatMode, type: 'step', doing }),
@@ -452,6 +500,8 @@ async function execute(id: string, req: ChatRequest, deps: ChatDeps, controller:
     const handed = lives.get(keyOf(id, chatMode))?.run.reply.handed // 窗口关着时答完的，靠它补上
     const rest: ChatResult = handed ? { ...said, handed } : said
     if (!checkpoint) {
+      await saving
+      if (rest.stopped === '已停止' && pausing.has(keyOf(id, chatMode))) return await cutShort(turn!, rest)
       await saveTurn(id, chatMode, rest.stopped === '已停止' ? null : { ...turn!, state: 'done', result: rest })
       return rest
     }
@@ -462,6 +512,8 @@ async function execute(id: string, req: ChatRequest, deps: ChatDeps, controller:
     showWork(id, deps, null)
     return out
   } catch (e) {
+    await saving
+    if (turn && controller.signal.aborted && pausing.has(keyOf(id, chatMode))) return await cutShort(turn, { reply: '', stopped: '已停止' })
     if (turn) await saveTurn(id, chatMode, controller.signal.aborted ? null : { ...turn, state: 'done', result: { reply: '', stopped: reasonOf(e) } }).catch(() => {})
     if (controller.signal.aborted) return checkpoint?.view ? await pause({ reply: '', stopped: '已停止' }, 'you') : { reply: '', stopped: '已停止' }
     log.warn('对话出错')
@@ -501,7 +553,7 @@ export async function resumeWork(id: string, req: ChatRequest, keep: boolean | s
   if (saved.req.file !== req.file) throw new Error('这是在另一份稿子上做的，请打开那一份再继续')
   const same = saved.req.text === req.text
   const next: Checkpoint = { ...saved, version: await versionOf(id, req.file), req: { ...saved.req, text: req.text, translated: req.translated }, ask: req.message }
-  const said = parseCommand(req.message) ? '' : req.message.trim()
+  const said = [saved.said, parseCommand(req.message) ? '' : req.message.trim()].filter(Boolean).join('\n')
   return send(id, next.req, deps, 'edit', next, { draft: !!keep && same, text: typeof keep === 'string' ? keep : undefined, said })
 }
 
@@ -511,7 +563,10 @@ export async function resumeTurn(id: string, req: ChatRequest, deps: ChatDeps, m
   const saved = await readTurn(id, mode)
   if (!saved || saved.state === 'done') throw new Error('没有可以继续的回答')
   if (saved.req.file !== req.file) throw new Error('这是在另一份稿子上问的，请打开那一份再继续')
-  return send(id, { ...saved.req, text: req.text, translated: req.translated }, deps, mode, undefined, { draft: saved.req.text === req.text, said: '' })
+  // 带着话接着答的，一起告诉它
+  const said = [saved.said, req.message.trim() === '继续' ? '' : req.message.trim()].filter(Boolean).join('\n')
+  if (saved.begun === false) return send(id, { ...saved.req, text: req.text, translated: req.translated, message: saved.req.message + (said && `\n\n${said}`) }, deps, mode, undefined, { draft: false, said, fresh: true })
+  return send(id, { ...saved.req, text: req.text, translated: req.translated }, deps, mode, undefined, { draft: saved.req.text === req.text, said })
 }
 
 /** 不做了：停下，进度和半成品一并丢掉。 */
@@ -569,6 +624,28 @@ export async function acknowledge(id: string, mode: ChatMode = 'edit') {
   if (saved?.state === 'done') await rm(await checkpointFile(id), { force: true })
   // 停着的还要留着进度，只是那条回复已经在对话里了，不再补一遍
   else if (saved?.state === 'stopped' && saved.result) await atomicWrite(await checkpointFile(id), JSON.stringify({ ...saved, result: undefined }))
+}
+
+export async function pause(id: string, mode: ChatMode = 'edit') {
+  pausing.add(keyOf(id, mode))
+  try { await cancel(id, mode) } finally { pausing.delete(keyOf(id, mode)) }
+}
+
+const interjected = (text: string) => `\n\n用户插话：${text}`
+
+/** 做着的时候插一句。插不进去（刚好答完了）返回 false，由界面当成下一句发 */
+export async function interject(id: string, text: string, deps: Pick<ChatDeps, 'emit'>, mode: ChatMode = 'edit'): Promise<boolean> {
+  const key = keyOf(id, mode)
+  const steer = steers.get(key)
+  if (!running.has(key) || controllers.get(key)?.signal.aborted || !text.trim()) return false
+  const said: ChatActivity = { key: 'said-' + randomUUID(), tool: SAID, label: text.trim(), status: 'running', startedAt: Date.now() }
+  tell(deps, { id, mode, type: 'activity', activity: said }) // 模型看到时 onTurn 再说一声
+  if (!steer) early.set(key, [...(early.get(key) ?? []), said.label])
+  else try { await steer(interjected(said.label)) } catch {
+    tell(deps, { id, mode, type: 'activity', activity: { ...said, status: 'failed' } })
+    return false
+  }
+  return true
 }
 
 export async function cancel(id: string, mode: ChatMode = 'edit') {

@@ -27,7 +27,7 @@ const CUSTOM = 'yi.extension-entry'
 const READS = new Set(['read', 'view_page', 'zoom_page', 'view_original', 'view_render', 'compare_page', 'find_page', 'find_figure', 'find_breaks', 'list_images', 'view_image', 'read_marks', 'read_notes', 'read_widget', 'web_search', 'fetch_content', 'get_search_content', 'check', 'get_goal'])
 
 export type RunEvent =
-  | { type: 'turn_start' }
+  | { type: 'turn_start'; /** 这次请求里有没有这句话 */ has?(text: string): boolean }
   | { type: 'delta'; event: AssistantMessageEvent }
   | { type: 'turn_end'; failed: boolean }
   /** 接口出错，等 wait 毫秒后从断的地方接着要 */
@@ -49,6 +49,8 @@ export interface DurableInput {
   prompt: string
   /** 接着上次断的地方做，是要先告诉它的话，可以是空的。上次还没来得及开始，就从 prompt 做起 */
   resume?: string
+  /** 接着做时带着用户的新话：没答完的那一次作废，连话一起重新要，免得它先照旧答一遍 */
+  restate?: boolean
   signal: AbortSignal
   /** 停下时留着没做完的，之后能原样接上；不给就是真的停掉 */
   keep?: boolean
@@ -198,7 +200,7 @@ export async function runDurable(input: DurableInput): Promise<DurableResult> {
     if (!getCurrentSystemPrompt(transcript.messages).includes(input.system)) return source
     const out = createAssistantMessageEventStream()
     result.turns++
-    input.onEvent?.({ type: 'turn_start' })
+    input.onEvent?.({ type: 'turn_start', has: (text) => transcript.messages.some((m) => m.role === 'user' && (typeof m.content === 'string' ? m.content : m.content.map((c) => (c.type === 'text' ? c.text : '')).join('')).includes(text)) })
     void host.emit('turn_start', {}).then(async () => {
       for await (const event of source) {
         if (event.type === 'text_delta' || event.type === 'toolcall_delta') input.onEvent?.({ type: 'delta', event })
@@ -270,12 +272,24 @@ export async function runDurable(input: DurableInput): Promise<DurableResult> {
       if (pending) await root.abort(context) // 上次没答完又问了别的：那条不要了
       signal.throwIfAborted()
       await say(input.prompt + (resume ?? ''))
-    } else if (pending) {
+    } else if (pending && !input.restate) {
       if (resume) await say(resume, true)
       harness.resume()
+    } else if (pending) {
+      await root.abort(context)
+      signal.throwIfAborted()
+      await say(AGAIN + resume)
     } else if (!resume && (await live())?.runFailure) await root.submit({ type: 'continue' }, context)
     else await say(AGAIN + resume)
-    input.onLive?.(async (text) => { await root.submit({ type: 'input', content: text, whenBusy: 'steer', whenIdle: 'reject' }, context) })
+    // 正等着重连时插话：不等了，带着这句话马上再要
+    let waiting: AbortController | undefined
+    let nudge: Promise<unknown> | undefined
+    input.onLive?.(async (text) => {
+      if (!waiting) return void await root.submit({ type: 'input', content: text, whenBusy: 'steer', whenIdle: 'reject' }, context)
+      const told = nudge = say(text, true)
+      await told
+      waiting?.abort()
+    })
     await idle()
 
     let failure = (await live())?.runFailure
@@ -300,8 +314,12 @@ export async function runDurable(input: DurableInput): Promise<DurableResult> {
       const reason = reasonOf(failure.detail ?? '')
       log.warn(`模型接口出错：${reason.slice(0, 120)}，${wait}ms 后接着要（第 ${tries}/${waits.length} 次）`)
       input.onEvent?.({ type: 'retry', attempt: tries, max: waits.length, wait, reason })
-      await sleep(wait, undefined, { signal }).catch(() => signal.throwIfAborted())
-      await root.submit({ type: 'continue' }, context)
+      waiting = new AbortController()
+      await sleep(wait, undefined, { signal: AbortSignal.any([signal, waiting.signal]) }).catch(() => signal.throwIfAborted())
+      const told = nudge
+      waiting = nudge = undefined
+      if (told) await told
+      else await root.submit({ type: 'continue' }, context)
       await idle()
       failure = (await live())?.runFailure
     }

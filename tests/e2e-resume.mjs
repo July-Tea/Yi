@@ -70,7 +70,7 @@ try {
   await bar.getByRole('button', { name: '继续目标' }).click()
   await until(() => asked.length === before + 1, '按了继续接着做')
   await panel().locator('[data-work-bar]').getByText('进行中').waitFor()
-  await bar.getByRole('button', { name: '暂停目标' }).waitFor()
+  await panel().getByRole('button', { name: '暂停', exact: true }).waitFor()
   const sent = asked[before]
   const wanted = sent.flatMap((m) => (m.tool_calls ?? []).map((c) => c.id))
   assert.ok(wanted.length > 0, '之前做过的还记得')
@@ -78,7 +78,7 @@ try {
   assert.equal(sent.at(-1).role, 'tool', '从断的那一步接着要，不重新交代一遍')
   release()
   await until(() => asked.length === before + 2, '改完第二处')
-  await bar.getByRole('button', { name: '暂停目标' }).click()
+  await panel().getByRole('button', { name: '暂停', exact: true }).click()
   await bar.getByText('已暂停').waitFor()
   const draft = readFileSync(join(folder, '.chat', 'workflow.md'), 'utf8')
   assert.ok(draft.includes('The first') && draft.includes('The second'), '断开前后的改动都在')

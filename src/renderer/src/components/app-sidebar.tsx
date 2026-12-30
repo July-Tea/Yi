@@ -1,5 +1,5 @@
 import { createContext, useContext, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent } from 'react'
-import type { DocStatus } from '@shared/status'
+import type { DocStatus, Finished } from '@shared/status'
 import { useDocStatus, useUrgent } from '@/lib/doc-status'
 import { createPortal } from 'react-dom'
 import { AnimatePresence, motion } from 'motion/react'
@@ -262,8 +262,8 @@ function DocNode({ doc }: { doc: DocRecord }) {
             <div className="truncate"><Title text={doc.title} /></div>
             <div className="text-muted-foreground text-xs">
               {doc.stage === 'failed' && !status ? <span className="text-destructive line-clamp-2 break-words">{doc.error ?? '转换失败'}</span>
-                : status ? <span title={status.more && [status.text, ...status.more].join('、')}><span className={TONE[status.kind]}>{status.text}</span>{status.more && <span className="ml-1.5">+{status.more.length}</span>}</span>
-                : fresh ? <span className="text-signal">{fresh}</span>
+                : status ? <span title={status.more && [status.text, ...status.more].join('、')}><span className={TONE[status.kind]}>{status.text}</span>{status.more && <span className="ml-1.5">+{status.more.length}</span>}{fresh && <span className={cn('ml-2', freshTone(fresh))}>{fresh.text}</span>}</span>
+                : fresh ? <span className={freshTone(fresh)}>{fresh.text}</span>
                 : cardLine(doc) ?? new Date(doc.updated).toLocaleDateString('zh-CN')}{doc.duplicateOf && doc.stage === 'ready' && <span className="text-signal ml-1.5">疑似重复</span>}
             </div>
           </div>
@@ -279,14 +279,15 @@ function DocNode({ doc }: { doc: DocRecord }) {
 }
 
 const TONE = { need: 'text-amber-700 dark:text-amber-400', bad: 'text-destructive', run: '', wait: '', idle: '' }
+const freshTone = (fresh: Finished) => (fresh.bad ? 'text-destructive' : 'text-signal')
 
-function StatusIcon({ doc, status, fresh }: { doc: DocRecord; status?: DocStatus; fresh?: string }) {
+function StatusIcon({ doc, status, fresh }: { doc: DocRecord; status?: DocStatus; fresh?: Finished }) {
   if (status?.kind === 'need') return <Hand className={TONE.need} />
   if (status?.kind === 'bad' || (!status && doc.stage === 'failed')) return <AlertCircle className="text-destructive" />
   if (status?.kind === 'run') return <Loader2 className="animate-spin" />
   if (status?.kind === 'wait') return <Clock className="text-muted-foreground" />
   if (status?.kind === 'idle' && status.text !== '未开始') return <Pause className="text-muted-foreground" />
-  return fresh ? <span className="flex size-4 shrink-0 items-center justify-center"><span className="bg-signal size-2 rounded-full" /></span> : <FileText />
+  return fresh ? <span className="flex size-4 shrink-0 items-center justify-center"><span data-fresh={fresh.bad ? 'bad' : 'new'} className={cn('size-2 rounded-full', fresh.bad ? 'bg-destructive' : 'bg-signal')} /></span> : <FileText />
 }
 
 /** 收起来的文件夹：里面有要紧的事，点一个点 */

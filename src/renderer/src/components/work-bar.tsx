@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { Check, ChevronRight, Circle, CircleAlert, CircleDot, ListTodo, Minus, Pause, Play, Target, X } from 'lucide-react'
+import { Check, ChevronRight, Circle, CircleAlert, CircleDot, ListTodo, Minus, Play, Target, X } from 'lucide-react'
 import { currentStep, doneCount, workStatus, type WorkStep, type WorkView } from '@shared/work'
 import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
@@ -7,8 +7,8 @@ import { cn } from '@/lib/utils'
 const ICONS: Record<WorkStep['status'], typeof Check> = { done: Check, active: CircleDot, blocked: CircleAlert, pending: Circle, skipped: Minus }
 const SAID: Record<WorkStep['status'], string> = { done: '已完成', active: '进行中', blocked: '卡住了', pending: '还没做', skipped: '跳过' }
 
-/** 输入框上方：正在做的目标或任务，做到哪一步，能暂停、继续、结束。做法参考 Rika 的 ExtensionBar。 */
-export function WorkBar({ view, onPause, onResume, onEnd }: { view: WorkView; onPause(): void; onResume(): void; onEnd(): void }) {
+/** 输入框上方：正在做的目标或任务，做到哪一步，能继续、结束；暂停在输入框旁边。做法参考 Rika 的 ExtensionBar。 */
+export function WorkBar({ view, onResume, onEnd }: { view: WorkView; onResume(): void; onEnd(): void }) {
   const [open, setOpen] = useState(false)
   const [now, setNow] = useState(Date.now)
   const running = view.state === 'running'
@@ -33,9 +33,7 @@ export function WorkBar({ view, onPause, onResume, onEnd }: { view: WorkView; on
           {elapsed && <span className="text-muted-foreground">{elapsed}</span>}
         </span>
         <span className="flex shrink-0">
-          {running
-            ? <Button size="icon-xs" variant="ghost" aria-label={'暂停' + what} onClick={onPause}><Pause /></Button>
-            : <Button size="icon-xs" variant="ghost" aria-label={'继续' + what} onClick={onResume}><Play /></Button>}
+          {!running && <Button size="icon-xs" variant="ghost" aria-label={'继续' + what} onClick={onResume}><Play /></Button>}
           <Button size="icon-xs" variant="ghost" className="text-muted-foreground" aria-label={'结束' + what} onClick={onEnd}><X /></Button>
         </span>
       </div>

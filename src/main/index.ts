@@ -20,7 +20,7 @@ import { searchLibrary, warmSearch } from './search'
 import type { LibraryQuery } from '@shared/library-search'
 import { defaultName, exportAll, exportText, exportTo, exportNote, noteName } from './export'
 import { absolutePaths } from '@shared/export'
-import { atomicWrite, createFolder, docPath, importMarkdownFile, libraryDir, listDocs, moveDoc, moveFolder, removeFolder, renameDoc, renameFolder, trashDoc } from './library'
+import { atomicWrite, createFolder, docPath, importMarkdownFile, libraryDir, listDocs, moveDoc, moveFolder, removeFolder, renameDoc, renameFolder, trashDoc, readMeta } from './library'
 import { claudeStatus } from './claude/cli'
 import { codexStatus } from './codex/server'
 import { onUsage } from './quota'
@@ -149,11 +149,12 @@ function createWindow() {
 
 /** 点了通知：把窗口叫出来，打开那一篇 */
 function openFromNotice(id: string) {
-  if (!mainWindow) { lastPage = { id }; createWindow(); return }
+  if (!mainWindow) { lastPage = { id }; createWindow(); app.focus({ steal: true }); return }
   if (mainWindow.isMinimized()) mainWindow.restore()
   mainWindow.show()
   app.focus({ steal: true })
-  mainWindow.webContents.send('app:open-doc', id)
+  // 通知留在通知中心里，点的时候那篇可能已经删了
+  void readMeta(id).then((meta) => { if (meta) mainWindow?.webContents.send('app:open-doc', id) })
 }
 
 // 对话 Agent 依赖很重，第一次对话时才加载
@@ -177,7 +178,7 @@ const loadScribe = async () => {
 }
 const emitScribe = (event: ScribeEvent) => {
   BrowserWindow.getAllWindows().forEach((w) => w.webContents.send('scribe:event', event))
-  if (event.type === 'view') touch(event.id, event.view.state === 'done' ? '转录完成' : undefined)
+  if (event.type === 'view') touch(event.id, event.view.state === 'done' ? { text: '转录完成' } : undefined)
 }
 const withScribing = (list: LibraryState): LibraryState => (scribe
   ? { ...list, docs: list.docs.map((d) => (d.stage === 'scribe' ? { ...d, scribing: scribe!.stateOf(d.id) } : d)) }
@@ -188,7 +189,7 @@ const chatDeps = {
   emit: (event: ChatEvent) => {
     BrowserWindow.getAllWindows().forEach((w) => w.webContents.send('chat:event', event))
     // 正文是一个字一个字来的，不影响状态
-    if (event.type === 'end') touch(event.id, event.mode === 'ask' ? '回答好了' : '改好了')
+    if (event.type === 'end') touch(event.id, event.how === 'stopped' ? undefined : event.how === 'failed' ? { text: '没做完，出错了', bad: true } : { text: event.mode === 'ask' ? '回答好了' : '改好了' })
     else if (event.type === 'step' || event.type === 'ask' || event.type === 'work') touch(event.id)
   },
   emitMark: (event: MarkEvent) => BrowserWindow.getAllWindows().forEach((w) => w.webContents.send('marks:event', event))
@@ -197,8 +198,8 @@ const chatDeps = {
 const emitTranslate = (event: TranslateEvent) => {
   BrowserWindow.getAllWindows().forEach((w) => w.webContents.send('translate:event', event))
   const ended = event.type === 'end' && !event.cancelled
-  if (ended) translated(event.id, event.failed ?? 0)
-  touch(event.id, ended && !event.failed ? '翻译完成' : undefined)
+  if (ended) void translated(event.id, event.file, event.failed).finally(() => touch(event.id, event.failed ? undefined : { text: '翻译完成' }))
+  else touch(event.id)
 }
 
 /** 所有 IPC 统一经此注册：记录调用、耗时与错误。 */
@@ -236,9 +237,7 @@ function registerIpc() {
   handle('translate:startMany', (_e, items: { id: string; file: string }[]) => { translator.enqueue(items, emitTranslate); items.forEach((i) => touch(i.id)) })
   handle('translate:cancelMany', (_e, items: { id: string; file: string }[]) => translator.cancelMany(items, emitTranslate))
   handle('translate:cancel', (_e, id: string, file: string) => translator.cancel(id, file, emitTranslate))
-  handle('translate:saveRow', (_e, id: string, file: string, i: number, text: string) =>
-    translator.saveRow(id, file, i, text)
-  )
+  handle('translate:saveRow', async (_e, id: string, file: string, i: number, text: string) => { await translator.saveRow(id, file, i, text); await translated(id, file); touch(id) })
   ipcMain.on('app:page', (e, page: LastPage | null) => { if (e.sender === mainWindow?.webContents) lastPage = page })
   ipcMain.on('app:hold', (e, on: boolean) => { if (e.sender === mainWindow?.webContents) held = on })
   ipcMain.on('app:leave', (e) => {
@@ -264,10 +263,12 @@ function registerIpc() {
   handle('chat:again', async (_e, id: string, req: ChatRequest, mode?: ChatMode) => (await loadChat()).resumeTurn(id, req, chatDeps, mode))
   handle('chat:answer', (_e, id: string, allow: boolean) => chat?.answer(id, allow === true))
   handle('chat:cancel', (_e, id: string, mode?: ChatMode) => chat?.cancel(id, mode))
+  handle('chat:pause', async (_e, id: string, mode?: ChatMode) => (await loadChat()).pause(id, mode))
+  handle('chat:tell', (_e, id: string, text: string, mode?: ChatMode) => chat?.interject(id, text, chatDeps, mode) ?? false)
   handle('chat:work', async (_e, id: string) => { await chatRecovery; return (await loadChat()).work(id) })
   handle('chat:resume', async (_e, id: string, req: ChatRequest, keep: boolean | string) => (await loadChat()).resumeWork(id, req, keep, chatDeps))
   handle('chat:endWork', async (_e, id: string) => (await loadChat()).endWork(id, chatDeps))
-  handle('chat:reset', async (_e, id: string, mode?: ChatMode) => (await loadChat()).reset(id, mode))
+  handle('chat:reset', async (_e, id: string, mode?: ChatMode) => { await (await loadChat()).reset(id, mode); touch(id) })
   handle('chat:dropCaptures', async (_e, id: string, files: string[]) => (await loadChat()).dropCaptures(id, files))
   handle('chat:history', async (_e, id: string, mode?: ChatMode) => (await loadChat()).history(id, mode))
   handle('chat:save', async (_e, id: string, messages: StoredChatMessage[], mode?: ChatMode) => (await loadChat()).saveHistory(id, messages, mode))

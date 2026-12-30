@@ -114,7 +114,7 @@ try {
 
   // ── 写到一半停下：留着写好的，能接着写 ──
   script = [call('write_notes', { text: '停之前写的。' }), { wait: 8000, content: '' }]
-  await say('再补'); await line.getByText('已写 1 处').waitFor(); await panel.getByRole('button', { name: '停止' }).click(); await panel.getByText('已停止').waitFor()
+  await say('再补'); await line.getByText('已写 1 处').waitFor(); await panel.getByRole('button', { name: '暂停' }).click(); await panel.getByText('已暂停').waitFor()
   script = [{ content: '接上了。' }]
   await panel.getByRole('button', { name: '接着写' }).click(); await panel.getByText('接上了。').waitFor(); await idle()
   assert(JSON.stringify(seen.at(-1).messages).includes('停之前写的。'), '接着写时知道写到哪了')

@@ -14,7 +14,7 @@ export function Quoted({ text }: { text: string }) {
 /** 上沿的一行 */
 export const Notice = ({ children }: { children: ReactNode }) => <div className="flex min-h-9 items-center gap-1 border-b py-1 pr-1.5 pl-3 text-xs">{children}</div>
 
-export function AskBox({ input, value, onValue, onSend, sendable, sendLabel = '发送', onStop, quote, onUnquote, menu, fill = false, onKey, children, ...field }: {
+export function AskBox({ input, value, onValue, onSend, sendable, sendLabel = '发送', onStop, action, quote, onUnquote, menu, fill = false, onKey, children, ...field }: {
   input: RefObject<HTMLTextAreaElement | null>
   value: string
   onValue(value: string): void
@@ -23,6 +23,8 @@ export function AskBox({ input, value, onValue, onSend, sendable, sendLabel = '�
   sendLabel?: string
   /** 正在答、能停下时才给：发送键换成停止 */
   onStop?(): void
+  /** 发送键这会儿是别的用处：暂停、继续 */
+  action?: { label: string; icon: ReactNode; disabled?: boolean; onClick(): void }
   quote?: string
   onUnquote?(): void
   /** 框上面弹出来的命令菜单 */
@@ -57,7 +59,9 @@ export function AskBox({ input, value, onValue, onSend, sendable, sendLabel = '�
               className="placeholder:text-muted-foreground field-sizing-content max-h-36 min-h-8 py-1.5 pr-1 pl-2 text-sm leading-5"
               {...field}
             />
-            {onStop
+            {action
+              ? <Button key={action.label} type="button" size="icon-sm" className="m-0.5 size-7 rounded-full" aria-label={action.label} title={action.label} disabled={action.disabled} onClick={action.onClick}>{action.icon}</Button>
+              : onStop
               ? <Button key="stop" type="button" size="icon-sm" className="m-0.5 size-7 rounded-full" aria-label="停止" onClick={onStop}><Square className="size-3 fill-current" /></Button>
               : <Button key="send" type="submit" size="icon-sm" className="m-0.5 size-7 rounded-full" aria-label={sendLabel} disabled={!sendable}><ArrowUp className="size-4" /></Button>}
           </div>

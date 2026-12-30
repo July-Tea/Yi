@@ -1,8 +1,11 @@
+import { SAID } from './scribe'
 import type { ChatActivity, ChatEvent, ChatReplyPart, Capture, Handed, ImageEdit, SandboxAsk, Preference, Wrote } from './types'
 
 /** 一条正在处理的回复里，随事件一点点长出来的部分。主进程和界面用同一套规则往里加 */
 export interface LiveReply {
   parts?: ChatReplyPart[]
+  /** 插了话、模型还没看到的 */
+  waiting?: ChatActivity[]
   remembered?: { preference: Preference; removed?: boolean }[]
   images?: { edit: ImageEdit; restored?: boolean }[]
   captures?: Capture[]
@@ -31,9 +34,16 @@ function recordActivity(parts: ChatReplyPart[], activity: ChatActivity): ChatRep
   return [...parts, { type: 'activity', steps: [activity] }]
 }
 
+/** 插的话先等着，模型看到的那一刻才排进过程；没插进去的撤掉 */
+function hear<T extends LiveReply>(m: T, said: ChatActivity): T {
+  const others = (m.waiting ?? []).filter((s) => s.key !== said.key)
+  if (said.status === 'running') return { ...m, waiting: [...others, said] }
+  return { ...m, waiting: others, parts: said.status === 'succeeded' ? recordActivity(m.parts ?? [], { ...said, status: 'running' }).map((p) => (p.type === 'activity' ? { ...p, steps: p.steps.map((s) => (s.key === said.key ? said : s)) } : p)) : m.parts }
+}
+
 export function grow<T extends LiveReply>(m: T, e: ChatEvent): T {
   switch (e.type) {
-    case 'activity': return { ...m, parts: recordActivity(m.parts ?? [], e.activity) }
+    case 'activity': return e.activity.tool === SAID ? hear(m, e.activity) : { ...m, parts: recordActivity(m.parts ?? [], e.activity) }
     case 'text': return { ...m, parts: appendReply(m.parts ?? [], e.delta) }
     case 'retract': return m.parts?.at(-1)?.type === 'text' ? { ...m, parts: m.parts.slice(0, -1) } : m
     case 'image': return { ...m, images: [...(m.images ?? []), { edit: e.edit }] }

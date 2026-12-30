@@ -332,7 +332,7 @@ export type ChatEvent = { id: string; mode: ChatMode } & (
   /** 窗口重新打开：正在处理的这一轮到目前为止的全部过程，之后的事件接着往上加 */
   | { type: 'live'; run: LiveRun }
   /** 这一条处理完了，前面的事件都已发出 */
-  | { type: 'end' }
+  | { type: 'end'; /** 停下是用户自己按的，failed 是没做成 */ how: 'done' | 'stopped' | 'failed' }
   | { type: 'remembered'; preference: Preference }
   /** 提问时沙箱要联网或提权，等用户点头；null 是问完了 */
   | { type: 'ask'; ask: SandboxAsk | null }
@@ -404,6 +404,10 @@ export interface YiApi {
     /** 上次没答完就退出了，从断的地方接着答 */
     again(id: string, request: ChatRequest, mode?: ChatMode): Promise<ChatResult>
     cancel(id: string, mode?: ChatMode): Promise<void>
+    /** 停下但留着进度，之后能接着做 */
+    pause(id: string, mode?: ChatMode): Promise<void>
+    /** 做着的时候插一句；插不进去返回 false */
+    tell(id: string, text: string, mode?: ChatMode): Promise<boolean>
     /** 停着的或正在做的目标、任务 */
     work(id: string): Promise<WorkView | null>
     /** 接着做。message 是用户补充的话，可以是空的；keep 表示上次做到一半的改动还要 */

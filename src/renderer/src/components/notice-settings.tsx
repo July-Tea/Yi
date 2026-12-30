@@ -5,8 +5,8 @@ import { Switch } from '@/components/ui/switch'
 import { cn } from '@/lib/utils'
 
 const KINDS = [
-  { key: 'notifyAsk', label: '需要我授权时', Icon: Hand },
-  { key: 'notifyDone', label: '转录、翻译完成时', Icon: CircleCheck },
+  { key: 'notifyAsk', label: '需要我处理时', Icon: Hand },
+  { key: 'notifyDone', label: '转录、翻译和长任务完成时', Icon: CircleCheck },
   { key: 'notifyTrouble', label: '出错或卡住时', Icon: TriangleAlert }
 ] as const
 type Key = (typeof KINDS)[number]['key'] | 'notifySound'

@@ -10,6 +10,7 @@ const live = { now: 0, peak: 0, calls: 0, delay: 20, failFor: '' as string }
 vi.mock('../src/main/doclog', () => ({ docLogger: () => ({ debug() {}, info() {}, warn() {}, error() {} }) }))
 vi.mock('../src/main/settings', () => ({ getSettings: async () => ({ apiKey: 'k', baseUrl: 'http://x', model: 'm', targetLanguage: '简体中文' }) }))
 vi.mock('../src/main/library', () => ({
+  readMeta: async () => ({ stage: 'ready' }),
   docPath: async (id: string, file?: string) => (file ? join(root, id, file) : join(root, id)),
   atomicWrite: async (path: string, text: string) => { const { writeFile } = await import('node:fs/promises'); await writeFile(path, text) }
 }))
@@ -31,6 +32,9 @@ vi.mock('openai', () => ({
     }
   }
 }))
+
+const told = vi.hoisted(() => [] as string[])
+vi.mock('../src/main/notify', () => ({ notify: (_kind: string, _id: string | undefined, body: string) => void told.push(body) }))
 
 const translator = await import('../src/main/translator')
 
@@ -115,5 +119,36 @@ describe('批量翻译队列', () => {
     expect(end('doc1').failed).toBe(1)
     expect(end('empty')).toBeTruthy()
     expect(translator.isTranslating('empty')).toBe(false)
+  })
+
+  it('一批里最后一篇取消了，前面译完的照样通知，不留到下一批', async () => {
+    await new Promise((r) => setTimeout(r, 700)) // 前面几条用例的那一批先结掉
+    const [a, b] = await makeDocs(2, 1)
+    await writeFile(join(root, b, 'a.md'), paragraphs(30))
+    told.length = 0
+    const events: TranslateEvent[] = []
+    translator.enqueue([a, b].map((id) => ({ id, file: 'a.md' })), (e) => events.push(e))
+    await settle(events, 1)
+    translator.cancel(b, 'a.md')
+    await settle(events, 2)
+    await new Promise((r) => setTimeout(r, 700))
+    expect(told).toEqual(['翻译完成'])
+  })
+  it('只补译其中一段，别的没译成的还算着；手动补上的不算', async () => {
+    const [id] = await makeDocs(1, 3)
+    const status = await import('../src/main/status')
+    live.failFor = 'Paragraph'
+    const events: TranslateEvent[] = []
+    await translator.start(id, 'a.md', (e) => events.push(e))
+    await settle(events, 1)
+    await status.translated(id, 'a.md', 3)
+    live.failFor = ''
+    await translator.start(id, 'a.md', (e) => events.push(e), [0])
+    await settle(events, 2)
+    await status.translated(id, 'a.md', 0)
+    expect((await status.statusOf(id))?.text).toBe('2 段没译成')
+    await translator.saveRow(id, 'a.md', 1, '手动')
+    await status.translated(id, 'a.md')
+    expect((await status.statusOf(id))?.text).toBe('1 段没译成')
   })
 })

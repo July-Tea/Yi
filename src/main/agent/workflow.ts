@@ -59,6 +59,7 @@ interface WorkflowInput {
   signal: AbortSignal
   verify?: () => Promise<string | undefined>
   onEvent?: (event: RunEvent) => void
+  onLive?: (steer: (text: string) => Promise<void>) => void
   /** 接着做的时候要先告诉它的话：暂停期间说过什么、稿子变没变 */
   resume?: string
   onSteps?: (steps: WorkStep[]) => void
@@ -168,6 +169,7 @@ export async function runWorkflow(input: WorkflowInput): Promise<RunResult & { r
     stopped: () => !!result.stopped,
     onExtensionError: (error) => { const reason = extensionFailure(error); if (reason) stop(reason) },
     onEvent: input.onEvent,
+    onLive: input.onLive,
     ready: async (branch, append) => {
       tasks ||= branch.some((entry) => entry.customType === 'yi-tasks-enabled')
       if (branch.findLast((entry) => entry.customType === 'pi-goal')?.data?.goal?.status !== 'complete') return true

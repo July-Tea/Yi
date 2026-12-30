@@ -2,6 +2,7 @@
  * 对话 Agent 的核心：提示词与「一轮对话」的运行。不依赖 Electron，能在 Node 里直接测。
  * 它只改工作副本 doc.md；改动由用户在界面上看过之后再采纳，所以没有「丢正文」的护栏，用户自己就是护栏。
  */
+import { SAID } from '@shared/scribe'
 import { describeNote, noteEditOf, type NoteDraft } from '@shared/notes'
 import { copyFile, mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
@@ -135,8 +136,16 @@ export interface TurnInput {
   preserveDraft?: boolean
   /** 目标和任务有自己的跑法；不给就是普通的一问一答 */
   run?: (prompt: string, onEvent: (event: RunEvent) => void) => Promise<{ reply: string; stopped?: string }>
+  /** 停下时问一声：是暂停（留着进度接着做）还是真的停掉 */
+  keep?: () => boolean
+  /** 接着答时带着用户的新话 */
+  restate?: boolean
+  /** 开始跑了：之后可以插话 */
+  onLive?: (steer: (text: string) => Promise<void>) => void
   /** 上次没答完，从断的地方接着答；是要先告诉它的话，可以是空的 */
   again?: string
+  /** 又向模型要了一次；has 看这次请求里有没有某句话 */
+  onTurn?(has: (text: string) => boolean): void
   onText?(delta: string): void
   /** 刚说的半截作废，会重新说 */
   onRetract?(): void
@@ -190,6 +199,7 @@ export async function runTurn(chat: ChatAgent, input: TurnInput): Promise<ChatRe
       finish('retry:' + retries, 'succeeded')
       spoke = false
       turns++
+      if (event.has) input.onTurn?.(event.has)
       input.onStep?.(describeStep())
       start('turn:' + turns, '思考与生成回复')
     }
@@ -240,7 +250,8 @@ export async function runTurn(chat: ChatAgent, input: TurnInput): Promise<ChatRe
     const news = req.news ? `（之前交给「修改」的事：\n${req.news}）\n\n` : ''
     const prompt = `${input.note ?? ''}${view}${handed}${news}${page}${quote}${req.message.trim()}`
     ;({ reply, stopped } = await (input.run?.(prompt, onEvent) ?? runDurable({
-      conf: chat.conf, store: chatStore(dir), system: chat.system, tools, signal, onEvent, prompt,
+      conf: chat.conf, store: chatStore(dir), system: chat.system, tools, signal, onEvent, prompt, onLive: input.onLive, restate: input.restate,
+      get keep() { return input.keep?.() },
       resume: input.again === undefined ? undefined : (before === !!req.translated ? '' : view) + input.again
     })))
     signal.throwIfAborted()
@@ -257,8 +268,10 @@ export async function runTurn(chat: ChatAgent, input: TurnInput): Promise<ChatRe
 /** 把界面上的对话记录交给 Agent 当背景：以前的对话没有存进它自己的库，或要在另一份对话里接着做。 */
 export function resumeNote(messages: StoredChatMessage[]): string {
   const lines = messages
-    .filter((m) => m.text.trim())
-    .map((m) => `${m.role === 'user' ? '用户' : '助手'}：${m.text.trim()}${m.quote ? `（用户当时选中的内容：${m.quote}）` : ''}`)
+    .flatMap((m) => [
+      ...(m.parts ?? []).flatMap((p) => (p.type === 'activity' ? p.steps.filter((s) => s.tool === SAID).map((s) => `用户（中途插话）：${s.label}`) : [])),
+      ...(m.text.trim() ? [`${m.role === 'user' ? '用户' : '助手'}：${m.text.trim()}${m.quote ? `（用户当时选中的内容：${m.quote}）` : ''}`] : [])
+    ])
   if (!lines.length) return ''
   return `（以下是你和用户之前的对话记录。你已经不记得细节，只能参考这份记录；稿子的当前内容以 doc.md 为准。）\n${lines.join('\n\n')}\n（对话记录结束）\n\n`
 }

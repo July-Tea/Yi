@@ -128,7 +128,7 @@ try {
     const top = await box.evaluate((e) => e.scrollTop); await wait(400)
     const later = await box.evaluate((e) => e.scrollTop); assert(Math.abs(later - top) < 2, `往上翻了就不动：${top} → ${later}`); await shot('away')
     await panel.getByRole('button', { name: '回到最新' }).click(); await until('回到最新', async () => (await left()) < 30)
-    await panel.getByRole('button', { name: '停止' }).click(); await panel.getByText('已停止').waitFor()
+    await panel.getByRole('button', { name: '暂停' }).click(); await panel.getByText('已暂停').waitFor()
     script = [{ content: '这次答完了。' }]
     await panel.getByRole('button', { name: '重新回答' }).click(); await panel.getByText('这次答完了').waitFor()
     assert.equal(await panel.getByText('慢慢讲').count(), 1, '换掉没答完的那一条')

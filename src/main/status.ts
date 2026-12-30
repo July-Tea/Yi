@@ -1,6 +1,6 @@
 /** 把转录、提问、修改、任务、翻译合成每篇一条状态，变了就推给界面。 */
 import { readFile } from 'node:fs/promises'
-import type { DocStatus, StatusEvent } from '@shared/status'
+import type { DocStatus, Finished, StatusEvent } from '@shared/status'
 import type { ScribeView } from '@shared/scribe'
 import type { WorkView } from '@shared/work'
 import { docPath, readMeta } from './library'
@@ -15,10 +15,13 @@ interface Sources {
 let sources: Sources | undefined
 export const setStatusSources = (value: Sources) => void (sources = value)
 
-/** 上一轮翻译没译成几段 */
+/** 翻过、还差几段没译成 */
 const untranslated = new Map<string, number>()
-export function translated(id: string, failed: number) {
-  if (failed) untranslated.set(id, failed)
+/** 译完一轮、手动补了一段之后重新数。只补译其中几段时，别的没译成的还算着 */
+export async function translated(id: string, file: string, failed = 0) {
+  if (!failed && !untranslated.has(id)) return
+  const left = Math.max(failed, await translator.missing(id, file).catch(() => 0))
+  if (left) untranslated.set(id, left)
   else untranslated.delete(id)
 }
 
@@ -57,6 +60,11 @@ export async function statusOf(id: string): Promise<DocStatus | null> {
     else add('idle', '任务已暂停')
   }
   if (chat?.ask) add('run', '回答中')
+  for (const [mode, dir, text] of [['ask', '.chat-ask', '回答已暂停'], ['edit', '.chat', '修改已暂停']] as const) {
+    if (chat?.[mode]) continue
+    const turn = await json<{ state: string }>(id, `${dir}/turn.json`)
+    if (turn?.state === 'cut' || turn?.state === 'running') add('idle', text)
+  }
 
   const translating = translator.progressOf(id)
   if (translating === 'queued') add('wait', '排队翻译')
@@ -71,7 +79,7 @@ export async function statusOf(id: string): Promise<DocStatus | null> {
 /** 同一篇的按先后算，免得旧的盖掉新的 */
 const chains = new Map<string, Promise<void>>()
 const sent = new Map<string, string>()
-export function touch(id: string, finished?: string) {
+export function touch(id: string, finished?: Finished) {
   const next = (chains.get(id) ?? Promise.resolve()).then(async () => {
     const status = await statusOf(id)
     const now = JSON.stringify(status)

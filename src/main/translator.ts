@@ -54,6 +54,7 @@ function pump(emit: (e: TranslateEvent) => void) {
       } finally {
         lanes--
         pump(emit)
+        wrapUp()
       }
     })()
   }
@@ -67,6 +68,10 @@ function tally(id: string, failed: number) {
   batch ??= { ids: new Set(), failed: 0 }
   batch.ids.add(id)
   batch.failed += failed
+  wrapUp()
+}
+/** 最后一篇是取消的、没开成的，前面译完的也要说 */
+function wrapUp() {
   // 等排队的下一篇接上，再看是不是真做完了
   setTimeout(() => {
     if (!batch || jobs.size || queue.length) return
@@ -99,6 +104,9 @@ export async function load(id: string, file: string): Promise<PairState> {
   const rows = buildRows(text, record)
   return { rows, language: record?.language ?? settings.targetLanguage, running: jobs.has(key(id, file)) }
 }
+
+/** 还有几段没译文 */
+export const missing = async (id: string, file: string) => (await load(id, file)).rows.filter((r) => !r.verbatim && r.translation == null).length
 
 async function persist(id: string, file: string, rows: PairRow[], language: string, model: string) {
   const files = pairFiles(file)
@@ -294,7 +302,8 @@ export async function start(id: string, file: string, emit: (e: TranslateEvent) 
     dlog.info(`翻译${signal.aborted ? '已停止' : '结束'} ${ms(t0)}ms：完成 ${count('done')} / 失败 ${count('failed')} / 未处理 ${todo.length - count('done') - count('failed')}`)
     emit({ id, file, type: 'end', cancelled: signal.aborted, saveError, failed: count('failed'), reason: todo.find((r) => r.status === 'failed')?.error, left: halted ? todo.length - next : undefined })
     finished.delete(k)
-    if (!signal.aborted) tally(id, count('failed'))
+    if (signal.aborted) wrapUp()
+    else tally(id, count('failed'))
   })()
   finished.set(k, done)
 }

@@ -57,7 +57,7 @@ export function doingOf(steps: ChatActivity[], doing: string): string {
 }
 
 /** 整轮的过程收成一行：做了什么、用了多久；点开按先后看每一步和中间说的话。什么工具都没用的不占地方。 */
-export function RunActivity({ parts, live, doing }: { parts: RunPart[]; live?: boolean; /** 现在在做什么 */ doing: string }) {
+export function RunActivity({ parts, live, doing, stopping }: { parts: RunPart[]; live?: boolean; /** 按了暂停，还没停好 */ stopping?: boolean; /** 现在在做什么 */ doing: string }) {
   const [open, setOpen] = useState(false)
   const [, tick] = useState(0)
   useEffect(() => {
@@ -75,7 +75,7 @@ export function RunActivity({ parts, live, doing }: { parts: RunPart[]; live?: b
   const failed = shown.filter((step) => step.status === 'failed').length
   const start = steps[0]?.startedAt
   const spent = start === undefined ? 0 : (live ? Date.now() : Math.max(...steps.map((step) => step.finishedAt ?? step.startedAt))) - start
-  const label = live ? doingOf(steps, doing)
+  const label = live ? (stopping ? '正在停下' : doingOf(steps, doing))
     : [...did.slice(0, 3), ...(did.length > 3 ? ['还有别的'] : []), ...(failed ? [`${failed} 步没做成`] : [])].join('，') || (shown.length ? '重新连接过' : '想了想')
   const rows = open ? parts.flatMap((p, i): Row[] => ('said' in p ? [{ key: 'said' + i, text: p.said, note: '' }] : rowsOf(p.steps.filter(isShown)))) : []
   return (

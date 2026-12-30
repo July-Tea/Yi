@@ -36,8 +36,8 @@ async function send(kind: Kind, id: string | undefined, body: string, title?: st
 /** 通知发不出去不能耽误正事 */
 const safely = (job: Promise<unknown>) => void job.catch((e) => log.warn(`通知出错：${e instanceof Error ? e.message : e}`))
 
-/** 做完了、出问题了：只在没看着时说 */
-export function notify(kind: 'notifyDone' | 'notifyTrouble', id: string | undefined, body: string, title?: string) {
+/** 做完了、出问题了、停下来等人：只在没看着时说 */
+export function notify(kind: Kind, id: string | undefined, body: string, title?: string) {
   if (host && !host.focused()) safely(send(kind, id, body, title))
 }
 

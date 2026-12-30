@@ -1,6 +1,7 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import { SAID } from '@shared/scribe'
 import { setPending } from '@/lib/doc-status'
-import { ArrowDown, Bookmark, Check, Copy, CornerUpLeft, Image as ImageIcon, Loader2, Target, X } from 'lucide-react'
+import { ArrowDown, Bookmark, Check, Copy, CornerUpLeft, Image as ImageIcon, Loader2, Target, X, Pause, Play } from 'lucide-react'
 import { toast } from 'sonner'
 import type { SandboxAsk, Capture, ChatActivity, ChatEvent, ChatMode, ChatRequest, ChatReplyPart, ChatResult, Handed, ImageEdit, Preference, StoredChatMessage, Wrote } from '@shared/types'
 import { PenMark } from '@/components/pen-mark'
@@ -53,6 +54,8 @@ interface Msg {
   live?: boolean
   activity?: ChatActivity[]
   parts?: ChatReplyPart[]
+  /** 插了话、模型还没看到的 */
+  waiting?: ChatActivity[]
   stopped?: boolean
   paused?: PauseReason
   finished?: WorkDone
@@ -72,7 +75,7 @@ function ErrorNote({ text, onRetry }: { text: string; onRetry?(): void }) {
     </div>
   )
 }
-interface ChatState { msgs: Msg[]; busy: boolean; doing: string; loaded: boolean; work?: WorkView }
+interface ChatState { msgs: Msg[]; busy: boolean; doing: string; loaded: boolean; work?: WorkView; /** 按了暂停，还没停好 */ stopping?: boolean; /** 没赶上插话的，答完当下一句发 */ next?: string }
 
 const EMPTY: ChatState = { msgs: [], busy: false, doing: '', loaded: false }
 /** 提问和修改各有一份对话，键是「文档 id|模式」 */
@@ -180,6 +183,9 @@ export async function carryOver(id: string, quote: string, turns: { q: string; a
 /** 停下时该不该当成出错：等你补充、没有新进展，状态条上已经说了 */
 const errorOf = (r: ChatResult) => r.stopped && r.stopped !== '已停止' && (!r.paused || r.paused === 'error') ? r.stopped : undefined
 
+/** 停下时还没被看到的插话，留在最后 */
+const settleSaid = (m: Msg): Msg => (m.waiting?.length ? { ...m, waiting: undefined, parts: [...(m.parts ?? []), { type: 'activity', steps: m.waiting }] } : m)
+
 /** 处理完了：把结果并进正在显示的那条回复 */
 function finished(m: Msg, r: ChatResult, base: string): Msg {
   let parts = m.parts ?? []
@@ -187,8 +193,7 @@ function finished(m: Msg, r: ChatResult, base: string): Msg {
   const fallback = textParts.length ? '' : r.reply || (r.proposal ? '改好了，请看下面的改动。' : r.paused === 'you' ? '已暂停' : r.stopped && r.stopped !== '已停止' && !errorOf(r) ? r.stopped : '')
   if (fallback) parts = appendReply(parts, fallback)
   return {
-    ...m,
-    parts,
+    ...settleSaid({ ...m, parts }),
     live: false,
     stopped: r.stopped === '已停止',
     text: fallback || textParts.join('\n\n'),
@@ -221,13 +226,14 @@ async function send(id: string, file: string, text: string, message: string, sel
     update(id, (s) => ({
       ...lastAgent(s, (m) => finished(m, r, text)),
       busy: false,
+      stopping: false,
       doing: ''
     }))
     const [doc, mode] = split(id)
     if (read(id).loaded) await window.yi.chat.save(doc, toStored(read(id).msgs), mode).then(() => window.yi.chat.acknowledge(doc, mode)).catch(() => {})
   } catch (e) {
     const error = errorText(e)
-    update(id, (s) => ({ ...lastAgent(s, (m) => ({ ...m, live: false, error })), busy: false, doing: '' }))
+    update(id, (s) => ({ ...lastAgent(s, (m) => ({ ...settleSaid(m), live: false, error })), busy: false, stopping: false, doing: '' }))
   }
 }
 
@@ -236,20 +242,39 @@ const setMsg = (id: string, index: number, fn: (m: Msg) => Msg) =>
 
 /** 做事途中随口交代的一句，不是回答 */
 const passing = (said: string) => said.length <= 160 && !/\n\s*\n|^\s*(?:#|\||[-*+] |\d+[.)] |```|\$\$)/m.test(said)
+interface Span { run: RunPart[]; says: string[]; /** 这一段之后插的话 */ heard?: ChatActivity }
 /** 一轮分成两半：过程（做的事和途中随口说的）收成一行，回答留在外面。途中就说完了的长回答不收，后面再说一句「好了」也不会把它藏掉。 */
-function inTurn(m: Msg): { run: RunPart[]; says: string[] } {
-  const parts: ChatReplyPart[] = (m.parts?.length ? m.parts : [{ type: 'activity', steps: m.activity ?? [] } as const, { type: 'text', text: m.text } as const]).filter((p) => p.type === 'activity' || (p.text.trim() && !(m.stopped && p.text.trim() === '已停止')))
-  // 还在做的时候，说完又接着做事，那句就算途中说的；做完了，最后一句总是回答
-  const last = m.live && parts.at(-1)?.type !== 'text' ? -1 : parts.map((p) => p.type).lastIndexOf('text')
-  const run: RunPart[] = []
-  const says: string[] = []
-  parts.forEach((p, i) => {
-    if (p.type === 'activity') run.push({ steps: p.steps })
-    else if (i === last || !passing(p.text)) says.push(p.text)
-    else run.push({ said: p.text.trim() })
+function inTurn(m: Msg): Span[] {
+  const all: ChatReplyPart[] = (m.parts?.length ? m.parts : [{ type: 'activity', steps: m.activity ?? [] } as const, { type: 'text', text: m.text } as const]).filter((p) => p.type === 'activity' || (p.text.trim() && !(m.stopped && p.text.trim() === '已停止')))
+  // 插的话把一轮分成几段，每段照样分两半
+  const pieces: { parts: ChatReplyPart[]; heard?: ChatActivity }[] = [{ parts: [] }]
+  for (const p of all) {
+    if (p.type === 'text') { pieces.at(-1)!.parts.push(p); continue }
+    let steps: ChatActivity[] = []
+    const flush = () => { if (steps.length) pieces.at(-1)!.parts.push({ type: 'activity', steps }); steps = [] }
+    for (const s of p.steps) if (s.tool === SAID) { flush(); pieces.at(-1)!.heard = s; pieces.push({ parts: [] }) } else steps.push(s)
+    flush()
+  }
+  return pieces.map(({ parts, heard }, n) => {
+    // 还在做的时候，说完又接着做事，那句就算途中说的；做完了，最后一句总是回答
+    const doing = m.live && n === pieces.length - 1
+    const last = (doing || heard) && parts.at(-1)?.type !== 'text' ? -1 : parts.map((p) => p.type).lastIndexOf('text')
+    const span: Span = { run: [], says: [], heard }
+    parts.forEach((p, i) => {
+      if (p.type === 'activity') span.run.push({ steps: p.steps })
+      else if (i === last || !passing(p.text)) span.says.push(p.text)
+      else span.run.push({ said: p.text.trim() })
+    })
+    return span
   })
-  return { run, says }
 }
+/** 做着的时候插的话；note 是它还没被看到时的说明 */
+const Interjected = ({ text, note }: { text: string; note?: string }) => (
+  <div data-said="" title="插话" className="bg-muted max-w-[85%] justify-self-end rounded-lg px-3 py-1.5 text-sm break-words whitespace-pre-wrap">
+    {text}
+    {note && <span className="text-muted-foreground block text-xs">{note}</span>}
+  </div>
+)
 
 const patchHanded = (doc: string, id: string, patch: Partial<Handed>) =>
   update(chatKey(doc, 'ask'), (s) => ({ ...s, msgs: s.msgs.map((m) => (m.handed?.some((h) => h.id === id) ? { ...m, handed: m.handed.map((h) => (h.id === id ? { ...h, ...patch } : h)) } : m)) }))
@@ -338,13 +363,13 @@ async function restore(doc: string, file: string, mode: ChatMode) {
     const { request, result } = saved
     update(id, (s) => {
       const msgs: Msg[] = s.msgs.at(-1)?.live ? s.msgs : [...s.msgs, { role: 'user', text: request.message, prompt: request.prompt, quote: request.selection, from: request.handed?.id }, { role: 'agent', text: '', live: true }]
-      return { ...lastAgent({ ...s, msgs }, (m) => finished(m, result, request.text)), busy: false, doing: '' }
+      return { ...lastAgent({ ...s, msgs }, (m) => finished(m, result, request.text)), busy: false, stopping: false, doing: '' }
     })
     if (read(id).loaded) await window.yi.chat.save(doc, toStored(read(id).msgs), mode).then(() => window.yi.chat.acknowledge(doc, mode))
   } catch {
     // 任务状态保留在文档目录，下次打开仍可读取。
   } finally {
-    if (attached && read(id).busy) update(id, (s) => ({ ...lastAgent(s, (m) => ({ ...m, live: false })), busy: false, doing: '' }))
+    if (attached && read(id).busy) update(id, (s) => ({ ...lastAgent(s, (m) => ({ ...settleSaid(m), live: false })), busy: false, stopping: false, doing: '' }))
     restoring.delete(id)
   }
 }
@@ -543,9 +568,19 @@ export function ChatPanel({ mode, docId, file, text, translated, hasPdf, onLink,
   const netAsk = !editing && state.busy ? state.msgs.at(-1)?.ask : undefined
   const waiting = work?.state === 'paused' && work.pausedBy === 'input' // 它在等你说话：接下来这句就当是补充
   const commands = useMemo(() => (editing ? commandsFor(work) : []), [editing, work?.state, work?.goal])
-  const pause = () => void window.yi.chat.cancel(docId, 'edit')
+  const pause = () => {
+    if (!state.busy || state.stopping) return
+    // 按了暂停就别再自动发：等着发的那句放回框里
+    if (state.next) setInput([state.next, input].filter(Boolean).join('\n'))
+    update(key, (s) => ({ ...s, stopping: true, next: undefined }))
+    // 没停成（它自己刚好还没开始）的话，过一会儿让键恢复
+    void window.yi.chat.pause(docId, mode).catch(() => {}).finally(() => setTimeout(() => { if (read(key).stopping) update(key, (s) => ({ ...s, stopping: false })) }, 2000))
+  }
   const end = () => void window.yi.chat.endWork(docId).catch((e) => toast.error(errorText(e)))
   const resume = (message = '/resume') => { if (!state.busy && text !== null) void send(key, file, text, message, undefined, undefined, 'resume', translated) }
+  /** 最后这条是暂停的（或退出时断开的），能接着答 */
+  const cut = !!state.msgs.at(-1)?.cut
+  const carryOn = (message = '继续') => { if (state.busy || text === null) return; stuck.current = true; void send(key, file, text, message, undefined, undefined, 'again', translated) }
   /** 是命令就照做；返回 false 表示还不能发 */
   const run = (message: string, prompt?: string): boolean => {
     const command = editing ? parseCommand(message) : null
@@ -556,12 +591,29 @@ export function ChatPanel({ mode, docId, file, text, translated, hasPdf, onLink,
       else resume()
       return true
     }
+    if (state.busy && !command && text !== null) {
+      // 做着的时候发的是插话；它刚好答完、插不进去的，当成下一句
+      const words = picked ? `关于「${picked}」：${message}` : message
+      setPicked('')
+      stuck.current = true
+      void window.yi.chat.tell(docId, words, mode).catch(() => false).then((ok) => { if (!ok) update(key, (s) => ({ ...s, next: [s.next, words].filter(Boolean).join('\n') })) })
+      return true
+    }
     if (state.busy || text === null || (command && !command.text)) return false
+    if (cut && !command) return carryOn(picked ? `关于「${picked}」：${message}` : message), setPicked(''), true
     if (waiting && !command) resume(picked ? `关于「${picked}」：${message}` : message)
     else return ask(command ? message.replace(/^[／、]/, '/') : message, prompt), true
     setPicked('')
     return true
   }
+  const latestRun = useRef(run)
+  latestRun.current = run
+  useEffect(() => {
+    const next = read(key).next
+    if (state.busy || !next || text === null) return
+    update(key, (s) => ({ ...s, next: undefined }))
+    latestRun.current(next)
+  }, [key, state.busy, state.next, text])
   /** 停下的、出错的再来一次：换掉没答成的那一条；已经动过笔记、图片的留着 */
   const again = (i: number) => {
     const [q, a] = [state.msgs[i - 1], state.msgs[i]]
@@ -593,7 +645,7 @@ export function ChatPanel({ mode, docId, file, text, translated, hasPdf, onLink,
   const turns: { m: Msg; i: number }[][] = []
   for (let i = from; i < state.msgs.length; i++) { const m = state.msgs[i]; if (m.role === 'user' || !turns.length) turns.push([]); turns.at(-1)!.push({ m, i }) }
   const lastAt = state.msgs.length - 1
-  const running = work?.state === 'running'
+  const refiguring = state.msgs.at(-2)?.text === REFIGURE // 不经过模型，停不了
 
   /** 一张改动单。k 是哪份对话里的：「提问」交出去的事，在这边也能直接采纳 */
   const proposed = (k: string, m: Msg, i: number, latest: boolean) => m.proposal?.base !== undefined && (
@@ -640,16 +692,27 @@ export function ChatPanel({ mode, docId, file, text, translated, hasPdf, onLink,
   const answer = (m: Msg, i: number) => {
     const latest = i === lastAt
     const retry = latest && !m.paused && !state.busy && text !== null && state.msgs[i - 1]?.role === 'user' ? () => again(i) : undefined
-    const { run, says } = inTurn(m)
+    const spans = inTurn(m)
+    const says = spans.flatMap((s) => s.says)
+    const run = spans.at(-1)!.run
     const now = editing ? '' : writing
     // 在写笔记时，正在做什么由单子上那一行说，不说两遍
     const noting = !!m.live && !editing && (!!now || !!m.wrote?.some((w) => w.what === 'note'))
     const talking = !!m.live && m.parts?.at(-1)?.type === 'text'
     return (
       <div key={i} className="grid w-full min-w-0 justify-items-start gap-2">
-        {!(noting && !talking) && <RunActivity parts={run} live={m.live && !talking} doing={state.doing} />}
-        {says.map((said, k) => <div key={k} className="w-full min-w-0"><Answer docId={docId} live={talking && k === says.length - 1}>{said}</Answer></div>)}
-        {m.cut && latest && !state.busy && <Button size="xs" variant="outline" disabled={text === null} onClick={() => { stuck.current = true; void send(key, file, text!, '继续', undefined, undefined, 'again', translated) }}>继续</Button>}
+        {spans.map((span, n) => {
+          const end = n === spans.length - 1
+          return (
+            <Fragment key={n}>
+              {!(end && noting && !talking) && <RunActivity parts={span.run} live={end && m.live && !talking} doing={state.doing} stopping={state.stopping} />}
+              {span.says.map((said, k) => <div key={k} className="w-full min-w-0"><Answer docId={docId} live={end && talking && k === span.says.length - 1}>{said}</Answer></div>)}
+              {span.heard && <Interjected text={span.heard.label} />}
+            </Fragment>
+          )
+        })}
+        {m.waiting?.map((s) => <Interjected key={s.key} text={s.label} note="等它看到" />)}
+        {m.live && state.next && <Interjected text={state.next} note="答完就发" />}
         {m.finished && <Finished {...m.finished} />}
         <div data-changes="" className="bg-card w-full min-w-0 divide-y overflow-hidden rounded-lg border text-sm empty:hidden">
           <NoteChanges docId={docId} wrote={m.wrote} latest={latest} live={m.live} writing={now} doing={talking ? '正在写笔记' : doingOf(run.flatMap((p) => ('steps' in p ? p.steps : [])), state.doing)} onChange={(wrote) => setMsg(key, i, (x) => ({ ...x, wrote }))} />
@@ -683,7 +746,7 @@ export function ChatPanel({ mode, docId, file, text, translated, hasPdf, onLink,
         {m.handed?.map((h) => handedCard(h, latest))}
         {m.proposal && m.proposal.base === undefined && <p className="text-muted-foreground text-xs">{oldProposal(m.proposal)}</p>}
         {m.stopped && !m.paused && !m.error && (
-          <p className="text-muted-foreground flex items-center gap-1 text-xs">已停止
+          <p className="text-muted-foreground flex items-center gap-1 text-xs">{m.cut ? '已暂停' : '已停止'}
             {retry && (!editing && m.wrote?.some((w) => w.what === 'note' && !w.undone) ? <Button size="xs" variant="ghost" className="text-foreground" onClick={() => ask('接着写')}>接着写</Button> : <Button size="xs" variant="ghost" className="text-foreground" onClick={retry}>重新回答</Button>)}
           </p>
         )}
@@ -735,8 +798,11 @@ export function ChatPanel({ mode, docId, file, text, translated, hasPdf, onLink,
         <CiteCard docId={docId} scroller={scroller} onGo={go} />
       </div>
       <AskBox
-        input={input$} value={input} onValue={setInput} onSend={asking.send} fill={!!asking.origin} sendable={sendable && !state.busy}
-        onStop={state.busy && !running /* 目标、任务在做时，上面那行有暂停 */ ? () => void window.yi.chat.cancel(docId, mode) : undefined}
+        input={input$} value={input} onValue={setInput} onSend={asking.send} fill={!!asking.origin} sendable={sendable}
+        action={state.busy && state.stopping ? { label: '正在停下', icon: <Loader2 className="size-3.5 animate-spin" />, disabled: true, onClick: () => {} }
+          : state.busy && !input.trim() && !refiguring ? { label: '暂停', icon: <Pause className="size-3.5 fill-current" />, onClick: pause }
+          : !state.busy && !input.trim() && text !== null && (cut || (work?.state === 'paused' && !waiting)) ? { label: '继续', icon: <Play className="size-3.5 fill-current" />, onClick: () => (cut ? carryOn() : resume()) }
+          : undefined}
         quote={picked} onUnquote={() => setPicked('')}
         menu={asking.above} onKey={asking.onKey} {...asking.field}
         placeholder={waiting ? '补充说明，发送后接着做' : undefined}
@@ -753,7 +819,7 @@ export function ChatPanel({ mode, docId, file, text, translated, hasPdf, onLink,
           </Notice>
         )}
         {netAsk && <SandboxAskCard className="m-2" ask={netAsk} onAnswer={(allow) => void window.yi.chat.answer(docId, allow)} />}
-        {work && <WorkBar view={work} onPause={pause} onResume={() => resume()} onEnd={end} />}
+        {work && <WorkBar view={work} onResume={() => resume()} onEnd={end} />}
         {asking.origin && <Origin name={asking.origin} onDrop={asking.drop} />}
       </AskBox>
     </div>
