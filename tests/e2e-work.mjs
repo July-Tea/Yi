@@ -165,6 +165,7 @@ await bar().getByRole('button', { name: '结束目标' }).click()
 await bar().waitFor({ state: 'detached' })
 await panel().getByRole('button', { name: '发送' }).waitFor()
 await until(() => !existsSync(join(folder, '.chat', 'workflow.json')) && !existsSync(join(folder, '.chat', 'workflow.sqlite')), '清掉进度')
+assert(!['workflow-steps.json', 'workflow.md'].some((f) => existsSync(join(folder, '.chat', f))), '步骤和半成品一起清掉')
 
 // ── 做完的目标：给出改动，留一句话 ──
 script.push(tool('edit', { path: 'doc.md', edits: [{ oldText: 'frist', newText: 'first' }] }), 'hold')

@@ -253,7 +253,8 @@ export const answer = async (id: string, allow: boolean) => void (await docs.get
 
 const opened = (id: string, doc: Doc): Promise<Box> => (doc.box ??= (async () => openBox(await docPath(id, WORKSPACE), join(await dirOf(id), 'stage'), async (image, ext) => (await imageEngine.run(image, ext, { op: 'view', maxEdge: 1200 })).data))().catch((e) => { doc.box = undefined; throw e }))
 export async function draft(id: string): Promise<string> {
-  if (!existsSync(await docPath(id, WORKSPACE))) return ''
+  // 做完的正在清理，别再为它开箱子
+  if (!existsSync(await docPath(id, WORKSPACE)) || (await load(id)).view.state === 'done') return ''
   return (await opened(id, await load(id))).read(PAPER).then((b) => b.toString('utf8'), () => '')
 }
 
@@ -318,7 +319,18 @@ function go(id: string, doc: Doc, emit: Emit) {
       else if (error) notify('notifyTrouble', id, `转录停下了：${error.slice(0, 120)}`)
       next()
       await save(id, doc).catch(() => {})
+      if (done) await sweep(id, doc).catch((e) => docLogger(id, 'scribe').warn(`过程文件没清掉：${reasonOf(e)}`))
     })
+}
+
+/** 交稿以后不会再接着跑：带着页面截图的对话记录和工作文件夹都删掉，过程页用的 run.json 留着 */
+async function sweep(id: string, doc: Doc) {
+  const box = doc.box
+  doc.box = undefined
+  await box?.then((b) => b.close(), () => {})
+  const store = join(await dirOf(id), 'session.sqlite')
+  const paths = [store, `${store}-wal`, `${store}-shm`, join(await dirOf(id), 'stage'), await docPath(id, WORKSPACE), await docPath(id, '.ai-cache')]
+  await Promise.all(paths.map((path) => rm(path, { recursive: true, force: true })))
 }
 
 /** 跑到它宣布完成为止。返回停下的原因；做完了返回 undefined */
@@ -501,7 +513,8 @@ async function publish(id: string, box: Box, settings: Settings, signal: AbortSi
   const files = [...new Set([...text.matchAll(/!\[[^\]]*\]\((assets\/[^)\s/]+)\)/g)].map((m) => m[1]))]
   const names = new Map<string, string>()
   for (const file of files) {
-    const data = await box.read(file).catch(() => null)
+    // 稿子里写了但没有这张图的照旧跳过；有图却读不出来就停下，交稿后工作文件夹会删掉
+    const data = await box.read(file).catch(async (e) => { if (await box.exists(file)) throw e; return null })
     if (data) names.set(file, await place(id, file, data))
   }
   text = text.replace(/(!\[[^\]]*\]\()(assets\/[^)\s/]+)(?=\))/g, (_all, head: string, file: string) => head + (names.get(file) ?? file))

@@ -383,6 +383,7 @@ async function execute(id: string, req: ChatRequest, deps: ChatDeps, controller:
     if (resume && await versionOf(id, req.file) !== resume.version) {
       const result = { reply: '', stopped: '文档版本已变化，未恢复任务' }
       await atomicWrite(await checkpointFile(id), JSON.stringify({ ...resume, state: 'done', result }))
+      await dropWork(session.chat.dir)
       showWork(id, deps, null)
       return result
     }
@@ -509,6 +510,8 @@ async function execute(id: string, req: ChatRequest, deps: ChatDeps, controller:
     const view = works.get(id)
     const out: ChatResult = rest.stopped || !view ? rest : { ...rest, finished: { goal: view.goal, tasks: view.steps.length } }
     await atomicWrite(await checkpointFile(id), JSON.stringify({ ...checkpoint, state: 'done', result: out }))
+    await saving
+    await dropWork(dir)
     showWork(id, deps, null)
     return out
   } catch (e) {
@@ -569,12 +572,18 @@ export async function resumeTurn(id: string, req: ChatRequest, deps: ChatDeps, m
   return send(id, { ...saved.req, text: req.text, translated: req.translated }, deps, mode, undefined, { draft: saved.req.text === req.text, said })
 }
 
+/** 目标或任务结束了：它自己的库、步骤和半成品不会再用到。清不掉不影响结果，`npm run clean` 能补清 */
+async function dropWork(dir: string) {
+  await Promise.all([...['workflow.jsonl', DRAFT, STEPS].map((file) => rm(join(dir, file), { force: true })), dropStore(join(dir, STORE))])
+    .catch(() => log.warn('任务的过程文件没清掉'))
+}
+
 /** 不做了：停下，进度和半成品一并丢掉。 */
 export async function endWork(id: string, deps: ChatDeps) {
   await cancel(id)
   const dir = await chatDir(id)
-  for (const file of ['workflow.json', 'workflow.jsonl', DRAFT, STEPS]) await rm(join(dir, file), { force: true })
-  await dropStore(join(dir, STORE))
+  await rm(join(dir, 'workflow.json'), { force: true })
+  await dropWork(dir)
   showWork(id, deps, null)
 }
 

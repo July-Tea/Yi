@@ -176,6 +176,10 @@ try {
   const boxed = asked.at(-1).messages.filter((m) => m.role === 'tool' || (CLAUDE && m.role === 'user')).map((m) => JSON.stringify(m.content)).join('')
   assert(!boxed.includes('pdfHash'), '工作文件夹外的文件读不到'); assert(!boxed.includes('Shared'), '用户目录列不出来')
   await page.locator('.reading').getByText('Second page text.').waitFor(); await shot('done')
+  const swept = ['.scribe/session.sqlite', 'workspace', '.ai-cache']
+  for (let i = 0; i < 50 && swept.some((p) => existsSync(join(folder, p))); i++) await page.waitForTimeout(100)
+  for (const p of swept) assert(!existsSync(join(folder, p)), `交稿后应该删掉 ${p}`)
+  assert(existsSync(join(folder, '.scribe/run.json')))
   // ── 复核已经去掉：右键菜单、整页、设置里都不再出现 ──
   await page.locator(`[data-doc="${id}"]`).click({ button: 'right' }); await page.getByRole('menuitem', { name: '在访达中显示' }).waitFor()
   assert(!(await page.locator('body').innerText()).includes('复核')); await shot('menu')
