@@ -604,6 +604,10 @@
 /* 右键菜单作用的那一段 */
 /* 书签带：燕尾形，段落左边和目录里用同一个 */
 .yi-ribbon { background: var(--signal); clip-path: polygon(0 0, 100% 0, 100% 100%, 50% 70%, 0 100%); }
+.yi-ribbon[data-bookmark] { transition: opacity 150ms ease-out; }
+.yi-ribbon[data-gripped] { opacity: 0; }
+.yi-grip { animation: yi-side-in 150ms ease-out; }
+@media (prefers-reduced-motion: reduce) { .yi-ribbon[data-bookmark] { transition: none; } .yi-grip { animation: none; } }
 [data-context] { background-color: color-mix(in oklch, var(--signal) 9%, transparent); }
 :root::highlight(yi-select) { background-color: color-mix(in oklch, var(--signal) 28%, transparent); }
 .yi-selection-proxy {

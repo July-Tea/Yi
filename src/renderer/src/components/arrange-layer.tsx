@@ -92,6 +92,20 @@ export function ArrangeLayer({ scroller, blocks, starts, surface, disabled, acti
   // 稿子变了，量好的位置都作废
   useLayoutEffect(() => { lines.current = null; setHover(null); setRule(null); return () => stopDrag.current?.() }, [blocks, disabled])
 
+  // 把手压着书签带时让书签淡出，挪开再淡回来。按位置认，两个本来就在同一个中心
+  useLayoutEffect(() => {
+    const base = layer.current?.getBoundingClientRect()
+    if (!hover || disabled || !base) return
+    const x = base.left + hover.handle.x + GRIP.width / 2
+    const y = base.top + hover.handle.y + GRIP.height / 2
+    const under = [...(scroller.current?.querySelectorAll('[data-bookmark]') ?? [])].filter((el) => {
+      const r = el.getBoundingClientRect()
+      return Math.abs(r.left + r.width / 2 - x) < 2 && Math.abs(r.top + r.height / 2 - y) < 2
+    })
+    under.forEach((el) => el.setAttribute('data-gripped', ''))
+    return () => under.forEach((el) => el.removeAttribute('data-gripped'))
+  }, [hover, disabled, scroller])
+
   const piecesOf = (row: number) => on.all().filter((el) => on.row(el) === row)
 
   /** 量一段：把手、图片边、栏缝放在哪（相对这一层）。 */
@@ -409,9 +423,9 @@ export function ArrangeLayer({ scroller, blocks, starts, surface, disabled, acti
       {hover && !disabled && (
         <>
           <button
-            type="button" tabIndex={-1} aria-label="移动这一段" data-grip="" onPointerDown={grab}
+            key={hover.row} type="button" tabIndex={-1} aria-label="移动这一段" data-grip="" onPointerDown={grab}
             style={{ left: hover.handle.x, top: hover.handle.y }}
-            className="bg-background text-muted-foreground/60 hover:text-foreground hover:bg-accent pointer-events-auto absolute z-10 flex h-5 w-4 cursor-grab items-center justify-center rounded"
+            className="yi-grip bg-background text-muted-foreground/60 hover:text-foreground hover:bg-accent pointer-events-auto absolute z-10 flex h-5 w-4 cursor-grab items-center justify-center rounded"
           ><GripVertical className="size-3.5" /></button>
           {sized && hover.gaps.map((g, k) => (
             <div key={k} data-gap={k} onPointerDown={(e) => stretch(e, k)} onDoubleClick={() => commit(resize(blocks, hover.row, sized.widths.map(() => 1)))}
