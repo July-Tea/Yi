@@ -5,7 +5,7 @@ import type { ClaudeStatus, CodexStatus } from '@shared/types'
 import { Group, Row } from '@/components/settings-row'
 import { Button } from '@/components/ui/button'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
-import { leftOf, whenOf } from '@/lib/claude'
+import { isLow, usedOf, whenOf } from '@/lib/claude'
 import { cn } from '@/lib/utils'
 
 /** 以后多一种来源，在这里加一项 */
@@ -31,14 +31,14 @@ function Account({ name, login, status, busy, onCheck }: { name: string; login: 
   return (
     <div data-claude="" className="flex min-h-14 items-center justify-between gap-6 px-4 py-3">
       <div className="min-w-0">
-        <p className="text-sm">剩余额度</p>
+        <p className="text-sm">已用额度</p>
         {said && <p className="text-muted-foreground mt-0.5 text-xs leading-relaxed">{said}</p>}
         {!!status.limits.length && (
           <dl className="text-muted-foreground mt-1 grid w-fit grid-cols-[auto_auto_auto] gap-x-4 gap-y-0.5 text-xs leading-relaxed tabular-nums">
             {status.limits.map((l) => (
               <div key={l.name} className="col-span-3 grid grid-cols-subgrid">
                 <dt>{l.name}</dt>
-                <dd className={cn('text-right', leftOf(l) < 10 ? 'text-destructive' : 'text-foreground')}>剩 {leftOf(l)}%</dd>
+                <dd className={cn('text-right', isLow(l) ? 'text-destructive' : 'text-foreground')}>{usedOf(l)}%</dd>
                 <dd>{l.resets ? `${whenOf(l.resets)} 恢复` : ''}</dd>
               </div>
             ))}
@@ -80,7 +80,7 @@ export function ModelSource({ title, does, custom, reminds = false, source, mode
   const models = list.some((m) => m.id === model) ? list : [{ id: model, name: model }, ...list]
   const note = !local ? custom
     : own ? `${does}都交给这台电脑上的 ${local.name}，用它自己配的接口。`
-    : `${does}都交给这台电脑上登录的 ${local.name}，额度算在你自己的订阅里。${reminds ? '剩不到 10% 时，每少 1% 提醒一次。' : ''}`
+    : `${does}都交给这台电脑上登录的 ${local.name}，额度算在你自己的订阅里。${reminds ? '用过 90% 后，每多用 1% 提醒一次。' : ''}`
   return (
     <Group title={title} note={note}>
       {sources.length > 1 && (

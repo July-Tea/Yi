@@ -57,10 +57,10 @@ try {
   await pick(box, '来源', 'Claude Code')
   assert.equal(await box.locator('#agentKey').count(), 0)
   assert.equal(await box.getByRole('combobox', { name: '哪个 Claude' }).innerText(), 'Opus')
-  await box.getByText('剩 79%').waitFor(); await box.getByText('剩 31%').waitFor()
+  await box.getByText('21%', { exact: true }).waitFor(); await box.getByText('69%', { exact: true }).waitFor()
   assert.equal(await page.getByText('example.com').count(), 0)
   await box.scrollIntoViewIfNeeded(); await page.waitForTimeout(300); await shot('settings')
-  await pick(worker, '来源', 'Claude Code'); await worker.getByText('每少 1% 提醒一次').waitFor()
+  await pick(worker, '来源', 'Claude Code'); await worker.getByText('每多用 1% 提醒一次').waitFor()
   await worker.scrollIntoViewIfNeeded(); await page.waitForTimeout(300); await shot('settings-worker')
   await pick(worker, '来源', '自定义'); await worker.locator('#apiKey').waitFor()
   await page.getByRole('button', { name: '保存' }).click()
@@ -72,7 +72,7 @@ try {
   used = 0.93
   await pick(worker, '来源', 'Claude Code'); await worker.getByRole('combobox', { name: '哪个 Claude' }).filter({ hasText: 'Sonnet' }).waitFor() // 不切过去会用到真接口
   await worker.locator('[data-model-test=worker]').getByRole('button', { name: '测试' }).click()
-  await page.getByText('Claude Code 的 5 小时额度只剩 7%').waitFor(); await shot('low')
+  await page.getByText('Claude Code 的 5 小时额度已用 93%').waitFor(); await shot('low')
   const log = readFileSync(join(data, 'logs', 'main.log'), 'utf8')
   assert(!log.includes('example.com') && !log.includes('household'))
   assert.deepEqual(errors, [])

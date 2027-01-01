@@ -106,7 +106,7 @@ try {
   assert.match(first, /目标标记甲/); assert.match(first, /规则标记乙/)
   assert.deepEqual(asked[0].tools.map((t) => t.name ?? t.function.name).sort(), ['bash', 'capture_figure', 'edit', 'find_figure', 'find_page', 'get_goal', 'read', 'update_goal', 'view_page', 'write', 'zoom_page'])
   await page.locator('header').getByText(NAME).waitFor()
-  if (CLAUDE) await page.locator('[data-left]').getByText(/5 小时剩 \d+%/).waitFor()
+  if (CLAUDE) await page.locator('[data-quota]').getByText(/5 小时已用 \d+%/).waitFor()
   await shot('ask')
   await card.getByRole('button', { name: '不允许' }).click()
   await card.waitFor({ state: 'detached' })

@@ -68,7 +68,7 @@ try {
   await pick(worker, '来源', 'Codex')
   const model = worker.getByRole('combobox', { name: '哪个 Codex 模型' })
   assert.equal(await model.innerText(), 'GPT Small')
-  await worker.getByText('剩 79%').waitFor(); await worker.getByText('剩 31%').waitFor()
+  await worker.getByText('21%', { exact: true }).waitFor(); await worker.getByText('69%', { exact: true }).waitFor()
   assert.equal(await page.getByText('example.com').count(), 0)
   await pick(worker, 'Codex 模型', 'GPT Top')
   await worker.getByRole('button', { name: '测试' }).click(); await worker.getByText('可以用来翻译。').waitFor()
@@ -80,7 +80,7 @@ try {
   asked.codex.length = 0; used = 93
   assert.equal((await run(page, 'd1')).failed, 0)
   assert.equal(asked.codex.length, 12); assert.equal(asked.codex[0].thread.model, 'gpt-top')
-  await page.getByText('Codex 的 5 小时额度只剩 7%').waitFor(); await shot('low')
+  await page.getByText('Codex 的 5 小时额度已用 93%').waitFor(); await shot('low')
 
   // ── 额度用完：停下，说清楚还剩多少 ──
   quota = true; asked.codex.length = 0
@@ -101,7 +101,7 @@ try {
   ui = await open(join(import.meta.dirname, 'fixtures/fake-codex.mjs'), { FAKE_CODEX_ACCOUNT: 'own', FAKE_CLAUDE_OWN: '1' })
   await ui.settings(); await ui.worker.getByText('用它自己配的接口').waitFor(); await ui.page.waitForTimeout(500)
   await ui.pick(ui.agent, '来源', 'Codex'); await ui.agent.getByText('用它自己配的接口').waitFor()
-  for (const box of [ui.agent, ui.worker]) assert.equal(await box.getByText('剩余额度').count() + await box.getByRole('button', { name: '重新检测' }).count(), 0) // 页面别处另有一个「重新检测」
+  for (const box of [ui.agent, ui.worker]) assert.equal(await box.getByText('已用额度').count() + await box.getByRole('button', { name: '重新检测' }).count(), 0) // 页面别处另有一个「重新检测」
   await ui.agent.getByRole('button', { name: '测试' }).click(); await ui.agent.getByText('模型答的是「看不清」').waitFor() // 工具真的用上了
   await ui.agent.scrollIntoViewIfNeeded(); await ui.page.waitForTimeout(300); await ui.page.screenshot({ path: join(data, 'own.png') })
   await ui.pick(ui.agent, '来源', 'Claude Code')

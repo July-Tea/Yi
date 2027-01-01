@@ -2,7 +2,9 @@
 import { useCallback, useEffect, useState } from 'react'
 import type { ClaudeLimit, ClaudeStatus, CodexStatus, Settings } from '@shared/types'
 
-export const leftOf = (l: ClaudeLimit) => Math.max(0, 100 - l.percent)
+export const usedOf = (l: ClaudeLimit) => Math.min(100, Math.max(0, l.percent))
+/** 用过九成：标红，和主进程开始提醒的时候一致 */
+export const isLow = (l: ClaudeLimit) => usedOf(l) > 90
 export const whenOf = (at: number) => {
   const d = new Date(at)
   const time = d.toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', hour12: false })
@@ -31,7 +33,7 @@ export const useClaude = (on = true) => useLocal('claude', askClaude, on)
 export const useCodex = (on = true) => useLocal('codex', askCodex, on)
 
 /** 按正在用的模型名找出是哪个本机程序，取它的额度；接口模型、自己配的接口都没有 */
-export function useLeft(name = '') {
+export function useLimits(name = '') {
   const claude = useClaude(name.startsWith('Claude Code')), codex = useCodex(name.startsWith('Codex（'))
   return (name.startsWith('Codex（') ? codex : claude).status?.limits
 }

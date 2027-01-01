@@ -6,7 +6,7 @@ import { toast } from 'sonner'
 import { grow } from '@shared/live'
 import { AT_ONCE, draftImages, SAID, type ScribeSnapshot, type ScribeView } from '@shared/scribe'
 import type { ChatActivity, ChatReplyPart, DocRecord } from '@shared/types'
-import { Left } from '@/components/quota-left'
+import { Used } from '@/components/quota-used'
 import { LivePage } from '@/components/live-draft'
 import { Markdown } from '@/components/markdown'
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '@/components/ui/alert-dialog'
@@ -15,7 +15,7 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigge
 import { Label } from '@/components/ui/label'
 import { useLocationNotice } from '@/hooks/use-location-notice'
 import { usePdfLocation } from '@/hooks/use-pdf-location'
-import { useLeft } from '@/lib/claude'
+import { useLimits } from '@/lib/claude'
 import { useReading } from '@/lib/reading'
 import { cn } from '@/lib/utils'
 
@@ -217,7 +217,7 @@ function Run({ doc, view, onKept, ocrReady, onLocationSettings }: { doc: DocReco
   const [pdf, setPdf] = useState(() => localStorage.getItem(PDF_KEY) === '1')
   const [asking, setAsking] = useState(false)
   const live = view.state === 'running'
-  const limits = useLeft(view.using)
+  const limits = useLimits(view.using)
   const load = useCallback(async () => draftImages(await window.yi.scribe.draft(doc.id)), [doc.id])
   // PDF 和稿子互相点着跳：两栏都看得见时才有意义
   const [text, setText] = useState<string | null>(null) // null：还没取回来
@@ -239,7 +239,7 @@ function Run({ doc, view, onKept, ocrReady, onLocationSettings }: { doc: DocReco
           <h2 role="status" className="font-serif text-2xl leading-tight font-semibold">{headline}</h2>
           <div className="text-muted-foreground flex flex-wrap items-center gap-x-4 text-xs leading-5 tabular-nums">
             {view.using && <span className="max-w-56 truncate">{view.using}</span>}
-            <Left limits={limits} />
+            <Used limits={limits} />
             <Clock view={view} />
             <span className="flex gap-1">
               <Button size="sm" variant={pdf ? 'secondary' : 'ghost'} aria-pressed={pdf} className="hidden @4xl:inline-flex" onClick={toggle}><FileText /> PDF</Button>
