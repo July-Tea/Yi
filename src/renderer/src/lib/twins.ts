@@ -1,47 +1,30 @@
-/** 批注同步到另一种语言，界面这边：对准了的给准确位置，没对准的先给那一句，同时在后台问。 */
+/** 批注同步到另一种语言，界面这边：对准了的给准确位置，没对准的先给那一句，同时在后台问。排队与重试在 shared/twin-queue.ts。 */
 import { useSyncExternalStore } from 'react'
 import { twinKey, twinLocal, twinNear, type Span, type TwinJob } from '@shared/twin'
+import { TwinQueue } from '@shared/twin-queue'
 
-const LANES = 6
-/** 连不上或关着：过这么久才再试，不一条条去碰 */
-const REST = 60_000
-const known = new Map<string, Span[]>()
 const keys = new WeakMap<TwinJob, string>()
 const keyOf = (j: TwinJob) => { let k = keys.get(j); if (!k) keys.set(j, k = twinKey(j)); return k }
-let queue: { id: string; key: string; job: TwinJob }[] = []
-const going = new Set<string>()
-let rest = 0
 let version = 0
 let frame = 0
 const listeners = new Set<() => void>()
 const notify = () => { frame ||= requestAnimationFrame(() => { frame = 0; version++; listeners.forEach((l) => l()) }) }
 export const useTwins = () => useSyncExternalStore((l) => (listeners.add(l), () => void listeners.delete(l)), () => version)
 
+// 用 warn：打包后的应用只把警告以上记进日志
+const queue = new TwinQueue((id, job, cachedOnly) => window.yi.marks.twin(id, job, cachedOnly), notify, (line) => console.warn(line))
+window.addEventListener('online', () => queue.resume())
+
 export function twinSpans(job: TwinJob): { spans: Span[]; exact: boolean } {
-  const sure = twinLocal(job) ?? known.get(keyOf(job))
+  const sure = twinLocal(job) ?? queue.known.get(keyOf(job))
   return sure?.length ? { spans: sure, exact: true } : { spans: [twinNear(job)], exact: false }
 }
-
-function pump() {
-  while (going.size < LANES && queue.length) {
-    const { id, key, job } = queue.shift()!
-    going.add(key)
-    const { from, start, end, to } = job
-    window.yi.marks.twin(id, { from, start, end, to }).then(
-      (spans) => { if (spans) { known.set(key, spans); notify() } else known.set(key, []) },
-      () => { queue = []; rest = Date.now() + REST } // 主进程记了日志；标记先停在句子上，不打扰
-    ).finally(() => { going.delete(key); pump() })
-  }
-}
-export function wantTwin(id: string, job: TwinJob) {
-  const key = keyOf(job)
-  if (Date.now() < rest || known.has(key) || going.has(key) || queue.some((q) => q.key === key) || twinLocal(job)) return
-  queue.push({ id, key, job })
-  pump()
-}
+export const wantTwins = (id: string, scope: string, jobs: TwinJob[]) => queue.want(id, scope, jobs)
+export const dropTwins = (id: string) => queue.drop(id)
+/** 打开了一篇文档：停下的重试再来一轮 */
+export const reopenTwins = () => queue.resume()
 /** 改了设置：没问成的可以重新问 */
 export function forgetMisses() {
-  rest = 0
-  for (const [k, v] of known) if (!v.length) known.delete(k)
+  queue.retryAll()
   notify()
 }

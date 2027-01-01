@@ -114,6 +114,18 @@ try {
   const color = marks().at(-1).color
   await is(`yi-near-${color}`, ['最后一段收束论证。'])
   await page.screenshot({ path: join(shots, 'near.png') })
+  // 网络恢复：不用任何操作，自己补上
+  down = false
+  const tried = seen.length
+  const cached = readFileSync(join(folder, 'yi-twins.json'), 'utf8')
+  await page.evaluate(() => window.dispatchEvent(new Event('online')))
+  await until('恢复后补问', async () => (await lit(`yi-mark-${color}`)).includes('最后一段'))
+  assert.equal(seen.length, tried + 1, '只补问一次')
+  await app.close()
+  // 撤掉刚补上的那条，再断网开一次：欠着的重开后接着问
+  writeFileSync(join(folder, 'yi-twins.json'), cached)
+  down = true
+  await start(); await until('欠着', () => seen.length > tried + 1)
   await app.close()
 
   // 关着：不问，照样标到句子；开着：补上

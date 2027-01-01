@@ -83,7 +83,7 @@ const api: YiApi = {
     saveBookmarks: (id, list) => invoke('marks:saveBookmarks', id, list),
     asks: (id) => invoke('marks:asks', id),
     saveAsks: (id, asks) => invoke('marks:saveAsks', id, asks),
-    twin: (id, job) => invoke('marks:twin', id, job),
+    twin: (id, job, cachedOnly) => invoke('marks:twin', id, job, cachedOnly),
     onEvent: (listener) => {
       const handler = (_: unknown, event: MarkEvent) => listener(event)
       ipcRenderer.on('marks:event', handler)

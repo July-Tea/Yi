@@ -284,7 +284,7 @@ function registerIpc() {
   handle('marks:bookmarks', (_e, id: string) => listBookmarks(id))
   handle('marks:saveBookmarks', (_e, id: string, list: Bookmark[]) => saveBookmarks(id, list))
   handle('marks:asks', (_e, id: string) => listAsks(id))
-  handle('marks:twin', (_e, id: string, job: Omit<TwinJob, 'row'>) => twin(id, job))
+  handle('marks:twin', (_e, id: string, job: Omit<TwinJob, 'row'>, cachedOnly?: boolean) => twin(id, job, cachedOnly))
   handle('marks:saveAsks', (_e, id: string, asks: Ask[]) => saveAsks(id, asks))
   handle('marks:stop', (_e, id: string, mark: string) => chat?.stopReply(id, mark))
   handle('notes:read', (_e, id: string) => readNotes(id))

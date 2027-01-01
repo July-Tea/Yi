@@ -1,3 +1,4 @@
+import type { TwinReply } from './twin-queue'
 import type { Bookmark } from './bookmarks'
 import type { LiveRun } from './live'
 import type { ScribeEvent, ScribeSnapshot } from './scribe'
@@ -446,7 +447,7 @@ export interface YiApi {
     asks(id: string): Promise<Ask[]>
     saveAsks(id: string, asks: Ask[]): Promise<void>
     /** 划中的字在另一种语言的那一段里是哪几截；空的是没有对应的字，null 是没去问 */
-    twin(id: string, job: Omit<TwinJob, 'row'>): Promise<Span[] | null>
+    twin(id: string, job: Omit<TwinJob, 'row'>, cachedOnly?: boolean): Promise<TwinReply>
     onEvent(listener: (event: MarkEvent) => void): () => void
   }
   notes: {

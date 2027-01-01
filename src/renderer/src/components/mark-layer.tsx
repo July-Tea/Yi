@@ -11,7 +11,7 @@ import { ColorDots, Composer, Glance, NoColor, Thread } from '@/components/threa
 import { scrollToRange } from '@/components/find-bar'
 import { flash } from '@/lib/flash'
 import { PIECE, pieceRow, placeElement } from '@/lib/place'
-import { twinSpans, useTwins, wantTwin } from '@/lib/twins'
+import { dropTwins, twinSpans, useTwins, wantTwins } from '@/lib/twins'
 import { lineStarts } from '@shared/rows'
 import { shownSpan, twinJobs, twinPaper, type Span, type TwinJob, type TwinPaper } from '@shared/twin'
 import type { PairRow } from '@shared/types'
@@ -139,13 +139,13 @@ export function MarkLayer({ docId, scroller, content, side, rows, translating, d
     const hit = at && shownSpan(p.dom.text.slice(at.start, at.end), job.to, span)
     return hit && toRange(p.dom, at.start + hit.start, at.start + hit.end)
   }, [page, starts, content])
-  /** exact 为假：只对到了句子或整段 */
-  const across = useCallback((m: Anchor): { list: Range[]; exact: boolean } | null => {
+  /** exact 为假：只对到了句子或整段。要问模型的记进 wanted */
+  const across = useCallback((m: Anchor, wanted: TwinJob[]): { list: Range[]; exact: boolean } | null => {
     const jobs = jobsOf(m)
     if (!jobs) return null
     let exact = true
     const list = jobs.flatMap((job) => {
-      if (!translating) wantTwin(docId, job)
+      if (!translating) wanted.push(job)
       const got = twinSpans(job)
       const at = got.spans.map((s) => rangeIn(job, s))
       if (got.exact && at.every((r) => r)) return at as Range[]
@@ -154,9 +154,11 @@ export function MarkLayer({ docId, scroller, content, side, rows, translating, d
       return some.length ? some : [rangeIn(job, [0, job.to.length])].filter((r) => r !== null)
     })
     return list.length ? { list, exact } : null
-  }, [jobsOf, rangeIn, translating, docId])
+  }, [jobsOf, rangeIn, translating])
   /** 刚在眼前划的：趁还没切过去，先在后台对好 */
-  const prepare = useCallback((m: Anchor) => { if (!translating) for (const job of jobsOf(m) ?? []) wantTwin(docId, job) }, [jobsOf, translating, docId])
+  const prepare = useCallback((m: Anchor, wanted: TwinJob[]) => { if (!translating) wanted.push(...jobsOf(m) ?? []) }, [jobsOf, translating])
+  // 离开预览：欠着的先不问，回来再接着
+  useEffect(() => () => dropTwins(docId), [docId])
 
   // 找到每条批注现在的位置，画上去
   const [placed, setPlaced] = useState(0)
@@ -165,20 +167,22 @@ export function MarkLayer({ docId, scroller, content, side, rows, translating, d
     const next = new Map<string, Range>()
     const parts = new Map<string, Range[]>()
     const near = new Set<string>()
+    const wanted: TwinJob[] = []
     const same = cache.current?.content === content && cache.current?.dom.nodes[0]?.isConnected
     for (const m of marks) {
       if (m.side === side) {
         const range = (same && known.get(m.id)) || find(m)
         if (range) { next.set(m.id, range); parts.set(m.id, [range]) }
-        if (Date.now() - Date.parse(m.at) < FRESH) prepare(m)
+        if (Date.now() - Date.parse(m.at) < FRESH) prepare(m, wanted)
         continue
       }
-      const got = across(m)
+      const got = across(m, wanted)
       if (!got) continue
       next.set(m.id, got.list[0])
       parts.set(m.id, got.list)
       if (!got.exact) near.add(m.id)
     }
+    wantTwins(docId, 'marks', wanted)
     ranges.current = next
     pieces.current = parts
     setLost(docId, side, marks.filter((m) => m.side === side && !next.has(m.id)).map((m) => m.id))
@@ -207,11 +211,13 @@ export function MarkLayer({ docId, scroller, content, side, rows, translating, d
   const askPieces = useRef(new Map<string, Range[]>())
   const [askPlaced, setAskPlaced] = useState(0)
   useLayoutEffect(() => {
+    const wanted: TwinJob[] = []
     askPieces.current = new Map(asked.flatMap((a) => {
-      if (a.anchor.side !== side) { const got = across(a.anchor); return got ? [[a.key, got.list] as const] : [] }
+      if (a.anchor.side !== side) { const got = across(a.anchor, wanted); return got ? [[a.key, got.list] as const] : [] }
       const r = find(a.anchor)
       return r ? [[a.key, [r]] as const] : []
     }))
+    wantTwins(docId, 'asked', wanted)
     askRanges.current = new Map([...askPieces.current].map(([key, list]) => [key, list[0]]))
     const list = [...askPieces.current.values()].flat()
     if (list.length) CSS.highlights.set('yi-asked', new Highlight(...list)); else CSS.highlights.delete('yi-asked')
@@ -220,7 +226,15 @@ export function MarkLayer({ docId, scroller, content, side, rows, translating, d
   // 问出去的那一刻就去对，不等回答写完
   const latest = asks.at(-1)
   const sent = !!latest && latest.anchor.side === side && latest.turns.at(-1)?.state === 'busy'
-  useEffect(() => { if (sent) prepare(latest.anchor) }, [sent, latest?.key, prepare])
+  const sentFor = useRef<string>(undefined)
+  useEffect(() => {
+    if (sent) {
+      const wanted: TwinJob[] = []
+      prepare(latest.anchor, wanted)
+      sentFor.current = latest.key
+      wantTwins(docId, 'sent', wanted)
+    } else if (sentFor.current && !asks.some((a) => a.key === sentFor.current)) wantTwins(docId, 'sent', []) // 那条提问删掉了
+  }, [sent, latest?.key, asks.length, prepare])
   /** 在正文里找得到的才画 */
   const spots = useMemo(() => asked.filter((a) => askRanges.current.has(a.key)), [asked, askPlaced])
   /** 展开的那张和原句对齐，别的上下让开 */

@@ -39,6 +39,7 @@ import { TextMenu } from '@/components/text-menu'
 import { BookmarkRibbons, useBookmarks } from '@/components/bookmarks'
 import { marginFits } from '@/hooks/use-comment-margin'
 import { useMarks } from '@/lib/marks'
+import { reopenTwins } from '@/lib/twins'
 import { useCopyPaths } from '@/lib/copy'
 import { MarkLayer, type MarkActions, type MarkTarget } from '@/components/mark-layer'
 import { haystack, locateMark, type Mark } from '@shared/marks'
@@ -192,6 +193,7 @@ export function DocumentView({ doc, dock, onLocationSettings, ocrReady, search, 
     if (mode !== 'source' && mode !== 'edit') showText(null)
   }, [mode, showPdf, showText])
   useCopyPaths(doc.id)
+  useEffect(reopenTwins, [doc.id])
   // ── 批注、出处 ──
   const marks = useMarks(doc.id)
   const [beside, setBeside] = useState(() => localStorage.getItem('yi.comments.beside') !== 'false')
