@@ -36,6 +36,7 @@ import { hitsIn, matcher, nearestRow, type LibraryQuery, type Side } from '@shar
 import { SearchMarks, type Landing } from '@/components/search-marks'
 import { ArrangeLayer, type ArrangeActions } from '@/components/arrange-layer'
 import { TextMenu } from '@/components/text-menu'
+import { BookmarkRibbons, useBookmarks } from '@/components/bookmarks'
 import { marginFits } from '@/hooks/use-comment-margin'
 import { useMarks } from '@/lib/marks'
 import { useCopyPaths } from '@/lib/copy'
@@ -657,11 +658,15 @@ export function DocumentView({ doc, dock, onLocationSettings, ocrReady, search, 
   const pairedSources = showTranslated ? pairSourceBlocks : sourceBlocks
   const paired = !showTranslated || (!running && pairedSources.length === sourceBlocks.length && pairedSources.every((b, i) => b === sourceBlocks[i]))
   const talking = mode === 'preview' && marks.some((m) => m.comments.length > 0)
+  const bookmarks = useBookmarks({
+    docId: doc.id, scroller: previewRef, enabled: mode === 'preview' && text !== null,
+    sources: pairedSources, shown: showTranslated ? previewBlocks : sourceBlocks, content: shown, starts
+  })
   const preview = (
     <div className="relative h-full">
       <ZoomBadge zoom={zoom} />
       <Zoomable ref={previewRef} zoom={zoom} data-place="line" className="h-full" onClick={markPlace}>
-        <div className="reading-column relative px-[clamp(1rem,calc(100%-20rem),3rem)] py-8"><Markdown docId={doc.id}>{shown}</Markdown>{/* 评论的卡片和图标挂在这里，不占地方。它一直在，正文前后就没有东西增减，不会因此整篇重算样式 */}<div className="contents" data-mark-host="" /></div>
+        <div className="reading-column relative px-[clamp(1rem,calc(100%-20rem),3rem)] py-8"><Markdown docId={doc.id}>{shown}</Markdown>{/* 评论的卡片和图标挂在这里，不占地方。它一直在，正文前后就没有东西增减，不会因此整篇重算样式 */}<div className="contents" data-mark-host="" />{text !== null && <BookmarkRibbons scroller={previewRef} bookmarks={bookmarks} />}</div>
       </Zoomable>
       {text !== null && <ArrangeLayer scroller={previewRef} blocks={pairedSources} starts={starts} disabled={zoom.zoom !== 1 || !paired} actions={arrangeActions} onChange={relayout} />}
       {text !== null && (
@@ -675,8 +680,10 @@ export function DocumentView({ doc, dock, onLocationSettings, ocrReady, search, 
     </div>
   )
 
-  const titled = useMemo(() => !!text && HEADING.test(text), [text])
-  const outline = titled && <Outline key={rawSource ? 'raw-source' : mode} root={mode === 'source' ? textPane : content} mode={toc.shown} source={rawSource ? text! : undefined} />
+  const headed = useMemo(() => !!text && HEADING.test(text), [text])
+  // 没有标题的稿子，有了书签也要能从目录里找回
+  const titled = headed || bookmarks.placed.length > 0
+  const outline = titled && <Outline key={rawSource ? 'raw-source' : mode} root={mode === 'source' ? textPane : content} mode={toc.shown} source={rawSource ? text! : undefined} bookmarks={mode === 'preview' ? bookmarks : undefined} />
 
   return (
     <div className="flex h-full flex-col">
@@ -729,7 +736,7 @@ export function DocumentView({ doc, dock, onLocationSettings, ocrReady, search, 
         {search && !find && ready && <SearchMarks root={content} query={search} landing={landing} />}
         <TextMenu
           root={content} rows={rowActions} pairs={pairActions} pairRows={pairs.rows} running={pairs.running}
-          marks={mode === 'preview' ? markActions : undefined} arrange={mode === 'preview' ? arrangeActions : undefined}
+          marks={mode === 'preview' ? markActions : undefined} bookmarks={mode === 'preview' ? bookmarks.actions : undefined} arrange={mode === 'preview' ? arrangeActions : undefined}
           onQuote={quoteToChat} onFind={(seed) => setFind((f) => ({ n: (f?.n ?? 0) + 1, seed }))}
           onRedoTable={doc.hasPdf && text !== null && mode !== 'pair' && !(mode === 'preview' && showTranslated) ? redoTable : undefined}
           docId={doc.id} onViewImage={(src) => setViewing({ src })}

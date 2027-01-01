@@ -1,3 +1,4 @@
+import type { Bookmark } from './bookmarks'
 import type { LiveRun } from './live'
 import type { ScribeEvent, ScribeSnapshot } from './scribe'
 import type { DocStatus, StatusEvent } from './status'
@@ -440,6 +441,8 @@ export interface YiApi {
     /** 划一处就地问一句，或请 AI 代拟一句笔记；边写边发 reply 事件（mark 是 key），停下了返回空的 */
     quick(id: string, req: QuickRequest): Promise<string>
     /** 就地问过的几处，跟着文档存 */
+    bookmarks(id: string): Promise<Bookmark[]>
+    saveBookmarks(id: string, list: Bookmark[]): Promise<void>
     asks(id: string): Promise<Ask[]>
     saveAsks(id: string, asks: Ask[]): Promise<void>
     /** 划中的字在另一种语言的那一段里是哪几截；空的是没有对应的字，null 是没去问 */

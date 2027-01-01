@@ -41,6 +41,7 @@ const jobs = [
   ...['1', '2', '3'].map((n) => [`inline-${n}`, 'tests/e2e-inline.mjs', { PART: n }]),
   ...['1', '2'].map((n) => [`place-${n}`, 'tests/e2e-place.mjs', { PART: n }]),
   ['footnotes', 'tests/e2e-footnotes.mjs'],
+  ['bookmarks', 'tests/e2e-bookmarks.mjs'],
   ['sidebar', 'tests/e2e-sidebar.mjs'],
   ['search', 'tests/e2e-search.mjs'],
   ['errors', 'tests/e2e-errors.mjs'],

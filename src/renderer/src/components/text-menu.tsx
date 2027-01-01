@@ -4,7 +4,7 @@
  */
 import { useRef, useState, type ReactElement, type ReactNode, type RefObject } from 'react'
 import { EditorView } from '@codemirror/view'
-import { ArrowDownToLine, ArrowUpToLine, Bold, ClipboardPaste, Copy, ExternalLink, FilePenLine, FolderSearch, Highlighter, Image, Languages, Link, ListCollapse, MessageSquareQuote, MessageSquareText, NotebookPen, Pencil, RefreshCw, Scissors, Search, Sigma, Grid3x3, Table, TableCellsMerge, TableCellsSplit, Trash2, ZoomIn } from 'lucide-react'
+import { ArrowDownToLine, ArrowUpToLine, Bookmark, Bold, ClipboardPaste, Copy, ExternalLink, FilePenLine, FolderSearch, Highlighter, Image, Languages, Link, ListCollapse, MessageSquareQuote, MessageSquareText, NotebookPen, Pencil, RefreshCw, Scissors, Search, Sigma, Grid3x3, Table, TableCellsMerge, TableCellsSplit, Trash2, ZoomIn } from 'lucide-react'
 import { toast } from 'sonner'
 import type { PairRow } from '@shared/types'
 import type { RowActions } from '@/components/row-editor'
@@ -15,6 +15,7 @@ import type { ArrangeActions } from '@/components/arrange-layer'
 import { layoutItems, toMenu } from '@/lib/layout-items'
 import { tableItems } from '@/lib/table-items'
 import type { MarkActions } from '@/components/mark-layer'
+import type { BookmarkActions } from '@/components/bookmarks'
 import { copyText as copyFrom, pasted } from '@/lib/copy'
 import { isSecondary } from '@/lib/keys'
 import { removeMark } from '@/lib/marks'
@@ -54,9 +55,11 @@ const setNative = (range: Range | null) => {
   if (range) native.addRange(range)
 }
 
-export function TextMenu({ marks, arrange, docId, onViewImage, root, rows, pairs, pairRows, running, onQuote, onRedoTable, onFind, onEditSource, translated, onToggleTranslated, children }: {
+export function TextMenu({ marks, bookmarks, arrange, docId, onViewImage, root, rows, pairs, pairRows, running, onQuote, onRedoTable, onFind, onEditSource, translated, onToggleTranslated, children }: {
   /** 预览页才有：高亮、评论 */
   marks?: RefObject<MarkActions | null>
+  /** 预览页才有：书签 */
+  bookmarks?: RefObject<BookmarkActions | null>
   /** 预览页才有：排版面 */
   arrange?: RefObject<ArrangeActions | null>
   docId: string
@@ -107,6 +110,10 @@ export function TextMenu({ marks, arrange, docId, onViewImage, root, rows, pairs
         ...(short.trim() && !short.includes('\n') && short.length <= 200 ? [{ label: '查找选中内容', icon: <Search />, run: () => onFind(short) }] : [])
       ]
     ]
+    const bookmark = (): Item[][] => {
+      const at = bookmarks?.current?.at(el)
+      return at ? [[{ label: at.marked ? '删除书签' : '添加书签', icon: <Bookmark />, keys: '⌘D', run: at.toggle }]] : []
+    }
     const insert = async () => {
       const text = await readClipboard()
       if (text) document.execCommand('insertText', false, text)
@@ -159,7 +166,7 @@ export function TextMenu({ marks, arrange, docId, onViewImage, root, rows, pairs
         { label: '高亮', icon: <Highlighter />, run: () => void m.highlight() },
         { label: '记笔记', icon: <NotebookPen />, run: () => void m.note() },
         { label: '评论', icon: <MessageSquareText />, run: () => void m.comment() }
-      ], together, ...groups.slice(1)] : groups
+      ], ...bookmark(), together, ...groups.slice(1)] : groups
     }
 
     // ── 没选文字：先是指针下的图片、公式、链接、表格，再是这一段 ──
@@ -261,6 +268,7 @@ export function TextMenu({ marks, arrange, docId, onViewImage, root, rows, pairs
       mark(block)
       out.push([{ label: '复制此段', icon: <Copy />, run: () => copyText(text) }, quote(text)])
     }
+    out.push(...bookmark())
     if (onToggleTranslated) out.push([{ label: translated ? '显示原文' : '显示译文', icon: <Languages />, run: onToggleTranslated }])
     const beside = arrange?.current?.at(el) ?? []
     if (beside.length) out.push(toMenu(beside, (next) => arrange!.current?.apply(next)))

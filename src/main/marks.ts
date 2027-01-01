@@ -1,7 +1,8 @@
-/** 批注（annotations.json）、就地问答（yi-asks.json）与笔记（yi-notes.md）的存取。内容只留在文档文件夹里，不进日志。 */
+/** 批注（annotations.json）、书签（bookmarks.json）、就地问答（yi-asks.json）与笔记（yi-notes.md）的存取。内容只留在文档文件夹里，不进日志。 */
 import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { applyMark, readMarks, type Mark, type MarkOp } from '@shared/marks'
 import { readAsks } from '@shared/quick'
+import { readBookmarks, type Bookmark } from '@shared/bookmarks'
 import type { Ask } from '@shared/types'
 import { editNote, nextVersions, type NoteEdit, type NoteVersion } from '@shared/notes'
 import { NOTES_FILE, atomicWrite, docPath } from './library'
@@ -41,6 +42,23 @@ export const changeMarks = (id: string, op: MarkOp) => inTurn(id, async () => {
   if (next.length) await atomicWrite(await marksFile(id), JSON.stringify(next, null, 1))
   else await rm(await marksFile(id), { force: true })
   return next
+})
+
+const bookmarksFile = (id: string) => docPath(id, 'bookmarks.json')
+export const listBookmarks = (id: string) => inTurn(id, async () => {
+  const path = await bookmarksFile(id)
+  let text: string
+  try { text = await readFile(path, 'utf8') } catch (e) { if (missing(e)) return []; throw e }
+  try {
+    return readBookmarks(JSON.parse(text))
+  } catch {
+    await rename(path, path + '.broken')
+    return []
+  }
+})
+export const saveBookmarks = (id: string, list: Bookmark[]) => inTurn(id, async () => {
+  if (list.length) await atomicWrite(await bookmarksFile(id), JSON.stringify(list, null, 1))
+  else await rm(await bookmarksFile(id), { force: true })
 })
 
 const asksFile = (id: string) => docPath(id, 'yi-asks.json')

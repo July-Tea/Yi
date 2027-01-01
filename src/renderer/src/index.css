@@ -582,6 +582,8 @@
 .yi-excerpt mark, mark.yi-hit { color: var(--foreground); background-color: color-mix(in oklch, var(--warn) 35%, transparent); border-radius: 2px; }
 /* 跨段选区：高亮自己画，输入由藏着的 textarea 接（打拼音时才显出来） */
 /* 右键菜单作用的那一段 */
+/* 书签带：燕尾形，正文左缘和目录里用同一个 */
+.yi-ribbon { background: var(--signal); clip-path: polygon(0 0, 100% 0, 100% 100%, 50% 70%, 0 100%); }
 [data-context] { background-color: color-mix(in oklch, var(--signal) 9%, transparent); }
 :root::highlight(yi-select) { background-color: color-mix(in oklch, var(--signal) 28%, transparent); }
 .yi-selection-proxy {

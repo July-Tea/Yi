@@ -10,7 +10,8 @@ import * as translator from './translator'
 import { setStatusSources, statusOf, touch, translated } from './status'
 import { addWidget, serveWidget, widgetFile } from './widgets'
 import { citePages, pageStart } from './cite-pages'
-import { addNoteImage, changeMarks, listMarks, noteVersions, readNotes, writeNotes, listAsks, saveAsks } from './marks'
+import { addNoteImage, changeMarks, listMarks, noteVersions, readNotes, writeNotes, listAsks, saveAsks, listBookmarks, saveBookmarks } from './marks'
+import type { Bookmark } from '@shared/bookmarks'
 import type { MarkOp } from '@shared/marks'
 import type { TwinJob } from '@shared/twin'
 import { twin } from './twins'
@@ -280,6 +281,8 @@ function registerIpc() {
   handle('marks:change', async (_e, id: string, op: MarkOp) => { await changeMarks(id, op) })
   handle('marks:ask', async (_e, id: string, mark: string, text: string, translated?: string) => (await loadChat()).reply(id, mark, text, chatDeps, translated))
   handle('marks:quick', async (_e, id: string, req: QuickRequest) => (await loadChat()).quick(id, req, chatDeps))
+  handle('marks:bookmarks', (_e, id: string) => listBookmarks(id))
+  handle('marks:saveBookmarks', (_e, id: string, list: Bookmark[]) => saveBookmarks(id, list))
   handle('marks:asks', (_e, id: string) => listAsks(id))
   handle('marks:twin', (_e, id: string, job: Omit<TwinJob, 'row'>) => twin(id, job))
   handle('marks:saveAsks', (_e, id: string, asks: Ask[]) => saveAsks(id, asks))
