@@ -1,5 +1,5 @@
 /**
- * 预览页的书签：右键或 ⌘D 加在段落上，左缘画一条小书签带，目录里按位置列出来。
+ * 预览页的书签：右键或 ⌘D 加在段落上，在移动把手的位置画一个小书签带，目录里按位置列出来。
  * 书签带单独画一层：屏外的段落开了 content-visibility，画到段落外面会被裁掉。
  */
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react'
@@ -7,7 +7,7 @@ import { toast } from 'sonner'
 import { bookmarkPage, type Bookmark } from '@shared/bookmarks'
 import { plainQuote } from '@shared/marks'
 import { documentOwnsKeys } from '@/lib/keys'
-import { PIECE, pieceRow } from '@/lib/place'
+import { GRIP, gripSpot, PIECE, pieceRow } from '@/lib/place'
 
 /** 现在就在眼前这份稿子里的一个书签。 */
 export interface Placed { id: string; label: string; el: HTMLElement }
@@ -134,7 +134,9 @@ export function useBookmarks({ docId, scroller, enabled, sources, shown, content
   return { placed: enabled ? placed : [], actions, remove, rename }
 }
 
-/** 正文左缘的书签带：只作标记。 */
+const RIBBON = { width: 8, height: 14 }
+
+/** 段落左边的书签带：只作标记。和移动把手同一个中心，指上去时让位给把手。 */
 export function BookmarkRibbons({ scroller, bookmarks }: { scroller: RefObject<HTMLDivElement | null>; bookmarks: Bookmarks }) {
   const { placed } = bookmarks
   const [spots, setSpots] = useState<{ id: string; top: number; left: number }[]>([])
@@ -144,12 +146,12 @@ export function BookmarkRibbons({ scroller, bookmarks }: { scroller: RefObject<H
     const measure = () => {
       const zoom = (column as { currentCSSZoom?: number }).currentCSSZoom ?? 1
       const origin = column.getBoundingClientRect()
-      const edge = column.querySelector('.reading')!.getBoundingClientRect().left
+      const least = scroller.current!.getBoundingClientRect().left + 2
       setSpots(placed.filter((p) => p.el.isConnected).map(({ id, el }) => {
-        const box = el.getBoundingClientRect()
-        // 并排的右栏贴着自己那一栏，其余都对齐正文左缘
-        const left = el.parentElement?.classList.contains('yi-column') ? box.left : edge
-        return { id, top: (box.top - origin.top) / zoom + 6, left: (left - origin.left) / zoom - 13 }
+        const spot = gripSpot(el)
+        const x = Math.max(least, spot.left) + GRIP.width / 2
+        const y = spot.top + GRIP.height / 2
+        return { id, top: (y - origin.top) / zoom - RIBBON.height / 2, left: (x - origin.left) / zoom - RIBBON.width / 2 }
       }))
     }
     let frame = 0
@@ -160,5 +162,5 @@ export function BookmarkRibbons({ scroller, bookmarks }: { scroller: RefObject<H
     measure()
     return () => { observer.disconnect(); column.removeEventListener('contentvisibilityautostatechange', soon, true); cancelAnimationFrame(frame) }
   }, [scroller, placed])
-  return <>{spots.map((s) => <span key={s.id} aria-hidden="true" data-bookmark="" className="yi-ribbon pointer-events-none absolute h-3 w-[7px] opacity-60 select-none" style={{ top: s.top, left: s.left }} />)}</>
+  return <>{spots.map((s) => <span key={s.id} aria-hidden="true" data-bookmark="" className="yi-ribbon pointer-events-none absolute opacity-60 select-none" style={{ top: s.top, left: s.left, ...RIBBON }} />)}</>
 }

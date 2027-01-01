@@ -51,6 +51,16 @@ await page.keyboard.press('Meta+d')
 await wait()
 assert.equal(saved().length, 2)
 assert.equal(await page.locator('[data-bookmark]').count(), 2, '正文左缘各有一条书签带')
+// 书签带和移动把手在同一个位置：指上去时把手盖住它
+const center = (b) => [b.x + b.width / 2, b.y + b.height / 2]
+await text(3).hover()
+await wait()
+const [grip, ribbon] = [center(await page.locator('[data-grip]').boundingBox()), center(await page.locator('[data-bookmark]').first().boundingBox())]
+assert(Math.abs(grip[0] - ribbon[0]) < 1 && Math.abs(grip[1] - ribbon[1]) < 1, `把手和书签带同一个中心：${grip} / ${ribbon}`)
+await page.screenshot({ path: join(data, 'grip.png') })
+await text(7).hover()
+await wait()
+await page.screenshot({ path: join(data, 'ribbon.png') })
 await openToc()
 assert.deepEqual(await rows(), ['Bookmark Paper', 'First', para(3), 'Second', para(7)], '书签按位置插在标题之间')
 await page.screenshot({ path: join(data, 'toc.png') })

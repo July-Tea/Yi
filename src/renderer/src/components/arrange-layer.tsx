@@ -6,7 +6,7 @@ import { useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, type
 import { GripVertical } from 'lucide-react'
 import { endOf, groupAt, imageLook, isImage, markerOf, moveTo, place, removeRows, resize, sectionOf, setImageWidth, unitOf, wholeOf, type Drop } from '@shared/columns'
 import { setLooks } from '@shared/table-layout'
-import { PIECE, pieceRow } from '@/lib/place'
+import { GRIP, gripSpot, PIECE, pieceRow } from '@/lib/place'
 import { columnRuleAt, dragColumn, type ColumnRule } from '@/lib/column-drag'
 import { template } from '@/lib/columns'
 import { layoutItems, rowItem, type LayoutItem } from '@/lib/layout-items'
@@ -60,7 +60,6 @@ const previewSurface = (scroller: RefObject<HTMLElement | null>, starts: () => n
 type Box = { left: number; top: number; width: number; height: number }
 interface Hover { row: number; handle: { x: number; y: number }; image: Box | null; gaps: { x: number; top: number; height: number }[] }
 
-const HANDLE = 20
 /** 并排的最窄一栏占多少 */
 const NARROWEST = 0.12
 const MIN_IMAGE = 0.1
@@ -100,12 +99,7 @@ export function ArrangeLayer({ scroller, blocks, starts, surface, disabled, acti
     const box = layer.current?.getBoundingClientRect()
     if (!box) return null
     const row = on.row(el)
-    const home = el.closest<HTMLElement>('.yi-column, .reading')!.getBoundingClientRect()
-    const own = el.getBoundingClientRect()
-    const wide = el.classList.contains('yi-table') ? Math.min(home.left, own.left) : home.left
-    const media = el.classList.contains('cm-line') ? null : el.querySelector('img, table')
-    const style = getComputedStyle(el)
-    const leading = (parseFloat(style.lineHeight) || 24) + 2 * (parseFloat(style.paddingTop) || 0)
+    const spot = gripSpot(el)
     const img = isImage(blocks[row] ?? '') && !on.ownsImage?.(el) ? el.querySelector('img') : null
     const pic = img?.getBoundingClientRect()
     const group = el.closest<HTMLElement>('.yi-columns')
@@ -113,7 +107,7 @@ export function ArrangeLayer({ scroller, blocks, starts, surface, disabled, acti
     const g = group?.getBoundingClientRect()
     return {
       row,
-      handle: { x: Math.max(2, wide - box.left - HANDLE - 4), y: (media?.getBoundingClientRect() ?? own).top - box.top + (media ? 2 : (leading - HANDLE) / 2) },
+      handle: { x: Math.max(2, spot.left - box.left), y: spot.top - box.top },
       image: pic && pic.width > 60 ? { left: pic.left - box.left, top: pic.top - box.top, width: pic.width, height: pic.height } : null,
       gaps: columns.slice(1).map((c, i) => ({ x: (columns[i].right + c.left) / 2 - box.left, top: g!.top - box.top, height: g!.height }))
     }
@@ -131,7 +125,7 @@ export function ArrangeLayer({ scroller, blocks, starts, surface, disabled, acti
       if (target && layer.current?.contains(target)) return // 停在把手上
       let el = on.piece(target)
       // 在左侧留白、栏缝里：看它右边那一段，去够把手的路上不会消失
-      if (!el) el = on.piece(document.elementFromPoint(x + HANDLE + 14, y))
+      if (!el) el = on.piece(document.elementFromPoint(x + GRIP.width + 18, y))
       if (!el && target?.closest('.yi-columns')) return
       const next = el && root.contains(el) ? measure(el) : null
       const edge = on.notes || !el || !next ? null : columnRuleAt(target, x, () => blocks[next.row])
@@ -417,7 +411,7 @@ export function ArrangeLayer({ scroller, blocks, starts, surface, disabled, acti
           <button
             type="button" tabIndex={-1} aria-label="移动这一段" data-grip="" onPointerDown={grab}
             style={{ left: hover.handle.x, top: hover.handle.y }}
-            className="text-muted-foreground/60 hover:text-foreground hover:bg-accent pointer-events-auto absolute z-10 flex h-5 w-4 cursor-grab items-center justify-center rounded"
+            className="bg-background text-muted-foreground/60 hover:text-foreground hover:bg-accent pointer-events-auto absolute z-10 flex h-5 w-4 cursor-grab items-center justify-center rounded"
           ><GripVertical className="size-3.5" /></button>
           {sized && hover.gaps.map((g, k) => (
             <div key={k} data-gap={k} onPointerDown={(e) => stretch(e, k)} onDoubleClick={() => commit(resize(blocks, hover.row, sized.widths.map(() => 1)))}

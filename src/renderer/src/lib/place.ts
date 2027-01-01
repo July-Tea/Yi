@@ -178,3 +178,16 @@ export const inView = (scroller: HTMLElement, at: number) => {
   const box = scroller.getBoundingClientRect()
   return at >= box.top && at <= box.bottom
 }
+
+export const GRIP = { width: 16, height: 20 }
+
+/** 段落左边那个位置（视口坐标的左上角）：移动把手和书签带都放这里，指上去把手正好盖住书签。 */
+export function gripSpot(el: HTMLElement): { left: number; top: number } {
+  const home = el.closest<HTMLElement>('.yi-column, .reading')!.getBoundingClientRect()
+  const own = el.getBoundingClientRect()
+  const wide = el.classList.contains('yi-table') ? Math.min(home.left, own.left) : home.left
+  const media = el.classList.contains('cm-line') ? null : el.querySelector('img, table')
+  const style = getComputedStyle(el)
+  const leading = (parseFloat(style.lineHeight) || 24) + 2 * (parseFloat(style.paddingTop) || 0)
+  return { left: wide - GRIP.width - 8, top: media ? media.getBoundingClientRect().top + 2 : own.top + (leading - GRIP.height) / 2 }
+}
