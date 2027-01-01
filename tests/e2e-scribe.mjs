@@ -1,4 +1,4 @@
-// 端到端：转录。ENGINE=claude、codex 时由（假的）Claude Code、Codex 来做，走的每一步都要和接口模型一样；中途改了设置也不换。
+// 端到端：转录。中途改了设置，仍用开始时的模型。OLD=1：以前用 Claude Code 开始、停在半路的，改用设置里的模型接着做。
 // 定目标 → Agent 看页、裁图、写稿 → 要联网时在页面上点头 → 暂停、重开窗口后续做 → 交稿。沙箱是真的，模型是假的。
 import assert from 'node:assert/strict'
 import { createServer } from 'node:http'
@@ -7,8 +7,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { launch } from './launch.mjs'
 
-const CODEX = process.env.ENGINE === 'codex'
-const CLAUDE = process.env.ENGINE === 'claude' || CODEX // 由本机的程序来做
+const OLD = !!process.env.OLD
 const asked = []
 const wrong = [] // 找错了模型的请求
 let hold = null // 停在这一步，等测试放行
@@ -27,32 +26,29 @@ const server = createServer(async (req, res) => {
   let body = ''
   for await (const c of req) body += c
   const ask = JSON.parse(body)
-  const viaClaude = req.url.startsWith('/local')
-  if (viaClaude !== CLAUDE) wrong.push(req.url)
+  if (ask.model !== NAME) wrong.push(ask.model)
   const card = '{"title":"Branch Headcount","authors":[],"year":null,"venue":"","doi":""}'
-  if (viaClaude && !ask.tools.length) return res.end(JSON.stringify({ text: card }))
-  if (!viaClaude && !ask.stream) { // 做完后的文献卡片
+  if (!ask.stream) { // 做完后的文献卡片
     res.writeHead(200, { 'content-type': 'application/json' })
     return res.end(JSON.stringify({ id: 'c', object: 'chat.completion', created: 0, model: 'mock', choices: [{ index: 0, finish_reason: 'stop', message: { role: 'assistant', content: card } }] }))
   }
   asked.push(ask)
   const step = script[Math.min(at, script.length - 1)]
-  if (!viaClaude) res.writeHead(200, { 'content-type': 'text/event-stream' })
+  res.writeHead(200, { 'content-type': 'text/event-stream' })
   if (step.hold && hold) { let gone = false; res.on('close', () => { gone = true }); await hold; if (gone) return }
   at++
-  if (viaClaude) return res.end(JSON.stringify({ text: step.say, calls: step.calls }))
   const chunk = (delta, reason) => `data: ${JSON.stringify({ id: 'x', model: 'mock', choices: [{ index: 0, delta, finish_reason: reason }] })}\n\n`
   res.write(chunk({ role: 'assistant', content: step.say }, null))
   step.calls.forEach((c, i) => res.write(chunk({ tool_calls: [{ index: i, id: `c${at}-${i}`, type: 'function', function: { name: c.name, arguments: JSON.stringify(c.args) } }] }, null)))
   res.end(chunk({}, step.calls.length ? 'tool_calls' : 'stop') + 'data: [DONE]\n\n')
 })
 await new Promise((r) => server.listen(0, '127.0.0.1', r))
-const data = mkdtempSync(join(tmpdir(), CLAUDE ? `yi-scribe-${process.env.ENGINE}-` : 'yi-scribe-'))
+const data = mkdtempSync(join(tmpdir(), 'yi-scribe-'))
 mkdirSync(join(data, 'lib'))
 writeFileSync(join(data, '.env'), `LIBRARY_DIR="${join(data, 'lib')}"\n`)
 const url = `http://127.0.0.1:${server.address().port}/v1`
-const env = { AGENT_API_KEY: 'fake-secret-key', AGENT_MODEL: 'mock', AGENT_BASE_URL: url, LLM_BASE_URL: '', LLM_MODEL: '', LLM_API_KEY: '', YI_CLAUDE_BIN: join(import.meta.dirname, 'fixtures/fake-claude.mjs'), FAKE_CLAUDE_URL: url.replace('/v1', '/local'), YI_CODEX_BIN: join(import.meta.dirname, 'fixtures/fake-codex.mjs'), FAKE_CODEX_URL: url.replace('/v1', '/local'), AGENT_CLAUDE_CODE: CLAUDE && !CODEX ? 'opus' : '', AGENT_CODEX: CODEX ? 'gpt-small' : '' }
-const NAME = CODEX ? 'Codex（gpt-small）' : CLAUDE ? 'Claude Code（Opus）' : 'mock'
+const env = { AGENT_API_KEY: 'fake-secret-key', AGENT_MODEL: 'mock', AGENT_BASE_URL: url, LLM_BASE_URL: '', LLM_MODEL: '', LLM_API_KEY: '' }
+const NAME = 'mock', OTHER = 'other'
 let app = await launch(data, env)
 let page = await app.firstWindow()
 const errors = []
@@ -106,7 +102,6 @@ try {
   assert.match(first, /目标标记甲/); assert.match(first, /规则标记乙/)
   assert.deepEqual(asked[0].tools.map((t) => t.name ?? t.function.name).sort(), ['bash', 'capture_figure', 'edit', 'find_figure', 'find_page', 'get_goal', 'read', 'update_goal', 'view_page', 'write', 'zoom_page'])
   await page.locator('header').getByText(NAME).waitFor()
-  if (CLAUDE) await page.locator('[data-quota]').getByText(/5 小时已用 \d+%/).waitFor()
   await shot('ask')
   await card.getByRole('button', { name: '不允许' }).click()
   await card.waitFor({ state: 'detached' })
@@ -149,19 +144,24 @@ try {
   await shot('paused')
   hold = null; release()
   await app.close()
-  // 设置换成了另一种模型：这一篇仍用开始时的做完
-  app = await launch(data, { ...env, AGENT_CLAUDE_CODE: CLAUDE ? '' : 'opus', AGENT_CODEX: '' })
-  page = await app.firstWindow(); await ready()
   const id = readdirSync(join(data, 'lib')).find((n) => n.includes('probe'))
+  if (OLD) {
+    const file = join(data, 'lib', id, '.scribe/run.json'), run = JSON.parse(readFileSync(file, 'utf8'))
+    writeFileSync(file, JSON.stringify({ ...run, engine: { claude: 'opus' }, view: { ...run.view, using: 'Claude Code（Opus）' } }))
+  }
+  // 设置换成了另一个模型：这一篇仍用开始时的做完
+  app = await launch(data, OLD ? { ...env, AGENT_CLAUDE_CODE: 'opus', LLM_CODEX: 'gpt' } : { ...env, AGENT_MODEL: OTHER })
+  page = await app.firstWindow(); await ready()
   await page.locator(`[data-doc="${id}"]`).click()
   await heading('已暂停')
   await page.getByText('第一页有一张图，裁下来。').waitFor()
   await page.getByText('图注不要用引用格式').waitFor()
-  await page.locator('header').getByText(NAME).waitFor()
+  if (OLD) assert(!(await page.locator('[data-scribe] header').innerText()).includes('Claude')); else await page.locator('header').getByText(NAME).waitFor()
   await page.locator('[data-scribe-pdf] canvas').first().waitFor() // 分栏记得住
   await page.getByRole('button', { name: 'PDF', exact: true }).click(); assert(!(await page.locator('[data-scribe-pdf]').isVisible()))
   await page.getByLabel('和 Agent 说').fill('第二页别漏了')
   await page.getByLabel('和 Agent 说').press('Enter')
+  await page.locator('header').getByText(NAME).waitFor()
 
   // ── 交稿 ──
   const folder = join(data, 'lib', id)
@@ -173,7 +173,7 @@ try {
   assert(existsSync(join(folder, 'assets', 'pdf-p1-1.png')))
   const all = JSON.stringify(asked.at(-1).messages)
   assert.match(all, /第二页别漏了/); assert.equal(all.split('图注不要用引用格式').length, 2, '纠偏的话送到一次，不丢不重')
-  const boxed = asked.at(-1).messages.filter((m) => m.role === 'tool' || (CLAUDE && m.role === 'user')).map((m) => JSON.stringify(m.content)).join('')
+  const boxed = asked.at(-1).messages.filter((m) => m.role === 'tool').map((m) => JSON.stringify(m.content)).join('')
   assert(!boxed.includes('pdfHash'), '工作文件夹外的文件读不到'); assert(!boxed.includes('Shared'), '用户目录列不出来')
   await page.locator('.reading').getByText('Second page text.').waitFor(); await shot('done')
   const swept = ['.scribe/session.sqlite', 'workspace', '.ai-cache']
@@ -202,7 +202,7 @@ try {
   // 做完了再重新识别，才轮到设置里现在选的
   assert.deepEqual(wrong, [], '中途没有换过模型')
   await again()
-  await page.getByText(`这篇从头到尾用 ${CLAUDE ? 'mock' : 'Claude Code（Opus）'}`).waitFor()
+  await page.getByText(`这篇从头到尾用 ${OLD ? NAME : OTHER}`).waitFor()
   await app.close(); app = await launch(data, env); page = await app.firstWindow(); await ready()
   await page.locator(`[data-doc="${id}"]`).click(); await page.getByText(`这篇从头到尾用 ${NAME}`).waitFor()
   script.splice(0, script.length,

@@ -150,6 +150,11 @@ test('最多重试五次；中间做成一步就重新数；密钥不对不重�
   model(...Array.from({ length: 4 }, busy), call('change'), ...Array.from({ length: 4 }, busy), say({ content: '好' }))
   expect(await go(next)).toMatchObject({ reply: '好' })
   expect(c.ran).toBe(1)
+  // 总是做成一步又断：不能没完没了
+  const rough = await setup({ tools: [c.tool], retry: [1, 1, 1, 1, 1] })
+  model(...Array.from({ length: 60 }, (_, k) => (k % 2 ? call('change') : busy())))
+  expect((await go(rough)).stopped).toContain('overloaded')
+  expect(c.ran).toBe(11)
   model(new Response('{"error":{"message":"Invalid API key"}}', { status: 401, headers: { 'content-type': 'application/json' } }))
   expect((await go(await setup({ retry: [1] }))).stopped).toContain('Invalid API key')
   expect(fetch).toHaveBeenCalledTimes(1)

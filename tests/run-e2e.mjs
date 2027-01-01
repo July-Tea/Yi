@@ -48,8 +48,6 @@ const jobs = [
   ['search', 'tests/e2e-search.mjs'],
   ['errors', 'tests/e2e-errors.mjs'],
   ['model-test', 'tests/e2e-model-test.mjs'],
-  ['claude', 'tests/e2e-claude.mjs'],
-  ['codex', 'tests/e2e-codex.mjs'],
   ['pdf-resize', 'tests/e2e-pdf-resize.mjs'],
   ['live-draft', 'tests/e2e-live-draft.mjs'],
   ...['1', '2'].map((n) => [`smart-zoom-${n}`, 'tests/e2e-smart-zoom.mjs', { PART: n }]),
@@ -59,22 +57,21 @@ const jobs = [
   ['resume', 'tests/e2e-resume.mjs'],
   ['work', 'tests/e2e-work.mjs'],
   ['scribe', 'tests/e2e-scribe.mjs'],
-  ['scribe-claude', 'tests/e2e-scribe.mjs', { ENGINE: 'claude' }],
-  ['scribe-codex', 'tests/e2e-scribe.mjs', { ENGINE: 'codex' }],
+  ['scribe-old', 'tests/e2e-scribe.mjs', { OLD: '1' }],
   ['scribe-many', 'tests/e2e-scribe-many.mjs']
 ]
 const wanted = process.argv.slice(2)
 const queue = jobs.filter(([name]) => !wanted.length || wanted.some((w) => name.includes(w)))
 if (!queue.length) { console.error('没有匹配的测试：' + wanted.join(' ')); process.exit(1) }
 // 最长的几份先跑，免得最后只剩它们在跑
-const LONG = ['study', 'codex', 'claude', 'model-test', 'reading', 'chat', 'scribe', 'e2e-4', 'note-layout', 'smart-zoom', 'place']
+const LONG = ['study', 'model-test', 'reading', 'chat', 'scribe', 'e2e-4', 'note-layout', 'smart-zoom', 'place']
 queue.sort((a, b) => Number(LONG.some((n) => b[0].startsWith(n))) - Number(LONG.some((n) => a[0].startsWith(n))))
 const parallel = Number(process.env.E2E_JOBS) || Math.max(2, Math.min(10, availableParallelism() - 2)) // 多数时间在等界面，不怎么吃 CPU
 
 const run = ([name, file, env]) => new Promise((done) => {
   const t = performance.now()
   let out = ''
-  const child = spawn(process.execPath, [file], { env: { YI_CLAUDE_BIN: '/nonexistent/claude', YI_CODEX_BIN: '/nonexistent/codex', ...process.env, ...env } })
+  const child = spawn(process.execPath, [file], { env: { ...process.env, ...env } })
   child.stdout.on('data', (d) => (out += d))
   child.stderr.on('data', (d) => (out += d))
   child.on('close', (code) => {

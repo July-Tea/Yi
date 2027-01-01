@@ -3,7 +3,7 @@ import { readFile } from 'node:fs/promises'
 import { readTwin, TWIN_SYSTEM, twinKey, twinPrompt, type Span, type TwinJob } from '@shared/twin'
 import { twinFailure, type TwinReply } from '@shared/twin-queue'
 import { atomicWrite, docPath } from './library'
-import { configured, isLocal, Llm, LlmError, parseJson } from './llm'
+import { configured, Llm, LlmError, parseJson } from './llm'
 import { logger, ms } from './log'
 import { workerOf } from './models'
 import { canRetry, reasonOf } from './reason'
@@ -11,10 +11,7 @@ import { getSettings } from './settings'
 
 const log = logger('twins')
 const TIMEOUT = 45_000
-/** 本机的 Claude Code、Codex 起得慢，网络不稳时还要自己重连几回：给短了，白花了钱又拿不到结果 */
-const LOCAL_TIMEOUT = 120_000
-const LANES = 6
-const LOCAL_LANES = 2
+const lanes = 6
 /** 太长的段（整张大表）不问，标到行、标到段就行 */
 const LONGEST = 16_000
 const KEEP = 3000
@@ -52,13 +49,11 @@ export async function twin(id: string, job: Omit<TwinJob, 'row'>, cachedOnly = f
 async function ask(id: string, key: string, job: Omit<TwinJob, 'row'>, cachedOnly: boolean): Promise<TwinReply> {
   const settings = await getSettings()
   const conf = workerOf(settings)
-  const local = isLocal(conf)
-  const lanes = local ? LOCAL_LANES : LANES
   const known = (await book(id))[key]
   if (known) return { spans: known, lanes }
   if (!settings.syncMarks || job.from.length + job.to.length > LONGEST || !configured(conf)) return { spans: null, lanes }
   if (cachedOnly) return { miss: true, lanes }
-  const llm = new Llm(conf, { timeoutMs: local ? LOCAL_TIMEOUT : TIMEOUT, backoffMs: [] })
+  const llm = new Llm(conf, { timeoutMs: TIMEOUT, backoffMs: [] })
   const t = performance.now()
   const name = key.slice(0, 8)
   let spans: Span[] = []

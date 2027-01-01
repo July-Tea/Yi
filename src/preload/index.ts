@@ -1,6 +1,6 @@
 import { contextBridge, ipcRenderer, webUtils } from 'electron'
 import type { ScribeEvent } from '@shared/scribe'
-import type { ChatEvent, MarkEvent, TranslateEvent, YiApi, ClaudeUsage } from '@shared/types'
+import type { ChatEvent, MarkEvent, TranslateEvent, YiApi } from '@shared/types'
 
 const invoke = (channel: string, ...args: unknown[]) => ipcRenderer.invoke(channel, ...args)
 
@@ -121,13 +121,6 @@ const api: YiApi = {
     get: () => invoke('settings:get'),
     set: (v) => invoke('settings:set', v),
     busy: () => invoke('settings:busy'),
-    claude: (force) => invoke('settings:claude', force),
-    codex: (force) => invoke('settings:codex', force),
-    onClaudeUsage: (listener) => {
-      const handler = (_: unknown, usage: ClaudeUsage) => listener(usage)
-      ipcRenderer.on('claude:usage', handler)
-      return () => ipcRenderer.removeListener('claude:usage', handler)
-    },
     pickLibraryDir: () => invoke('settings:pickLibraryDir'),
     test: (run, v, check) => invoke('settings:test', run, v, check),
     stopTest: (run) => invoke('settings:stopTest', run)

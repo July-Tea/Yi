@@ -22,14 +22,6 @@ export interface Settings {
   agentBaseUrl: string
   agentModel: string
   agentKey: string
-  /** Agent 模型用本机的 Claude Code：opus、sonnet、haiku，或 default（它自己设的模型）；空的就是自定义，用上面填的接口 */
-  agentClaude: string
-  /** 或用本机的 Codex：模型名。和 agentClaude 只填一个 */
-  agentCodex: string
-  /** 翻译模型同样 */
-  workerClaude: string
-  /** 翻译模型用本机的 Codex：模型名；空的就是不用。和 workerClaude 只填一个 */
-  workerCodex: string
   /** 转换完成后，按内容把文献放进已有的合适文件夹（不会新建文件夹） */
   autoFile: boolean
   /** 转换完成后自动开始翻译 */
@@ -43,16 +35,7 @@ export interface Settings {
   notifySound: boolean
 }
 
-/** Claude Code 的一项额度：用了百分之几，什么时候恢复 */
-export interface ClaudeLimit { name: string; percent: number; resets: number | null }
-/** 本机的 Claude Code：装没装、登录没有、额度。不含账号信息 */
-export interface ClaudeStatus { installed: boolean; version?: string; signedIn: boolean; /** 用的是自己配的接口（三方 API 等），没有额度可看 */ own?: boolean; plan?: string; limits: ClaudeLimit[] }
-/** 本机的 Codex。用户自己配了模型服务的，不登录也算 signedIn；models 是它现在能用的，preferred 是它自己设的那个 */
-export interface CodexStatus extends ClaudeStatus { models: { id: string; name: string }[]; preferred?: string }
-/** 额度有变化。low：清洗、翻译在用，而且剩得不多了，要提醒的那几项 */
-export interface ClaudeUsage { source: 'claude' | 'codex'; limits: ClaudeLimit[]; low: ClaudeLimit[] }
-
-/** 设置里测试模型的各项：前四项是 Agent 模型要会的，translate 给翻译模型。用 Claude Code、Codex 时只试 toolImage，它把前三项都包含了 */
+/** 设置里测试模型的各项：前四项是 Agent 模型要会的，translate 给翻译模型 */
 export type ModelCheck = 'reply' | 'image' | 'tool' | 'toolImage' | 'translate'
 export interface ModelCheckResult {
   ok: boolean
@@ -151,7 +134,7 @@ export interface ExportResult {
 
 export type TranslateEvent =
   | { id: string; file: string; type: 'row'; row: Pick<PairRow, 'index' | 'status' | 'translation' | 'error' | 'manual'> }
-  | { id: string; file: string; type: 'end'; cancelled: boolean; saveError?: string; failed?: number; /** 失败的原因 */ reason?: string; /** 额度用完、没登录，提前停下时还没译的段数 */ left?: number }
+  | { id: string; file: string; type: 'end'; cancelled: boolean; saveError?: string; failed?: number; /** 失败的原因 */ reason?: string }
 
 export interface AppInfo {
   name: string
@@ -321,7 +304,7 @@ export interface ChatRequest {
 /** 从 PDF 截下来的图 */
 export interface Capture { file: string; page: number; width: number; height: number }
 
-/** 要用户点头的事。outside：要在沙箱外面跑这条命令；不然是联网，没有 host 的是整条命令要联网（Codex 的沙箱不能按网站放行） */
+/** 要用户点头的事。outside：要在沙箱外面跑这条命令；不然是要访问 host */
 export interface SandboxAsk { host?: string; command: string; outside?: boolean; reason?: string }
 export type ChatEvent = { id: string; mode: ChatMode } & (
   | { type: 'activity'; activity: ChatActivity }
@@ -488,7 +471,7 @@ export interface YiApi {
     update(id: string, patch: Partial<Pick<Preference, 'text' | 'enabled'>>): Promise<Preference[]>
     remove(id: string): Promise<Preference[]>
   }
-  settings: { get(): Promise<Settings>; /** 正在做的不受影响，用开工时的模型做完 */ set(value: Settings): Promise<Settings>; /** 正在转录、转换、翻译的有几篇 */ busy(): Promise<number>; claude(force?: boolean): Promise<ClaudeStatus>; codex(force?: boolean): Promise<CodexStatus>; onClaudeUsage(listener: (usage: ClaudeUsage) => void): () => void; pickLibraryDir(): Promise<string | null>; /** 用还没保存的值测模型 */ test(run: string, value: Settings, check: ModelCheck): Promise<ModelCheckResult>; stopTest(run: string): Promise<void> }
+  settings: { get(): Promise<Settings>; /** 正在做的不受影响，用开工时的模型做完 */ set(value: Settings): Promise<Settings>; /** 正在转录、转换、翻译的有几篇 */ busy(): Promise<number>; pickLibraryDir(): Promise<string | null>; /** 用还没保存的值测模型 */ test(run: string, value: Settings, check: ModelCheck): Promise<ModelCheckResult>; stopTest(run: string): Promise<void> }
   figures: {
     /** 把误认成表格的图换回原页截图；只返回改好的全文，不写稿子 */
     restore(id: string, text: string): Promise<Refigured>

@@ -24,7 +24,7 @@ import { imageEngine } from '../image-engine'
 import { atomicWrite, docPath, newFolderName, readMeta, sha256File, writeMeta } from '../library'
 import { configured } from '../llm'
 import { preferencePrompt } from '../memory'
-import { agentOf, modelName, workerOf } from '../models'
+import { agentOf, workerOf } from '../models'
 import { notify, waitingForUser } from '../notify'
 import { PdfPages } from '../pdfpages'
 import { reasonOf, retryWords } from '../reason'
@@ -35,7 +35,7 @@ import { DEFAULT_GOAL, DEFAULT_RULES, SCRIBE_SYSTEM, scribePrompt } from './prom
 type Emit = (event: ScribeEvent) => void
 /** hosts：用户放行过的网站，只对这一篇有效 */
 /** 开始时用的模型，做到底都是它。只记名字和地址，密钥仍从设置里取 */
-type Engine = { claude: string } | { codex: string } | { baseUrl: string; model: string }
+type Engine = { baseUrl: string; model: string }
 interface Saved { view: ScribeView; parts: ChatReplyPart[]; hosts: string[]; engine?: Engine }
 interface Doc extends Saved {
   controller?: AbortController
@@ -61,6 +61,8 @@ const fileOf = async (id: string) => join(await dirOf(id), 'run.json')
 export const defaults = () => ({ goal: DEFAULT_GOAL, rules: DEFAULT_RULES })
 
 const fresh = async (id: string): Promise<Doc> => ({ view: { id, state: 'setup', ...defaults(), doing: '', spent: 0 }, parts: [], hosts: [] })
+/** 以前能用 Claude Code、Codex 转录，现在去掉了：那样开始、没做完的，改用设置里的模型接着做 */
+const GONE = /^(Claude Code|Codex)(（.*）)?$/
 const load = (id: string) => {
   let doc = docs.get(id)
   if (!doc) docs.set(id, doc = (async () => {
@@ -68,6 +70,7 @@ const load = (id: string) => {
     if (!saved) return fresh(id)
     // 上次是退出或崩溃时断开的：停在原处，由用户点继续
     if (saved.view.state === 'running' || saved.view.state === 'queued') Object.assign(saved.view, { state: 'paused', error: undefined })
+    if (saved.view.state !== 'done' && GONE.test(saved.view.using ?? '')) saved.view.using = saved.engine = undefined
     return { ...saved, view: { ...saved.view, doing: '', ask: undefined }, parts: settle(saved.parts) }
   })())
   return doc
@@ -83,21 +86,19 @@ const save = async (id: string, doc: Doc) => {
 }
 const saveSoon = (id: string, doc: Doc) => { doc.timer ??= setTimeout(() => void save(id, doc).catch(() => {}), 2000) }
 
-const engineOf = (s: Settings): Engine => (s.agentCodex ? { codex: s.agentCodex } : s.agentClaude ? { claude: s.agentClaude } : { baseUrl: s.agentBaseUrl, model: s.agentModel })
-/** 以前开始的没记下来：从当时显示的名字认 */
-const oldEngine = (using: string, s: Settings): Engine => {
-  const claude = /^Claude Code（(\w+)）$/.exec(using)?.[1].toLowerCase()
-  return claude ? { claude } : { baseUrl: s.agentBaseUrl, model: using }
+const engineOf = (s: Settings): Engine => ({ baseUrl: s.agentBaseUrl, model: s.agentModel })
+function engineFor({ engine, view }: Doc, s: Settings): Engine {
+  if (engine?.baseUrl) return engine
+  // 更早的没记下来：从当时显示的名字认
+  return view.using ? { baseUrl: s.agentBaseUrl, model: view.using } : engineOf(s)
 }
 /** 把设置里的 Agent 模型换成这一篇开始时用的那个；翻译模型没单独填的，跟着它走 */
 function lock(s: Settings, engine: Engine): Settings {
-  if ('claude' in engine) return { ...s, agentClaude: engine.claude, agentCodex: '' }
-  if ('codex' in engine) return { ...s, agentClaude: '', agentCodex: engine.codex }
   if (engine.baseUrl !== s.agentBaseUrl) throw new Error(`这篇是用 ${engine.model} 开始的，它的接口地址已经不在设置里了。把地址改回来再继续，或者重新开始`)
-  return { ...s, agentClaude: '', agentCodex: '', agentModel: engine.model }
+  return { ...s, agentModel: engine.model }
 }
 
-const chosen = (s: Settings) => { const conf = agentOf(s); return conf.model ? modelName(conf) : undefined }
+const chosen = (s: Settings) => s.agentModel || undefined
 /** 设置改了：还没开始的，页面上写的模型跟着变 */
 export async function settingsChanged(emit: Emit) {
   const using = chosen(await getSettings())
@@ -184,7 +185,7 @@ export async function start(id: string, goal: string, rules: string, emit: Emit)
   if (!goal.trim()) throw new Error('先写下目标')
   const settings = await getSettings()
   doc.engine = engineOf(settings)
-  Object.assign(doc.view, { goal: goal.trim(), rules: rules.trim(), using: modelName(agentOf(settings)) })
+  Object.assign(doc.view, { goal: goal.trim(), rules: rules.trim(), using: settings.agentModel })
   await launch(id, doc, emit)
 }
 
@@ -274,13 +275,13 @@ function describe(tool: string, args: Record<string, unknown>): Pick<ChatActivit
 
 async function launch(id: string, doc: Doc, emit: Emit) {
   const settings = await getSettings()
-  doc.engine ??= doc.view.using ? oldEngine(doc.view.using, settings) : engineOf(settings)
+  doc.engine = engineFor(doc, settings)
   const conf = agentOf(lock(settings, doc.engine))
   if (!configured(conf)) throw new Error('请先在设置中配置 Agent 模型')
   // 上面等设置的时候又点了一次：已经在做或在排队了
   if (active.has(id) || line.some((w) => w.id === id)) return
   line.push({ id, doc, emit })
-  Object.assign(doc.view, { state: 'queued', error: undefined, using: modelName(conf) })
+  Object.assign(doc.view, { state: 'queued', error: undefined, using: conf.model })
   next()
   if (doc.view.state === 'queued') emit({ id, type: 'view', view: { ...doc.view } })
   await save(id, doc) // 马上存：用哪个模型从这一刻起就定了

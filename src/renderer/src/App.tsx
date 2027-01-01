@@ -6,7 +6,6 @@ import { useDropzone } from 'react-dropzone'
 import { FileDown, FileUp, KeyRound, PanelRight, RotateCcw } from 'lucide-react'
 import { usePanelRef } from 'react-resizable-panels'
 import { toast } from 'sonner'
-import { agentReady, usedOf, whenOf } from '@/lib/claude'
 import type { DocRecord, FolderRecord } from '@shared/types'
 import type { LibraryQuery } from '@shared/library-search'
 import { AppSidebar, SidebarToggle } from '@/components/app-sidebar'
@@ -161,20 +160,15 @@ export default function App() {
     const title = watched.current.docs.find((d) => d.id === e.id)?.title
     if (!title) return
     if (e.saveError) toast.error('译文没有保存到磁盘', { description: `${title}：${e.saveError}` })
-    else if (e.failed && e.left) toast.warning(`翻译停下了，还有 ${e.failed + e.left} 段没译`, { description: `${title}：${e.reason}` })
     else if (e.failed) toast.warning(`翻译完成，${e.failed} 段失败`, { description: `${title}：${e.reason ?? '打开「翻译」页可重试失败的段落'}` })
     else toast.success('翻译完成', { description: title })
-  }), [])
-  // 翻译在用 Claude Code 或 Codex，额度用过 90%：每多用 1% 说一次，同一项只留最新的一条
-  useEffect(() => window.yi.settings.onClaudeUsage(({ source, low }) => {
-    for (const l of low) toast.warning(`${source === 'codex' ? 'Codex' : 'Claude Code'} 的${/^\d/.test(l.name) ? ' ' : ''}${l.name}额度${usedOf(l) < 100 ? `已用 ${usedOf(l)}%` : '用完了'}`, { id: `${source}-${l.name}`, description: `翻译正在用它${l.resets ? `，${whenOf(l.resets)} 恢复` : ''}。可以在设置里换成自定义。` })
   }), [])
   useEffect(() => window.yi.app.onOpenDoc(setActiveId), [])
   useEffect(() => setViewing(activeId), [activeId])
   const lastStage = useRef<Record<string, string>>({})
   useEffect(() => {
     void window.yi.settings.get().then((s) => {
-      setConfigured(agentReady(s))
+      setConfigured(!!s.agentKey)
     })
   }, [settingsOpen])
   // 转录完成时若用户正停留在该文档，则刷新为可阅读状态；不抢走用户当前所在文档。
@@ -189,7 +183,7 @@ export default function App() {
     if (!paths.length) return
     // 导入的 PDF 交给转录 Agent
     const s = await window.yi.settings.get()
-    if (!agentReady(s)) {
+    if (!s.agentKey) {
       toast.error('请先在设置中填写 Agent 模型')
       setSettingsOpen(true)
       return
@@ -225,7 +219,7 @@ export default function App() {
   }
   const translateDocs = async (list: DocRecord[]) => {
     const s = await window.yi.settings.get()
-    if (!agentReady(s)) {
+    if (!s.agentKey) {
       toast.error('请先在设置中填写 Agent 模型')
       setSettingsOpen(true)
       return

@@ -7,12 +7,10 @@ import { NoticeSettings } from '@/components/notice-settings'
 import { OcrSettings } from '@/components/ocr-settings'
 import { ReadingSettings } from '@/components/reading-settings'
 import { RuleSettings, type RuleSide } from '@/components/rule-settings'
-import { ModelSource } from '@/components/claude-settings'
 import { ModelTest } from '@/components/model-test'
 import { Group, Row } from '@/components/settings-row'
 import { SettingsLeave, settingsChanges } from '@/components/settings-leave'
 import logo from '../../../../logo/logo.svg'
-import { useClaude, useCodex } from '@/lib/claude'
 import { forgetMisses } from '@/lib/twins'
 import { cn } from '@/lib/utils'
 import { Button } from '@/components/ui/button'
@@ -25,7 +23,7 @@ import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 
 type Section = 'general' | 'notices' | 'reading' | 'services' | 'rules' | 'about'
 /** 改了这些就是换了模型 */
-const MODEL_KEYS = ['agentClaude', 'agentCodex', 'workerClaude', 'workerCodex', 'agentBaseUrl', 'agentModel', 'agentKey', 'baseUrl', 'model', 'apiKey'] as const
+const MODEL_KEYS = ['agentBaseUrl', 'agentModel', 'agentKey', 'baseUrl', 'model', 'apiKey'] as const
 const languages = ['简体中文', '繁體中文', 'English', '日本語', '한국어', 'Français', 'Deutsch', 'Español']
 
 /* ── 主题选择：三张迷你窗口缩略图，直接看到会变成什么样 ── */
@@ -109,8 +107,6 @@ export function SettingsDialog({ open, onOpenChange, locationRequest, promptsReq
   const [section, setSection] = useState<Section>('general')
   const [side, setSide] = useState<RuleSide>('scribe')
   const { theme, setTheme } = useTheme()
-  const claude = useClaude(open && section === 'services')
-  const codex = useCodex(open && section === 'services')
   const seenRequest = useRef(0)
   useEffect(() => { if (locationRequest) setSection('services') }, [locationRequest])
   useEffect(() => { if (promptsRequest) { setSection('rules'); setSide('ask') } }, [promptsRequest])
@@ -155,8 +151,6 @@ export function SettingsDialog({ open, onOpenChange, locationRequest, promptsReq
   }, [open, onOpenChange])
   if (!value) return null
 
-  /** Agent 用的是本机的程序，没有接口地址可沿用 */
-  const local = !!(value.agentClaude || value.agentCodex)
   const set = <K extends keyof Settings>(k: K, v: Settings[K]) => setValue({ ...value, [k]: v })
   const text = (k: 'baseUrl' | 'model' | 'agentBaseUrl' | 'agentModel', placeholder?: string) => (
     <Input className="h-8 w-72" value={value[k]} placeholder={placeholder} onChange={(e) => set(k, e.target.value)} />
@@ -261,22 +255,18 @@ export function SettingsDialog({ open, onOpenChange, locationRequest, promptsReq
 
                 {section === 'services' && (
                   <>
-                    <ModelSource title="Agent 模型" does="转录和对话" source={value.agentCodex ? 'codex' : value.agentClaude ? 'claude' : 'custom'} model={value.agentCodex || value.agentClaude} first="opus" claude={claude} codex={codex}
-                      custom="用于转录和对话，需要 OpenAI 兼容的接口，并支持工具调用和图片输入。"
-                      onPick={(from, m) => setValue({ ...value, agentClaude: from === 'claude' ? m : '', agentCodex: from === 'codex' ? m : '' })}
-                      test={<ModelTest kind="agent" value={value} />}>
+                    <Group title="Agent 模型" note="用于转录和对话，需要 OpenAI 兼容的接口，并支持工具调用和图片输入。">
                       <Row label="接口地址">{text('agentBaseUrl', 'https://api.deepseek.com/v1')}</Row>
                       <Row label="模型">{text('agentModel', '例如 gpt-6.2-sol')}</Row>
                       <Row label="API Key" htmlFor="agentKey">{secret('agentKey', 'agentKey')}</Row>
-                    </ModelSource>
-                    <ModelSource title="翻译模型（可选）" does="翻译、命名和归档" reminds source={value.workerCodex ? 'codex' : value.workerClaude ? 'claude' : 'custom'} model={value.workerCodex || value.workerClaude} first="sonnet" claude={claude} codex={codex}
-                      custom="想用更快或更便宜的模型翻译时再填。留空的项沿用 Agent 模型。"
-                      onPick={(from, m) => setValue({ ...value, workerClaude: from === 'claude' ? m : '', workerCodex: from === 'codex' ? m : '' })}
-                      test={<ModelTest kind="worker" value={value} />}>
-                      <Row label="接口地址">{text('baseUrl', (!local && value.agentBaseUrl) || '沿用 Agent 模型')}</Row>
-                      <Row label="模型">{text('model', (!local && value.agentModel) || '沿用 Agent 模型')}</Row>
+                      <ModelTest kind="agent" value={value} />
+                    </Group>
+                    <Group title="翻译模型（可选）" note="想用更快或更便宜的模型翻译时再填。留空的项沿用 Agent 模型。">
+                      <Row label="接口地址">{text('baseUrl', value.agentBaseUrl || '沿用 Agent 模型')}</Row>
+                      <Row label="模型">{text('model', value.agentModel || '沿用 Agent 模型')}</Row>
                       <Row label="API Key" htmlFor="apiKey" hint="换了接口地址时，记得填对应的密钥。">{secret('apiKey', 'apiKey', '沿用 Agent 模型')}</Row>
-                    </ModelSource>
+                      <ModelTest kind="worker" value={value} />
+                    </Group>
                     <p className="text-muted-foreground px-1 text-xs">密钥保存在本机用户目录（仅你可读），不会写入文档，也不会出现在日志里。</p>
                     <OcrSettings locationRequest={locationRequest} seen={seenRequest} onOcrReady={onOcrReady} />
                   </>

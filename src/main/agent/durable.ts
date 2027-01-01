@@ -7,7 +7,7 @@ import type { ExtensionFactory } from '@earendil-works/pi-coding-agent'
 import type { AgentTool } from '@earendil-works/pi-agent-core'
 import { createModels, createProvider } from '@earendil-works/pi-ai/models'
 import { createAssistantMessageEventStream } from '@earendil-works/pi-ai/utils/event-stream'
-import { getCurrentSystemPrompt, normalizeContext } from '@earendil-works/pi-ai/utils/transcript'
+import { normalizeContext } from '@earendil-works/pi-ai/utils/transcript'
 import type { AssistantMessage, AssistantMessageEvent, Context as PiContext, ProviderStreams } from '@earendil-works/pi-ai'
 import { CompactionTask, createRegistry, defineExtension, defineTask, GenerationTask, Harness, hook, hookTask, InboxDoc, LiveDoc, MemoryStorage, section, type Conversation, type JsonObject, type ToolRegistration } from '@earendil-works/pi-durable'
 import { openNodeSqliteStorage } from '@earendil-works/pi-durable/storage/sqlite/node'
@@ -23,6 +23,11 @@ const log = logger('durable')
 const context: Context = BACKGROUND_CONTEXT
 const AGAIN = '接续上次已保存的工作，检查现有稿子和任务状态后继续。'
 const CUSTOM = 'yi.extension-entry'
+/** 总是做成一步又出错，也算没好，不然会没完没了地重发：没有接连做成 STEADY 步之前，一共最多再要 ROUGH 次 */
+const STEADY = 3
+const ROUGH = 10
+/** 压缩对话接连失败这么多次，这一趟就不再试 */
+const GIVE_UP = 3
 /** 断在半路也能放心重跑的工具：只看不改 */
 const READS = new Set(['read', 'view_page', 'zoom_page', 'view_original', 'view_render', 'compare_page', 'find_page', 'find_figure', 'find_breaks', 'list_images', 'view_image', 'read_marks', 'read_notes', 'read_html', 'preview_html', 'web_search', 'fetch_content', 'get_search_content', 'check', 'get_goal'])
 
@@ -72,6 +77,8 @@ export interface DurableInput {
 export interface DurableResult { turns: number; toolCalls: Record<string, number>; reply: string; stopped?: string }
 
 const plain = <T>(value: T): T => JSON.parse(JSON.stringify(value ?? null))
+/** 只有数字 */
+const spent = ({ usage: u }: AssistantMessage) => `新 ${u.input + u.cacheWrite} 缓存 ${u.cacheRead} 输出 ${u.output}`
 const wordsOf = (message: AssistantMessage) => message.content.map((part) => part.type === 'text' ? part.text : '').join('').trim()
 
 const StopTask = defineTask<null, { phase: 'stop' }, { terminate: true }>({
@@ -92,12 +99,11 @@ class ExtensionHost {
   blank = true
   private registered = new Map<string, ToolRegistration>()
   private readonly ctx: unknown
-  readonly stream: ReturnType<typeof streamFor>
 
   constructor(private input: DurableInput) {
     const model = modelOf(input.conf)
     const nothing = () => {}
-    const stream = this.stream = streamFor(input.conf)
+    const stream = streamFor(input.conf)
     this.ctx = {
       sessionManager: { getBranch: () => this.branch, getEntries: () => this.branch },
       ui: { notify: nothing, setStatus: nothing, setWidget: nothing },
@@ -193,18 +199,28 @@ export async function runDurable(input: DurableInput): Promise<DurableResult> {
   // 存进库里的名字固定：中途换了模型、退出后再打开，没答完的那一次仍认得。真正用哪个由 streamFor 定
   const model = { ...modelOf(conf), id: 'yi' }
   const stream = streamFor(conf, 0, input.lean) // 重试统一在下面做：次数算得清，界面也看得到
+  // 压缩对话出错不走下面的重试，让接口客户端自己多试几次
+  const side = streamFor(conf)
+  let squeezes = 0
   let answered = 0
   // 边生成边转给界面。压缩对话时也会请求模型，那种请求用的是它自己的提示词，不显示
   const streamSimple: ProviderStreams['streamSimple'] = (_model, transcript, options) => {
+    if (options?.cacheRetention === 'none') { // 只有压缩这样要
+      const squeezed = side(model, transcript, options)
+      void squeezed.result().then((m) => {
+        squeezes = m.stopReason === 'error' ? squeezes + 1 : 0
+        log.info(`压缩对话${m.stopReason === 'error' ? `没成（第 ${squeezes} 次）：${reasonOf(m.errorMessage ?? '').slice(0, 120)}` : `完成 ${spent(m)}`}`)
+      }, () => {})
+      return squeezed
+    }
     const source = stream(model, transcript, options)
-    if (!getCurrentSystemPrompt(transcript.messages).includes(input.system)) return source
     const out = createAssistantMessageEventStream()
     result.turns++
     input.onEvent?.({ type: 'turn_start', has: (text) => transcript.messages.some((m) => m.role === 'user' && (typeof m.content === 'string' ? m.content : m.content.map((c) => (c.type === 'text' ? c.text : '')).join('')).includes(text)) })
     void host.emit('turn_start', {}).then(async () => {
       for await (const event of source) {
         if (event.type === 'text_delta' || event.type === 'toolcall_delta') input.onEvent?.({ type: 'delta', event })
-        if (event.type === 'done') answered++
+        if (event.type === 'done') { answered++; log.debug(`第 ${result.turns} 步 ${spent(event.message)}`) }
         if (event.type === 'done') result.reply = wordsOf(event.message) || result.reply
         if (event.type === 'done' || event.type === 'error') input.onEvent?.({ type: 'turn_end', failed: event.type === 'error' && event.reason !== 'aborted' })
         out.push(event)
@@ -239,7 +255,7 @@ export async function runDurable(input: DurableInput): Promise<DurableResult> {
           return words && !input.stopped?.() ? { kind: 'continue', continue: words } : undefined
         }
       }),
-      hook(CompactionTask, { beforeCompact: async () => { await host.emit('session_before_compact', {}); return undefined } })
+      hook(CompactionTask, { beforeCompact: async () => { await host.emit('session_before_compact', {}); return squeezes >= GIVE_UP ? { kind: 'decline' as const } : undefined } })
     ]
   }))
 
@@ -255,7 +271,7 @@ export async function runDurable(input: DurableInput): Promise<DurableResult> {
   const abort = () => void (input.keep ? harness.close(context) : conversation?.abort(context) ?? Promise.resolve()).catch(() => {}).finally(() => halted?.())
   try {
     const root = conversation = await harness.root(context)
-    await root.configure({ model: { provider: model.provider, modelId: model.id }, maxTurns: input.maxTurns ?? null }, context)
+    await root.configure({ model: { provider: model.provider, modelId: model.id }, maxTurns: input.maxTurns ?? null, compaction: null }, context)
     await host.attach(root, tools)
     const live = () => harness.snapshot(LiveDoc, root.id, context)
     const pending = !!(await live())?.run || !!(await harness.snapshot(InboxDoc, root.id, context))?.items.length
@@ -307,9 +323,10 @@ export async function runDurable(input: DurableInput): Promise<DurableResult> {
     }
     // 接口出错：前面做过的都在库里，从断的地方接着要，不从头来
     const waits = input.retry ?? RETRY.chat
-    for (let tries = 0, since = answered; failure?.reason === 'model_error' && canRetry(reasonOf(failure.detail ?? '')) && !input.stopped?.();) {
+    for (let tries = 0, rough = 0, since = answered; failure?.reason === 'model_error' && canRetry(reasonOf(failure.detail ?? '')) && !input.stopped?.();) {
+      if (answered - since >= STEADY) rough = 0
       if (answered > since) [tries, since] = [0, answered]
-      if (tries >= waits.length) break
+      if (tries >= waits.length || rough++ >= ROUGH) break
       const wait = waits[tries++]
       const reason = reasonOf(failure.detail ?? '')
       log.warn(`模型接口出错：${reason.slice(0, 120)}，${wait}ms 后接着要（第 ${tries}/${waits.length} 次）`)
@@ -327,8 +344,6 @@ export async function runDurable(input: DurableInput): Promise<DurableResult> {
     return result
   } finally {
     signal.removeEventListener('abort', abort)
-    stream.close()
-    host.stream.close()
     await harness.close(context).catch(() => {})
   }
 }

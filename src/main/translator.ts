@@ -2,14 +2,14 @@
 import { notify } from './notify'
 import OpenAI from 'openai'
 import { readFile } from 'node:fs/promises'
-import { modelError, needsUser } from './reason'
+import { modelError } from './reason'
 import type { PairRow, PairState, TranslateEvent } from '@shared/types'
 import { atomicWrite, docPath } from './library'
 import { buildRows, copyMarks, pairFiles, restoreMathDelimiters, toRecord, toTranslatedMarkdown, validateTranslation, type PairRecord } from './pairing'
 import { stripCaption } from '@shared/captions'
 import { copyNoteMarks } from '@shared/footnotes'
 import { stripLayout } from '@shared/table-layout'
-import { configured, isLocal, viaLocal, type ModelConf } from './llm'
+import { configured, type ModelConf } from './llm'
 import { workerOf } from './models'
 import { getSettings } from './settings'
 import { docLogger } from './doclog'
@@ -190,8 +190,7 @@ export async function start(id: string, file: string, emit: (e: TranslateEvent) 
   dlog.info(`开始翻译 ${file}：待译 ${todo.length}/${rows.filter((r) => !r.verbatim).length} 段（${indices ? '指定段落 ' + indices.join(',') : '全部未译'}），语言=${language} 模型=${conf.model}`)
   const { signal } = controller
   const system = SYSTEM(language) + (await preferencePrompt().catch(() => ''))
-  const local = isLocal(conf)
-  const client = local ? null : new OpenAI({ apiKey: conf.apiKey, baseURL: conf.baseUrl, maxRetries: 0, timeout: 180_000 })
+  const client = new OpenAI({ apiKey: conf.apiKey, baseURL: conf.baseUrl, maxRetries: 0, timeout: 180_000 })
   const extra: Record<string, unknown> = {}
   try {
     if (new URL(conf.baseUrl).hostname === 'api.deepseek.com') extra.thinking = { type: 'disabled' }
@@ -226,9 +225,7 @@ export async function start(id: string, file: string, emit: (e: TranslateEvent) 
       const tAttempt = performance.now()
       try {
         const user = JSON.stringify({ source_markdown: stripCaption(stripLayout(row.source)), ...(retryNote && { retry_note: retryNote }) })
-        const response = client
-          ? await client.chat.completions.create({ model: conf.model, messages: [{ role: 'system', content: system }, { role: 'user', content: user }], ...extra }, { signal })
-          : await viaLocal(conf, { system, user }, signal, 180_000)
+        const response = await client.chat.completions.create({ model: conf.model, messages: [{ role: 'system', content: system }, { role: 'user', content: user }], ...extra }, { signal })
         const choice = response.choices[0]
         const text = copyNoteMarks(row.source, restoreMathDelimiters(row.source, choice?.message?.content?.trim() ?? ''))
         dlog.debug(`第 ${row.index + 1} 段 尝试${attempt + 1} ${ms(tAttempt)}ms finish=${choice?.finish_reason} tokens=${response.usage?.prompt_tokens ?? '?'}+${response.usage?.completion_tokens ?? '?'} 原${row.source.length}→译${text.length}字符`)
@@ -262,10 +259,8 @@ export async function start(id: string, file: string, emit: (e: TranslateEvent) 
   }
 
   let next = 0
-  /** 本机的额度用完了、没登录：后面的都一样做不了，留着没译，不一段段去碰 */
-  let halted = false
   const worker = async () => {
-    while (next < todo.length && !signal.aborted && !halted) {
+    while (next < todo.length && !signal.aborted) {
       const row = todo[next++]
       row.status = 'running'
       row.error = undefined
@@ -286,7 +281,6 @@ export async function start(id: string, file: string, emit: (e: TranslateEvent) 
         }
         row.status = 'failed'
         row.error = e instanceof Error ? e.message : String(e)
-        if (local && needsUser(row.error)) halted = true
         counted.done++
         dlog.error(`第 ${row.index + 1} 段 最终失败：${row.error}`)
         send(row)
@@ -300,7 +294,7 @@ export async function start(id: string, file: string, emit: (e: TranslateEvent) 
     progress.delete(k)
     const count = (st: string) => todo.filter((r) => r.status === st).length
     dlog.info(`翻译${signal.aborted ? '已停止' : '结束'} ${ms(t0)}ms：完成 ${count('done')} / 失败 ${count('failed')} / 未处理 ${todo.length - count('done') - count('failed')}`)
-    emit({ id, file, type: 'end', cancelled: signal.aborted, saveError, failed: count('failed'), reason: todo.find((r) => r.status === 'failed')?.error, left: halted ? todo.length - next : undefined })
+    emit({ id, file, type: 'end', cancelled: signal.aborted, saveError, failed: count('failed'), reason: todo.find((r) => r.status === 'failed')?.error })
     finished.delete(k)
     if (signal.aborted) wrapUp()
     else tally(id, count('failed'))

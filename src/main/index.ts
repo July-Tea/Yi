@@ -22,9 +22,6 @@ import type { LibraryQuery } from '@shared/library-search'
 import { defaultName, exportAll, exportText, exportTo, exportNote, noteName } from './export'
 import { absolutePaths } from '@shared/export'
 import { atomicWrite, createFolder, docPath, importMarkdownFile, libraryDir, listDocs, moveDoc, moveFolder, removeFolder, renameDoc, renameFolder, trashDoc, readMeta } from './library'
-import { claudeStatus } from './claude/cli'
-import { codexStatus } from './codex/server'
-import { onUsage } from './quota'
 import { appVersion, getSettings, setSettings } from './settings'
 import { setNotifyHost } from './notify'
 import { logPath, logger, ms, summarize } from './log'
@@ -315,9 +312,6 @@ function registerIpc() {
   handle('settings:get', () => getSettings())
   handle('settings:set', async (_e, value: Settings) => { await setSettings(value); await scribe?.settingsChanged(emitScribe) })
   handle('settings:busy', async () => translator.translatingCount() + (scribe?.activeCount() ?? 0))
-  onUsage((usage) => BrowserWindow.getAllWindows().forEach((w) => w.webContents.send('claude:usage', usage)))
-  handle('settings:claude', (_e, force?: boolean) => claudeStatus(force))
-  handle('settings:codex', (_e, force?: boolean) => codexStatus(force))
   // 要用到 Agent 那一套，点了测试才载入
   handle('settings:test', async (_e, run: string, value: Settings, check: ModelCheck) => (await import('./model-test')).testModel(run, value, check))
   handle('settings:stopTest', async (_e, run: string) => (await import('./model-test')).stopModelTest(run))

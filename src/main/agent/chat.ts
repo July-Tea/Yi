@@ -30,8 +30,6 @@ import { citeFinder } from '../cite-pages'
 import { settleCites } from '@shared/cite'
 import { addNoteImage, applyNote, changeNote, changeMarks, listMarks, readNotes } from '../marks'
 import { captureFrom, dropUnused } from '../capture'
-import { isCodex } from '../llm'
-import { codexBin } from '../codex/server'
 import { openBox } from '../scribe/box'
 import { sandboxTools } from './sandbox-tools'
 import { PageFinder } from '../figures'
@@ -266,8 +264,7 @@ const allowed = new Map<string, Set<string>>()
 export const answer = (id: string, allow: boolean) => answers.get(id)?.(allow)
 
 /** 提问这一轮用的沙箱：工作文件夹在提问对话的目录里，用到才开，这一轮完了就关 */
-function researchBox(id: string, conf: ReturnType<typeof agentOf>, deps: ChatDeps, signal: AbortSignal) {
-  const codex = isCodex(conf)
+function researchBox(id: string, deps: ChatDeps, signal: AbortSignal) {
   const hosts = allowed.get(id) ?? allowed.set(id, new Set()).get(id)!
   const refused = new Set<string>()
   const waiting = new Map<string, Promise<boolean>>()
@@ -289,10 +286,8 @@ function researchBox(id: string, conf: ReturnType<typeof agentOf>, deps: ChatDep
   const shrink = async (image: Buffer, ext: string) => (await imageEngine.run(image, ext, { op: 'view', maxEdge: 1200 })).data
   return sandboxTools({
     box: async () => {
-      const bin = (codex && (await codexBin())) || undefined
-      if (codex && !bin) throw new Error('这台电脑上没有找到 Codex')
       const dir = await chatDir(id, 'ask')
-      const box = await openBox(join(dir, 'work'), join(dir, 'stage'), shrink, bin)
+      const box = await openBox(join(dir, 'work'), join(dir, 'stage'), shrink)
       // 沙箱里它是只读的，从外面放进去；已经有的不覆盖
       await copyFile(await docPath(id, '00_original.pdf'), join(box.root, 'paper.pdf'), constants.COPYFILE_EXCL).catch(() => {})
       return box
@@ -309,7 +304,7 @@ function researchBox(id: string, conf: ReturnType<typeof agentOf>, deps: ChatDep
       return asked
     },
     asking: async () => (await Promise.all([...waiting].map(async ([host, reply]) => `${host}：${await reply ? '已同意' : '不同意'}`))).join('；')
-  }, codex)
+  })
 }
 
 export const dropCaptures = async (id: string, files: string[], keep = '') => dropUnused(await docPath(id), files, keep)
@@ -366,7 +361,7 @@ async function execute(id: string, req: ChatRequest, deps: ChatDeps, controller:
   const t = performance.now()
   const pages = lazyPages(id)
   const captured: Capture[] = []
-  const sandbox = editing ? undefined : researchBox(id, session.chat.conf, deps, controller.signal)
+  const sandbox = editing ? undefined : researchBox(id, deps, controller.signal)
   // 写笔记的草稿：每 60ms 最多推一次；写完、出错或停止都要撤掉
   let drafting = false
   let draftAt = 0

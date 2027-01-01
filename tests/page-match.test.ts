@@ -61,12 +61,16 @@ it('复核时只带最近几次看的图：早的连源码一起略去，刚拿�
   const look = (k: number) => [{ role: 'assistant', content: [] }, { role: 'toolResult', content: [{ type: 'image', data: 'x', mimeType: 'image/jpeg' }, { type: 'text', text: `原页第 ${k} 页\n\n说明\n\n${'源码'.repeat(300)}` }] }]
   const of = (n: number) => ({ messages: [{ role: 'user', content: 'go' }, { role: 'assistant', content: [] }, { role: 'toolResult', content: [{ type: 'text', text: 'whole file' }] }, ...Array.from({ length: n }, (_, k) => look(k)).flat()] }) as never
   const kept = (n: number) => (leanImages(of(n)) as unknown as { messages: { role: string; content: { type: string }[] }[] }).messages.filter((m) => m.role === 'toolResult').slice(1).map((m) => m.content[0].type === 'image')
-  expect(leanImages(of(6))).toEqual(of(6))
-  expect(kept(7)).toEqual([false, false, false, true, true, true, true])
-  expect(kept(9).filter((x) => !x)).toHaveLength(3) // 成批略，中间几步的历史一字不变，缓存才用得上
-  expect(kept(10).filter((x) => !x)).toHaveLength(6)
+  expect(leanImages(of(24))).toEqual(of(24))
+  expect(kept(25)).toEqual([...Array(18).fill(false), ...Array(7).fill(true)])
+  expect(kept(42).filter((x) => !x)).toHaveLength(18) // 成批略，中间几步的历史一字不变，缓存才用得上
+  expect(kept(43).filter((x) => !x)).toHaveLength(36)
   const lean = JSON.stringify(leanImages(of(30)))
   expect(lean).toContain('whole file')
   expect(lean).toContain('原页第 0 页') // 看过哪页还记得
-  expect(lean.split('源码源码').length).toBeLessThan(5 * 300)
+  expect(lean.split('源码源码').length).toBeLessThan(13 * 300)
+  // 倒出来的全文：和略去的图同时期的截短，之后的不动
+  const dump = (at: number) => JSON.stringify(leanImages({ messages: (of(30) as { messages: object[] }).messages.toSpliced(at, 0, { role: 'toolResult', content: [{ type: 'text', text: '全'.repeat(5000) }] }) } as never)).split('全').length
+  expect(dump(2)).toBeLessThan(700)
+  expect(dump(55)).toBe(5001)
 })

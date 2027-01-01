@@ -31,7 +31,7 @@ const MIME: Record<string, string> = { '.png': 'image/png', '.jpg': 'image/jpeg'
 const extOf = (head: Buffer) => (head.subarray(1, 4).toString() === 'PNG' ? '.png' : head[0] === 0xff && head[1] === 0xd8 ? '.jpg' : head.subarray(0, 3).toString() === 'GIF' ? '.gif' : head.subarray(8, 12).toString() === 'WEBP' ? '.webp' : null)
 const isPdf = (data: Buffer) => data.subarray(0, 1024).includes('%PDF-')
 
-export function sandboxTools(d: SandboxDeps, codex: boolean): { tools: AgentTool[]; close(): Promise<void> } {
+export function sandboxTools(d: SandboxDeps): { tools: AgentTool[]; close(): Promise<void> } {
   let opened: Promise<Box> | undefined
   let command = ''
   const box = () => (opened ??= d.box().then((b) => { b.askWith((host) => d.allow(host, command)); return b }, (e) => { opened = undefined; throw e }))
@@ -52,11 +52,10 @@ export function sandboxTools(d: SandboxDeps, codex: boolean): { tools: AgentTool
   const bash: AgentTool = {
     name: 'bash', label: '执行命令', executionMode: 'sequential',
     description: '在沙箱里执行一条 bash 命令。只能读写当前的工作文件夹（paper.pdf 是这篇论文的原件，只读）。下载网上的文件用 curl -L -o，访问新网站会先问用户。'
-      + (codex ? '默认不能联网；这条命令要联网时把 network 设为 true，会先问用户。' : '')
       + '沙箱做不到的事（读写工作文件夹以外的文件、用系统里装的工具链或应用、brew 安装等，通常报 Operation not permitted）可以提权：outside 设为 true，reason 用一句话说明要做什么、为什么。用户看过命令点头后，它在沙箱外面跑。能在沙箱里做的不要提权。',
-    parameters: { type: 'object', properties: { command: { type: 'string' }, timeout: { type: 'number', description: '最多跑几秒' }, outside: { type: 'boolean', description: '在沙箱外面跑，要用户同意' }, reason: { type: 'string', description: '提权时必填' }, ...(codex ? { network: { type: 'boolean' } } : {}) }, required: ['command'] },
+    parameters: { type: 'object', properties: { command: { type: 'string' }, timeout: { type: 'number', description: '最多跑几秒' }, outside: { type: 'boolean', description: '在沙箱外面跑，要用户同意' }, reason: { type: 'string', description: '提权时必填' } }, required: ['command'] },
     execute: async (id, params, signal, update) => {
-      const p = params as { command: string; timeout?: number; network?: boolean; outside?: boolean; reason?: string }
+      const p = params as { command: string; timeout?: number; outside?: boolean; reason?: string }
       const b = await box()
       command = p.command
       if (p.outside === true) {
@@ -66,16 +65,10 @@ export function sandboxTools(d: SandboxDeps, codex: boolean): { tools: AgentTool
         signal?.throwIfAborted()
         return b.outside.execute(id, { command, timeout: p.timeout } as never, signal, update)
       }
-      if (codex && p.network) {
-        if (!(await d.ask({ command }))) throw new Error('用户不同意这条命令联网。换个办法，不要再试。')
-        b.online(true)
-      }
-      try {
-        const result = await b.tools.find((t) => t.name === 'bash')!.execute(id, { command, timeout: p.timeout } as never, signal, update)
-        const answered = await d.asking()
-        if (answered) result.content.push({ type: 'text', text: `联网的询问用户已经答复（${answered}）。同意了的可以把命令再执行一次。` })
-        return result
-      } finally { b.online(false) }
+      const result = await b.tools.find((t) => t.name === 'bash')!.execute(id, { command, timeout: p.timeout } as never, signal, update)
+      const answered = await d.asking()
+      if (answered) result.content.push({ type: 'text', text: `联网的询问用户已经答复（${answered}）。同意了的可以把命令再执行一次。` })
+      return result
     }
   }
   const view: AgentTool = {

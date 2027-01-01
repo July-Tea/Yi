@@ -14,11 +14,6 @@ const KINDS = {
     idle: '检查能否连上，以及看图和调用工具的能力。',
     pass: '四项都通过，可以用来转录和对话。'
   },
-  local: {
-    checks: [['toolImage', '调用工具并看图']] as [ModelCheck, string][],
-    idle: '让它用一次工具、看一张图。',
-    pass: '通过，可以用来转录和对话。'
-  },
   worker: {
     checks: [['translate', '试译一句']] as [ModelCheck, string][],
     idle: '试译一句带公式的话。',
@@ -28,16 +23,14 @@ const KINDS = {
 
 /** 模型组的最后一行：用现在填的内容测，不用先保存。改了哪一项，之前的结果就不算数了。 */
 export function ModelTest({ kind, value }: { kind: 'agent' | 'worker'; value: Settings }) {
-  const own = !!(value.workerCodex || value.workerClaude || value.baseUrl.trim() || value.model.trim() || value.apiKey.trim())
-  const agent = value.agentCodex ? 'Codex' : value.agentClaude ? 'Claude Code' : ''
-  const local = kind === 'agent' || !own ? agent : value.workerCodex ? 'Codex' : value.workerClaude ? 'Claude Code' : ''
-  const { checks, idle, pass } = KINDS[kind === 'agent' && local ? 'local' : kind]
+  const own = !!(value.baseUrl.trim() || value.model.trim() || value.apiKey.trim())
+  const { checks, idle, pass } = KINDS[kind]
   const [lines, setLines] = useState<Lines | null>(null)
   const run = useRef('')
 
-  const model = local || (kind === 'worker' && value.model.trim()) || value.agentModel.trim() || value.model.trim()
-  const ready = !!local || !!(model && (value.agentKey.trim() || value.apiKey.trim()))
-  const stamp = JSON.stringify([value.agentBaseUrl, value.agentModel, value.agentKey, value.baseUrl, value.model, value.apiKey, value.targetLanguage, value.agentClaude, value.agentCodex, value.workerClaude, value.workerCodex])
+  const model = (kind === 'worker' && value.model.trim()) || value.agentModel.trim() || value.model.trim()
+  const ready = !!(model && (value.agentKey.trim() || value.apiKey.trim()))
+  const stamp = JSON.stringify([value.agentBaseUrl, value.agentModel, value.agentKey, value.baseUrl, value.model, value.apiKey, value.targetLanguage])
 
   const drop = () => {
     if (run.current) void window.yi.settings.stopTest(run.current)
@@ -71,7 +64,7 @@ export function ModelTest({ kind, value }: { kind: 'agent' | 'worker'; value: Se
     : busy ? `正在测 ${model}…`
     : !lines ? (kind === 'worker' && !own ? `${idle}现在沿用 Agent 模型。` : idle)
     : !bad ? pass
-    : kind !== 'agent' || local ? '没通过，原因见下。'
+    : kind !== 'agent' ? '没通过，原因见下。'
     : all.some((l) => l.state === 'skip') ? '没通过，检查上面填的内容。'
     : `${bad} 项没通过，转录和对话会受影响，建议换个模型。`
 

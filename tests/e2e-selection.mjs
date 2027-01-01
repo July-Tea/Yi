@@ -720,7 +720,7 @@ await test('预览页：公式、链接、选中文字、切换译文（clipboar
   const p = page.locator('.reading p').last()
   await p.dblclick({ position: { x: 12, y: 12 } }); assert.equal((await native()).trim(), 'Tail')
   await p.click({ button: 'right', position: { x: 12, y: 12 } })
-  assert.deepEqual(await menu(), ['复制', '高亮', '记笔记', '评论', '引用到 Agent 对话', '查找选中内容']); await choose('查找选中内容')
+  assert.deepEqual(await menu(), ['复制', '高亮', '记笔记', '评论', '添加书签\n⌘D', '引用到 Agent 对话', '查找选中内容']); await choose('查找选中内容')
   assert.equal(await page.evaluate(() => document.activeElement?.value?.trim()), 'Tail', '查找栏带上选中的词')
 })
 await test('图片：放大、复制原图、在访达中显示；只认 assets/（clipboard）', async () => {

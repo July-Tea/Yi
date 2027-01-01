@@ -7,10 +7,9 @@ export interface Change { label: string; from: string; to: string }
 const onOff = (v: boolean) => (v ? '开' : '关')
 const base = (path: string) => path.split('/').filter(Boolean).at(-1) ?? path
 
-/** 模型从哪来：本机的程序，或自己填的接口 */
 const sourceOf = (s: Settings, kind: 'agent' | 'worker') => {
-  const [claude, codex, model, url] = kind === 'agent' ? [s.agentClaude, s.agentCodex, s.agentModel, s.agentBaseUrl] : [s.workerClaude, s.workerCodex, s.model, s.baseUrl]
-  return codex ? `Codex ${codex}` : claude ? `Claude Code ${claude}` : model || (url ? '自定义接口' : kind === 'worker' ? '沿用 Agent 模型' : '未设置')
+  const [model, url] = kind === 'agent' ? [s.agentModel, s.agentBaseUrl] : [s.model, s.baseUrl]
+  return model || (url ? '自定义接口' : kind === 'worker' ? '沿用 Agent 模型' : '未设置')
 }
 
 /** 改了哪几项，说人话；密钥只说改过，不露内容。 */
