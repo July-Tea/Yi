@@ -658,9 +658,11 @@ export function DocumentView({ doc, dock, onLocationSettings, ocrReady, search, 
   const pairedSources = showTranslated ? pairSourceBlocks : sourceBlocks
   const paired = !showTranslated || (!running && pairedSources.length === sourceBlocks.length && pairedSources.every((b, i) => b === sourceBlocks[i]))
   const talking = mode === 'preview' && marks.some((m) => m.comments.length > 0)
+  // 按段号取，不能按显示出来的分块取：一段译文可能自己分成几块
+  const translatedPieces = useMemo(() => (showTranslated ? shownPieces() : null), [showTranslated, pairs.rows])
   const bookmarks = useBookmarks({
     docId: doc.id, scroller: previewRef, enabled: mode === 'preview' && text !== null,
-    sources: pairedSources, shown: showTranslated ? previewBlocks : sourceBlocks, content: shown, starts
+    sources: pairedSources, shown: translatedPieces ?? sourceBlocks, content: shown, starts
   })
   const preview = (
     <div className="relative h-full">

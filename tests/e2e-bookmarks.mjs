@@ -3,6 +3,7 @@ import { launch } from './launch.mjs'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { createHash } from 'node:crypto'
 import assert from 'node:assert/strict'
 
 const data = mkdtempSync(join(tmpdir(), 'yi-mark-'))
@@ -12,6 +13,10 @@ const para = (n) => `Paragraph ${n} talks about topic number ${n} and nothing el
 const body = ['# Bookmark Paper', '## First', ...[1, 2, 3, 4, 5].map(para), '## Second', ...[6, 7, 8].map(para)]
 writeFileSync(join(folder, 'in.md'), body.join('\n\n') + '\n')
 writeFileSync(join(folder, 'document.json'), JSON.stringify({ title: 'Probe', stage: 'ready', updated: new Date().toISOString() }))
+// 译文：第 2 段拆成了两块、句数也和原文不一样，它后面的段号不能跟着错
+const zh = (b) => (b.startsWith('#') ? b.replace(/^(#+ )/, '$1译·') : b === para(2) ? '第二段译文的前一半。\n\n第二段译文的后一半。还多一句。' : `这是第 ${/\d/.exec(b)[0]} 段的译文。`)
+const hash = (t) => createHash('sha256').update(t).digest('hex').slice(0, 16)
+writeFileSync(join(folder, 'in.yi.json'), JSON.stringify({ language: '简体中文', model: 'm', total: body.length, entries: body.map((b) => ({ hash: hash(b), text: zh(b), manual: true })) }))
 writeFileSync(join(data, '.env'), `LIBRARY_DIR="${join(data, 'lib')}"\n`)
 
 const saved = () => (existsSync(join(folder, 'bookmarks.json')) ? JSON.parse(readFileSync(join(folder, 'bookmarks.json'), 'utf8')) : [])
@@ -79,6 +84,36 @@ await start()
 await openToc()
 assert.deepEqual(await rows(), ['Bookmark Paper', 'First', '重点', 'Second'])
 assert.equal(await page.locator('[data-bookmark]').count(), 1)
+
+// 换到译文：同一个书签落在同一段上，改过的名字不变
+const zhText = (t) => page.locator('.reading p', { hasText: t })
+/** 书签带和哪一段齐平 */
+const beside = async (locator) => {
+  await wait(500)
+  const [p, tops] = [await locator.boundingBox(), await page.locator('[data-bookmark]').evaluateAll((els) => els.map((e) => e.getBoundingClientRect().top))]
+  return tops.some((t) => Math.abs(t - p.y) < 14)
+}
+const swap = async (label) => { await page.mouse.move(900, 500); await page.locator('.reading h1').click({ button: 'right' }); await page.click(`[role="menuitem"]:has-text("${label}")`); await wait(900) }
+await swap('显示译文')
+assert(await beside(zhText('这是第 3 段的译文')), '原文上加的书签，译文里在同一段')
+// 在译文上加：没改过名的跟着眼前的语言显示
+await zhText('这是第 6 段的译文').click({ button: 'right' })
+await page.click('[role="menuitem"]:has-text("添加书签")')
+await wait()
+await openToc()
+assert.deepEqual(await rows(), ['译·Bookmark Paper', '译·First', '重点', '译·Second', '这是第 6 段的译文。'])
+// 拆成两块的那一段：点后一半，书签记在整段上
+await zhText('后一半').click({ button: 'right' })
+await page.click('[role="menuitem"]:has-text("添加书签")')
+await wait()
+await zhText('前一半').click({ button: 'right' })
+assert.equal(await page.locator('[role="menuitem"]:has-text("删除书签")').count(), 1, '同一段的两块认作一个书签')
+await page.keyboard.press('Escape')
+await swap('显示原文')
+assert(await beside(text(6)), '译文上加的书签，原文里在同一段')
+assert(await beside(text(2)))
+await openToc()
+assert.deepEqual(await rows(), ['Bookmark Paper', 'First', para(2), '重点', 'Second', para(6)])
 assert.deepEqual(errors, [])
 console.log('书签通过，截图在', data)
 await app.close()

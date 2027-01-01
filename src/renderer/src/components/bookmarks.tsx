@@ -25,7 +25,7 @@ export function useBookmarks({ docId, scroller, enabled, sources, shown, content
   enabled: boolean
   /** 原文各段：书签记在原文上 */
   sources: string[]
-  /** 眼前显示的各段，和原文一一对应 */
+  /** 眼前各段的文字，下标和 sources 一样是段号 */
   shown: string[]
   content: string
   starts(): number[]
