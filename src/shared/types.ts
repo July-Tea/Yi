@@ -460,9 +460,9 @@ export interface YiApi {
     /** 第几页开头的是稿子的第几段 */
     pageRow(id: string, page: number, markdown: string): Promise<number | null>
     /** 存成 assets/ 下的新图片，返回相对路径 */
-    /** 一个 HTML 文件放进 widgets/，返回笔记里写的路径 */
-    addWidget(id: string, title: string, html: string): Promise<string>
-    openWidget(id: string, path: string, how: 'browser' | 'folder'): Promise<void>
+    /** 一个 HTML 文件放进 html/，返回笔记里写的路径 */
+    addHtml(id: string, title: string, html: string): Promise<string>
+    openHtml(id: string, path: string, how: 'browser' | 'folder'): Promise<void>
     addImage(id: string, data: Uint8Array): Promise<string>
     /** 弹出保存框，连同用到的图片写出去；取消返回 null */
     export(id: string, text: string): Promise<ExportResult | null>

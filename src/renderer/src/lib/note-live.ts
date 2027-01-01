@@ -11,7 +11,7 @@ import { isLooseMark, textAlign, type Align } from '@shared/captions'
 import { imageLookOf, markerOf } from '@shared/columns'
 import { citesIn, type CiteLink } from '@shared/cite'
 import { mathBlocks } from '@shared/notes'
-import { widgetOf } from '@shared/widget'
+import { embedOf } from '@shared/embed'
 import { mountBlock, unmountBlock, updateBlock, type NoteHost } from '@/components/note-block'
 import { assetUrl } from '@/lib/asset-version'
 import { citeInfo, onCites } from '@/lib/cites'
@@ -210,7 +210,7 @@ function build(state: EditorState, host: NoteHost): DecorationSet {
           const text = doc.sliceString(from, to).trim()
           if (/^\$\$[^]+\$\$$/.test(text)) { block(from, to, true); return false }
           if (ONLY_IMAGES.test(text)) { block(from, after(to, (l) => imageLookOf(l) !== null) ?? to, true); return false }
-          if (widgetOf(text)) { block(from, to); return false }
+          if (embedOf(text)) { block(from, to); return false }
           const caption = after(to, isLooseMark)
           if (caption !== null) {
             const last = done

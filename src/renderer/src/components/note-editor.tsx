@@ -6,7 +6,7 @@ import { defaultKeymap, history, historyKeymap } from '@codemirror/commands'
 import { markdown, markdownLanguage } from '@codemirror/lang-markdown'
 import { flashNote, livePreview, markFresh, setDraft } from '@/lib/note-live'
 import { changed } from '@/lib/changed'
-import { imagesIn, insertImages, insertWidgets, takePaste, widgetsIn } from '@/lib/note-insert'
+import { imagesIn, insertImages, insertHtml, takePaste, htmlIn } from '@/lib/note-insert'
 import { indentItems } from '@shared/note-blocks'
 import { inlineMath } from '@/lib/markdown-math'
 import { sourceHighlight } from '@/lib/source-theme'
@@ -101,13 +101,13 @@ export function NoteEditor({ docId, note, scroller, view: handle, onLink, onView
             },
             drop: (e, v) => {
               const files = imagesIn(e.dataTransfer)
-              const widgets = widgetsIn(e.dataTransfer)
-              if (!files.length && !widgets.length) return false
+              const pages = htmlIn(e.dataTransfer)
+              if (!files.length && !pages.length) return false
               e.preventDefault()
               const at = v.posAtCoords({ x: e.clientX, y: e.clientY })
               if (at !== null) { v.dispatch({ selection: { anchor: at } }); rememberCursor(docId, at) }
               void insertImages(v, docId, files)
-              void insertWidgets(v, docId, widgets)
+              void insertHtml(v, docId, pages)
               return true
             },
             mousedown: (e) => {

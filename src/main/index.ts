@@ -8,7 +8,7 @@ import type { ScribeEvent } from '@shared/scribe'
 import type { Ask, ModelCheck, ChatEvent, ChatMode, ChatRequest, ExportKind, LastPage, LibraryState, MarkEvent, QuickRequest, Settings, StoredChatMessage, TranslateEvent } from '@shared/types'
 import * as translator from './translator'
 import { setStatusSources, statusOf, touch, translated } from './status'
-import { addWidget, serveWidget, widgetFile } from './widgets'
+import { addHtml, serveHtml, htmlFile, openable } from './embeds'
 import { citePages, pageStart } from './cite-pages'
 import { addNoteImage, changeMarks, listMarks, noteVersions, readNotes, writeNotes, listAsks, saveAsks, listBookmarks, saveBookmarks } from './marks'
 import type { Bookmark } from '@shared/bookmarks'
@@ -40,7 +40,7 @@ const log = logger('app')
 /** 窗口还没建好就先把文档列表读出来，页面第一次来要时直接给 */
 let firstList: Promise<LibraryState | null> | null = listDocs(() => false).catch(() => null)
 const ipcLog = logger('ipc')
-protocol.registerSchemesAsPrivileged([{ scheme: 'yi-asset', privileges: { standard: true, secure: true, supportFetchAPI: true } }, { scheme: 'yi-widget', privileges: { standard: true, secure: true } }])
+protocol.registerSchemesAsPrivileged([{ scheme: 'yi-asset', privileges: { standard: true, secure: true, supportFetchAPI: true } }, { scheme: 'yi-html', privileges: { standard: true, secure: true } }])
 
 /** 用户看得见的主窗口。复核时另有渲染 PDF 的隐藏窗口，不能拿窗口总数来判断。 */
 let mainWindow: BrowserWindow | null = null
@@ -141,8 +141,9 @@ function createWindow() {
     openOutside(url)
   }
   wc.on('will-navigate', guard)
-  // 笔记里的组件只能待在自己那一页
-  wc.on('will-frame-navigate', (e) => { if (!e.isMainFrame && !e.url.startsWith('yi-widget:')) e.preventDefault() })
+  wc.setWebRTCIPHandlingPolicy('disable_non_proxied_udp') // 内容策略管不到 WebRTC，笔记里的网页不能借它连出去
+  // 笔记里的网页只能待在自己那一页
+  wc.on('will-frame-navigate', (e) => { if (!e.isMainFrame && !e.url.startsWith('yi-html:')) e.preventDefault() })
   wc.on('will-redirect', guard)
   if (process.env.ELECTRON_RENDERER_URL) void win.loadURL(process.env.ELECTRON_RENDERER_URL)
   else void win.loadFile(join(__dirname, '../renderer/index.html'))
@@ -290,12 +291,12 @@ function registerIpc() {
   handle('notes:read', (_e, id: string) => readNotes(id))
   handle('notes:write', (_e, id: string, text: string, fresh?: boolean) => writeNotes(id, text, !!fresh))
   handle('notes:addImage', (_e, id: string, data: Uint8Array) => addNoteImage(id, data))
-  handle('notes:addWidget', (_e, id: string, title: string, html: string) => addWidget(id, title, html))
-  handle('notes:openWidget', async (_e, id: string, path: string, how: 'browser' | 'folder') => {
-    const file = await widgetFile(id, path)
+  handle('notes:addHtml', (_e, id: string, title: string, html: string) => addHtml(id, title, html))
+  handle('notes:openHtml', async (_e, id: string, path: string, how: 'browser' | 'folder') => {
+    const file = await htmlFile(id, path)
     await access(file)
     if (how === 'folder') shell.showItemInFolder(file)
-    else await shell.openExternal(pathToFileURL(file).toString())
+    else await shell.openExternal(pathToFileURL(await openable(id, path)).toString())
   })
   handle('notes:pages', (_e, id: string, texts: string[]) => citePages(id, texts))
   handle('notes:pageRow', (_e, id: string, page: number, markdown: string) => pageStart(id, page, markdown))
@@ -434,7 +435,7 @@ app.whenReady().then(() => {
       return new Response('Not found', { status: 404 })
     }
   })
-  protocol.handle('yi-widget', (request) => serveWidget(request.url))
+  protocol.handle('yi-html', (request) => serveHtml(request.url))
   // 打包版用 Info.plist 里的 icns；开发模式跑的是 Electron.app，需手动替换 Dock 图标
   if (!app.isPackaged && !hidden) app.dock?.setIcon(join(__dirname, '../../build/icon.png'))
   registerIpc()

@@ -14,18 +14,18 @@ const IMAGE = /(!\[[^\]]*\]\([ \t]*|<img\b[^>]*?\bsrc=["'])(?:\.\/)?assets\/([^)
 
 const decode = (s: string) => { try { return decodeURIComponent(s) } catch { return s } }
 
-const WIDGET = /(\]\([ \t]*<?)(?:\.\/)?widgets\/([^)\s"'<>/]+\.html)/gi
-/** 把 assets/x.png 改指到 folder/x.png，并列出用到的图片；笔记里的组件同样处理。 */
-export function relinkImages(text: string, folder: string): { text: string; images: string[]; widgets: string[] } {
-  const widgets = new Set<string>()
+const PAGE = /(\]\([ \t]*<?)(?:\.\/)?((?:html|widgets)\/[^)\s"'<>/]+\.html)/gi
+/** 把 assets/x.png 改指到 folder/x.png，并列出用到的图片；笔记里的网页同样处理，pages 是原来的路径。 */
+export function relinkImages(text: string, folder: string): { text: string; images: string[]; pages: string[] } {
+  const pages = new Set<string>()
   const images = new Set<string>()
   const to = folder.replace(/[%\s()#?<>"']/g, (c) => '%' + c.charCodeAt(0).toString(16).toUpperCase().padStart(2, '0'))
   const out = text.replace(IMAGE, (_all, before: string, name: string) => { images.add(decode(name)); return `${before}${to}/${name}` })
-    .replace(WIDGET, (_all, before: string, name: string) => { widgets.add(decode(name)); return `${before}${to}/${name}` })
-  return { text: out, images: [...images], widgets: [...widgets] }
+    .replace(PAGE, (_all, before: string, path: string) => { pages.add(decode(path)); return `${before}${to}/${path.replace(/^widgets\//i, '')}` })
+  return { text: out, images: [...images], pages: [...pages] }
 }
 
-const REFERENCE = /(!?\[[^\]]*\]\([ \t]*)(<?)(?:\.\/)?((?:assets|widgets)\/[^)\s"'<>]+)(>?)|(<(?:img|a)\b[^>]*?\b(?:src|href)=["'])(?:\.\/)?(assets\/[^"'>]+)/gi
+const REFERENCE = /(!?\[[^\]]*\]\([ \t]*)(<?)(?:\.\/)?((?:assets|html|widgets)\/[^)\s"'<>]+)(>?)|(<(?:img|a)\b[^>]*?\b(?:src|href)=["'])(?:\.\/)?(assets\/[^"'>]+)/gi
 /** 复制到别处用：assets/x.png 写成完整路径。路径里有空格、括号的按 Markdown 的写法加尖括号。 */
 export const absolutePaths = (text: string, folder: string) => text.replace(REFERENCE, (_all, md: string | undefined, _open, name: string, _close, html: string, other: string) => {
   const path = `${folder}/${decode(md ? name : other)}`
@@ -33,7 +33,7 @@ export const absolutePaths = (text: string, folder: string) => text.replace(REFE
 })
 /** 上面的反过来：贴回这篇稿子时用。 */
 export function relativePaths(text: string, folder: string): string {
-  return ['assets', 'widgets'].reduce((all, kind) => {
+  return ['assets', 'html', 'widgets'].reduce((all, kind) => {
     const at = `${folder}/${kind}/`
     if (!all.includes(at)) return all
     const name = (s: string) => kind + '/' + s.replace(/[\s()]/g, (c) => encodeURIComponent(c).replace('(', '%28').replace(')', '%29'))

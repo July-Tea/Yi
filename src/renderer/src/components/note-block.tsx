@@ -309,7 +309,7 @@ function NoteBlock({ text, dom, held }: { text: string; dom: HTMLElement; held: 
       ref={wrap} className="relative" onPointerMove={(e) => { measure(); findRule(e) }} onPointerLeave={() => { if (!dragging.current) { setEdge(null); setRule(null) } }}
       onMouseDown={(e) => {
         const el = e.target as Element
-        if (e.button || isSecondary(e.nativeEvent) || el.closest('.yi-cell, a, [data-edge], [data-rule], .yi-widget')) return
+        if (e.button || isSecondary(e.nativeEvent) || el.closest('.yi-cell, a, [data-edge], [data-rule], .yi-embed')) return
         e.preventDefault()
         const td = el.closest<HTMLTableCellElement>('[data-cell]')
         if (td) open(td, { x: e.clientX, y: e.clientY })

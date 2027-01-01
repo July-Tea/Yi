@@ -275,12 +275,23 @@
 [data-toc-item][data-drop]::after { content: ''; position: absolute; inset-inline: .5rem; height: 2px; border-radius: 1px; background: var(--signal); }
 [data-toc-item][data-drop='before']::after { top: -1px; }
 [data-toc-item][data-drop='after']::after { bottom: -1px; }
-/* 笔记里的组件：没有外框，和正文一样宽 */
-.reading .yi-widget { margin: 1.1em 0; cursor: default; }
-.reading .yi-widget > iframe { display: block; width: 100%; border: 0; margin: 0; background: transparent; color-scheme: light; transition: height 120ms ease-out; }
-.dark .reading .yi-widget > iframe { color-scheme: dark; }
-.reading .yi-widget-error { margin: .4em 0 0; font-size: .82em; color: var(--destructive); }
-:root[data-arranging] .yi-widget > iframe { pointer-events: none; }
+/* 笔记里的网页：没有外框，内容和正文左右对齐。里面四边各留了 4px 给焦点框，这里让回去 */
+.reading .yi-embed { position: relative; margin: 1.1em 0; cursor: default; }
+.reading .yi-embed > iframe { display: block; width: calc(100% + 8px); max-width: none; border: 0; margin: -4px; background: transparent; color-scheme: light; }
+.dark .reading .yi-embed > iframe { color-scheme: dark; }
+/* 排好了再露面；卡住的过一会儿也露出来。第一次的高度直接到位，之后才慢慢变 */
+.reading .yi-embed > iframe:not([data-ready]) { opacity: 0; animation: yi-embed-late 1ms 1.5s forwards; }
+.reading .yi-embed > iframe[data-ready] { transition: height 120ms ease-out, opacity 160ms ease-out; }
+@keyframes yi-embed-late { to { opacity: 1; } }
+.reading .yi-embed-error { margin: .4em 0 0; font-size: .82em; color: var(--destructive); }
+[data-slot=dialog-content] .reading > .yi-embed { margin: 0; }
+/* 放大的按钮在正文右边的空白里，不压着内容 */
+.yi-embed-open { position: absolute; top: 0; right: -28px; display: grid; place-items: center; width: 24px; height: 24px; border-radius: 6px; color: var(--muted-foreground); opacity: 0; transition: opacity 120ms; }
+.yi-embed-open > svg { width: 14px; height: 14px; }
+.yi-embed:hover > .yi-embed-open, .yi-embed-open:focus-visible { opacity: 1; }
+.yi-embed-open:hover { background: var(--accent); color: var(--foreground); }
+.yi-column .yi-embed-open { right: -4px; top: -24px; }
+:root[data-arranging] .yi-embed > iframe { pointer-events: none; }
 [data-lifted] { opacity: .35; }
 /* 拖的时候只留正在用的那个把手 */
 :root[data-arranging] [data-grip], :root[data-arranging]:not([data-arranging="ew-resize"]) [data-image-edge], :root[data-arranging]:not([data-arranging="col-resize"]) [data-gap] { visibility: hidden; }

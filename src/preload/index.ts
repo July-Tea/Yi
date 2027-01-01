@@ -97,8 +97,8 @@ const api: YiApi = {
     pages: (id, texts) => invoke('notes:pages', id, texts),
     pageRow: (id, page, markdown) => invoke('notes:pageRow', id, page, markdown),
     addImage: (id, data) => invoke('notes:addImage', id, data),
-    addWidget: (id, title, html) => invoke('notes:addWidget', id, title, html),
-    openWidget: (id, path, how) => invoke('notes:openWidget', id, path, how),
+    addHtml: (id, title, html) => invoke('notes:addHtml', id, title, html),
+    openHtml: (id, path, how) => invoke('notes:openHtml', id, path, how),
     export: (id, text) => invoke('notes:export', id, text)
   },
   images: {

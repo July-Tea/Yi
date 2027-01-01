@@ -4,7 +4,7 @@ import type { EditorView } from '@codemirror/view'
 import { Blocks, ClipboardPaste, Code, Copy, ExternalLink, FolderSearch, Image, Minus, Plus, Scissors, Sigma, SquareCode, Table, Trash2, WandSparkles, ZoomIn } from 'lucide-react'
 import { toast } from 'sonner'
 import { isImage } from '@shared/columns'
-import { widgetOf } from '@shared/widget'
+import { embedOf } from '@shared/embed'
 import type { ArrangeActions } from '@/components/arrange-layer'
 import { blockAt } from '@/components/note-block'
 import { MenuGroups, type MenuItem as Item } from '@/components/menu-groups'
@@ -12,7 +12,7 @@ import { ContextMenu, ContextMenuContent, ContextMenuTrigger } from '@/component
 import { assetPath, copyTable } from '@/components/text-menu'
 import { copyText, pasted } from '@/lib/copy'
 import { toMenu } from '@/lib/layout-items'
-import { insertCode, insertMath, insertRule, insertTable, pickImages, pickWidget, takePaste } from '@/lib/note-insert'
+import { insertCode, insertMath, insertRule, insertTable, pickImages, pickHtml, takePaste } from '@/lib/note-insert'
 import { tableItems } from '@/lib/table-items'
 import { cellIndex } from '@/lib/tables'
 
@@ -25,7 +25,7 @@ const insertItems = (view: () => EditorView | null, docId: string): Item[] => {
     { label: '插入其他', icon: <Plus />, items: [[
       { label: '代码块', icon: <SquareCode />, run: on(insertCode) },
       { label: '分隔线', icon: <Minus />, run: on(insertRule) },
-      { label: '组件文件…', icon: <Blocks />, run: on(pickWidget) }
+      { label: 'HTML 文件…', icon: <Blocks />, run: on(pickHtml) }
     ]] }
   ]
 }
@@ -92,11 +92,12 @@ export function NoteMenu({ docId, view, layout, onView, onAsk, children }: { /**
     const api = inner ?? block.api
     const { text } = api
     const put = (next: string) => { if (inner) inner.replace(next); else if (!block.api.replace(next)) toast.info('这里刚被改过，请重试') }
-    const widget = widgetOf(text)
-    if (widget) {
-      const open = (how: 'browser' | 'folder') => () => window.yi.notes.openWidget(docId, widget.path, how).catch(() => void toast.error('找不到这个组件的文件'))
+    const page = embedOf(text)
+    if (page) {
+      const open = (how: 'browser' | 'folder') => () => window.yi.notes.openHtml(docId, page.path, how).catch(() => void toast.error('找不到这个网页的文件'))
       out.push([
         { label: '让 AI 改…', icon: <WandSparkles />, run: () => onAsk(text, Math.max(0, v.state.doc.toString().indexOf(text))) },
+        { label: '放大查看', icon: <ZoomIn />, run: () => dom.querySelector<HTMLElement>('[data-embed-open]')?.click() },
         { label: '在浏览器中打开', icon: <ExternalLink />, run: open('browser') },
         { label: '在访达中显示', icon: <FolderSearch />, run: open('folder') }
       ])
@@ -115,7 +116,7 @@ export function NoteMenu({ docId, view, layout, onView, onAsk, children }: { /**
       const at = td && cellIndex(dom, td)
       if (at) out.push(...tableItems(text, at.n, at.count, td.tagName === 'TH', put))
     }
-    const kind = widget ? '组件' : table ? '表格' : img && isImage(text) ? '图片' : tex ? '公式' : inner ? '这一段' : '这一块'
+    const kind = page ? '网页' : table ? '表格' : img && isImage(text) ? '图片' : tex ? '公式' : inner ? '这一段' : '这一块'
     out.push([{ label: '编辑源码', icon: <Code />, run: () => block.api.source(inner?.el) }, { label: `删除${kind}`, icon: <Trash2 />, run: () => api.remove(), danger: true }])
     return out
   }

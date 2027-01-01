@@ -1,7 +1,7 @@
 /** 笔记里一段一段地挪：每段在哪、挪完只改动过的那一截。Markdown 的写法、没碰到的空行都照旧。 */
 import { stripCaption } from './captions'
 import { isImage, markerOf } from './columns'
-import { widgetOf } from './widget'
+import { embedOf } from './embed'
 import { paragraphLines } from './paragraphs'
 
 export interface Span { from: number; to: number }
@@ -82,7 +82,7 @@ export type BlockKind = 'text' | 'h1' | 'h2' | 'h3' | 'bullet' | 'ordered' | 'qu
 /** 一段文字现在是什么；表格、图片、公式、代码这些换不了的为 null */
 export function kindOf(block: string): BlockKind | null {
   const s = stripCaption(block)
-  if (markerOf(block) || isImage(block) || widgetOf(block) || /^\s*(?:\||```|~~~|\$\$|\\\[|<|\[\^[^\]\s]+\]:|(?:[-*_][ \t]*){3,}$)/.test(s) || /^\s*[|:]?\s*:?-+:?\s*\|/m.test(s)) return null
+  if (markerOf(block) || isImage(block) || embedOf(block) || /^\s*(?:\||```|~~~|\$\$|\\\[|<|\[\^[^\]\s]+\]:|(?:[-*_][ \t]*){3,}$)/.test(s) || /^\s*[|:]?\s*:?-+:?\s*\|/m.test(s)) return null
   const h = /^ {0,3}(#{1,6})(?:\s|$)/.exec(s)?.[1].length
   if (h) return h > 3 ? 'h3' : (`h${h}` as BlockKind)
   if (/^\s*>/.test(s)) return 'quote'

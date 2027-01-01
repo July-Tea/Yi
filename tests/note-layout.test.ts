@@ -3,7 +3,8 @@ import { duplicateRows, endOf, imageLook, moveTo, parseValign, sectionOf, setIma
 import { setTextAlign, textAlign, captionOf } from '@shared/captions'
 import { indentItems, kindOf, noteBlocks, rearrange, renumber, turnInto } from '@shared/note-blocks'
 import { alignColumn, columnAligns, duplicateRow, insertColumn, layoutOf, moveColumn, moveRow, removeColumn, setLooks, sortRows } from '@shared/table-layout'
-import { isWidgetPath, servedWidget, widgetLink, widgetName, widgetOf, wrapWidget } from '@shared/widget'
+import { composePage, embedLink, embedName, embedOf, embedUrl, isEmbedPath, legacySource, libsIn } from '@shared/embed'
+import { htmlTools, type HtmlDraft } from '../src/main/agent/html-tools'
 import { editNote } from '@shared/notes'
 import { absolutePaths, relativePaths, relinkImages } from '@shared/export'
 import { styleTools } from '../src/main/agent/note-tools'
@@ -80,24 +81,64 @@ describe('表格', () => {
     expect(setLooks(t, { widths: [] })).not.toContain('widths')
   })
 })
-describe('组件', () => {
+describe('笔记里的网页', () => {
   it('链接', () => {
-    expect(widgetOf('[学习率](widgets/学习率-1.html)')).toEqual({ title: '学习率', path: 'widgets/学习率-1.html' })
-    for (const x of ['字 [a](widgets/a.html)', '[a](widgets/../a.html)', '[a](widgets/b/a.html)', '[a](assets/a.html)', '[a](https://x/widgets/a.html)']) expect(widgetOf(x)).toBeNull()
-    expect(isWidgetPath('widgets/a/b.html')).toBe(false); expect(isWidgetPath('widgets/..%2fa.html')).toBe(false)
-    expect(widgetName('../学习率: β₁/x')).toMatch(/^[\p{L}\p{N}-]+$/u); expect(widgetOf(widgetLink('a]b', 'widgets/a-1.html'))?.title).toBe('a b')
+    expect(embedOf('[学习率](html/学习率-1.html)')).toEqual({ title: '学习率', path: 'html/学习率-1.html' })
+    expect(embedOf('[学习率](widgets/学习率-1.html)')?.path).toBe('widgets/学习率-1.html')
+    for (const x of ['字 [a](html/a.html)', '[a](html/../a.html)', '[a](html/b/a.html)', '[a](assets/a.html)', '[a](https://x/html/a.html)']) expect(embedOf(x)).toBeNull()
+    expect(isEmbedPath('html/a/b.html')).toBe(false); expect(isEmbedPath('html/..%2fa.html')).toBe(false)
+    expect(embedName('../学习率: β₁/x')).toMatch(/^[\p{L}\p{N}-]+$/u); expect(embedOf(embedLink('a]b', 'html/a-1.html'))?.title).toBe('a b')
+    expect(embedUrl('论文', 'html/a.html')).toBe(`yi-html://w/${encodeURIComponent('论文')}/a.html`); expect(embedUrl('d', 'widgets/a.html')).toBe('yi-html://w/d/widgets/a.html')
   })
-  it('包成能单独打开的文件，断网策略在最前', () => {
-    const f = wrapWidget('<t>', '<p>x</p>')
-    expect(f).toContain('&lt;t&gt;'); expect(f.indexOf('Content-Security-Policy')).toBeLessThan(f.indexOf('<p>x'))
-    const full = wrapWidget('t', '<!doctype html><html><head><script>1</script></head><body>y</body></html>')
-    expect(full.indexOf('Content-Security-Policy')).toBeLessThan(full.indexOf('<script>1'))
-    expect(servedWidget(f)).toContain('postMessage')
+  it('一段或整页都能合成，打底的东西在最前', () => {
+    const f = composePage('<t>', '<p>x</p>')
+    expect(f).toContain('&lt;t&gt;'); expect(f).toContain('postMessage'); expect(f.indexOf('@layer yi')).toBeLessThan(f.indexOf('<p>x'))
+    const full = composePage('t', '<!doctype html><html><head><script>1</script></head><body>y</body></html>', { live: false })
+    expect(full.indexOf('Content-Security-Policy')).toBeLessThan(full.indexOf('<script>1')); expect(full).not.toContain('postMessage')
+  })
+  it('自带的库换成内容，别的不动', () => {
+    const src = '<script src="lib/d3.js"></script><script src="https://x/lib/d3.js"></script>'
+    expect(libsIn(src)).toEqual(['d3']); expect(composePage('t', src, { libs: { d3: '<script>$&1</script>' } })).toContain('<script>$&1</script><script src="https://x')
+  })
+  it('以前的文件剥掉外面那层', () => {
+    const head = '<meta charset="utf-8">\n<meta http-equiv="Content-Security-Policy" content="default-src \'none\'">\n<title>t</title>\n<style>\n:root{}\n</style>'
+    expect(legacySource(`<!doctype html>\n<html lang="zh">\n<head>\n${head}\n</head>\n<body>\n<p>x</p>\n</body>\n</html>\n`)).toBe('<p>x</p>')
+    expect(legacySource(`<html><head>\n${head}<style>b{}</style></head><body>y</body></html>`)).toBe('<html><head><style>b{}</style></head><body>y</body></html>')
   })
   it('导出、复制带上路径', () => {
-    const md = '[a](widgets/a-1.html)\n\n![](assets/x.png)'
-    expect(relinkImages(md, 'n')).toEqual({ text: '[a](n/a-1.html)\n\n![](n/x.png)', images: ['x.png'], widgets: ['a-1.html'] })
+    const md = '[a](html/a-1.html)\n\n[b](widgets/a-1.html)\n\n![](assets/x.png)'
+    expect(relinkImages(md, 'n')).toEqual({ text: '[a](n/html/a-1.html)\n\n[b](n/a-1.html)\n\n![](n/x.png)', images: ['x.png'], pages: ['html/a-1.html', 'widgets/a-1.html'] })
     expect(relativePaths(absolutePaths(md, '/库/a b'), '/库/a b')).toBe(md)
+  })
+})
+describe('写网页的工具', () => {
+  const setup = (note: string, found: { broken: string[]; flaws: string[] } = { broken: [], flaws: [] }) => {
+    const s = { note, files: {} as Record<string, string>, drafts: {} as Record<string, HtmlDraft>, checks: 0 }
+    const tools = htmlTools({
+      notes: async () => s.note, editNotes: async (e) => { const r = editNote(s.note, e); if ('error' in r) throw new Error(r.error); s.note = r.text }, changeNotes: async (f) => { s.note = f(s.note) },
+      addHtml: async (t, h) => { const p = `html/${embedName(t)}-${Object.keys(s.files).length + 1}.html`; s.files[p] = h; return p }, readHtml: async (p) => { if (!(p in s.files)) throw new Error('没有'); return s.files[p] },
+      draft: async (n) => s.drafts[n] ?? null, saveDraft: async (n, d) => { if (d) s.drafts[n] = d; else delete s.drafts[n] },
+      check: async () => { s.checks++; return { ...found, shots: [] } }
+    })
+    return { s, run: (name: string, p: object) => tools.find((t) => t.name === name)!.execute('1', p as never, undefined as never) }
+  }
+  it('写、改、放，改已有的原地换上', async () => {
+    const { s, run } = setup('甲\n\n乙\n')
+    await run('write_html', { name: '图', html: '<p>一</p>' }); await run('preview_html', { name: '图' })
+    await run('place_html', { name: '图', after: '甲' })
+    expect(s.checks).toBe(1); expect(s.note).toBe('甲\n\n[图](html/图-1.html)\n\n乙\n'); expect(s.drafts).toEqual({})
+    await run('edit_html', { name: 'html/图-1.html', edits: [{ find: '一', replace: '二' }] })
+    expect(s.note).toContain('图-1.html')
+    await run('place_html', { name: 'html/图-1.html' })
+    expect(s.note).toBe('甲\n\n[图](html/图-2.html)\n\n乙\n'); expect(s.files['html/图-1.html']).toBe('<p>一</p>'); expect(s.files['html/图-2.html']).toBe('<p>二</p>')
+  })
+  it('坏的放不进去；看着不对的要说明理由；位置不对不留下文件', async () => {
+    const bad = setup('甲', { broken: ['x is not defined'], flaws: [] }); await bad.run('write_html', { name: 'a', html: 'x' })
+    await expect(bad.run('place_html', { name: 'a', ignore: '没事' })).rejects.toThrow('x is not defined')
+    const odd = setup('甲', { broken: [], flaws: ['字太小'] }); await odd.run('write_html', { name: 'a', html: 'x' })
+    await expect(odd.run('place_html', { name: 'a' })).rejects.toThrow('字太小')
+    await expect(odd.run('place_html', { name: 'a', ignore: '装饰', after: '没有这段' })).rejects.toThrow(); expect(odd.s.files).toEqual({})
+    await odd.run('place_html', { name: 'a', ignore: '装饰' }); expect(odd.s.note).toContain('[a](html/a-1.html)')
   })
 })
 describe('AI 排版的改动', () => {

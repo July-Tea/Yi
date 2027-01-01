@@ -1,10 +1,9 @@
-/** 笔记的排版和组件工具：模型只说哪几段、要什么样子，标记由程序写，正文一个字不动。 */
+/** 笔记的排版工具：模型只说哪几段、要什么样子，标记由程序写，正文一个字不动。 */
 import { endOf, removeRows, sectionOf, moveTo, setImageLook, isImage, type ImageAlign } from '@shared/columns'
 import { captionOf, setCaption, setTextAlign, type Align } from '@shared/captions'
 import { kindOf, noteBlocks, rearrange, renumber, turnInto, type BlockKind } from '@shared/note-blocks'
-import { noteEditOf, type NoteEdit } from '@shared/notes'
 import { alignColumn, layoutProblems, parseLayout, pipeGrid, setLayout, shownLayout, sortRows, type CellAlign } from '@shared/table-layout'
-import { widgetLink, widgetOf } from '@shared/widget'
+import { embedOf } from '@shared/embed'
 import { findBlock, layoutTools, type Change } from './layout-tools'
 import type { AgentTool } from './run'
 
@@ -56,7 +55,7 @@ export function styleTools(change: Change, suffix = '', where = '稿子'): Agent
           if (!rows.includes(i)) return b
           if (isImage(b)) { if (as) throw new Error('图片不能换成文字'); return setImageLook(b, { ...(align && { align: align as ImageAlign }), ...(width !== undefined && { width: width ? Math.max(10, width) : null }) }) ?? b }
           if (width !== undefined) throw new Error('width 只管图片；表格的列宽用 style_table' + suffix)
-          if (widgetOf(b)) throw new Error('组件的样子用 edit_widget 改')
+          if (embedOf(b)) throw new Error('网页的样子用 edit_html 改')
           if (pipeGrid(b)) throw new Error('表格的样子用 style_table' + suffix)
           if (as === 'caption' || as === 'note') return setCaption(b, { kind: as, align: align as Align | undefined })
           if (as && !kindOf(b)) throw new Error('这一段是公式、代码或别的，换不成 ' + as)
@@ -110,10 +109,7 @@ function tableNear(blocks: string[], ref: string): number {
 
 export interface NoteDeps {
   notes(): Promise<string>
-  editNotes(edit: NoteEdit): Promise<void>
   changeNotes(change: (text: string) => string): Promise<void>
-  addWidget(title: string, html: string): Promise<string>
-  readWidget(path: string): Promise<string>
 }
 /** 只有「提问」有：笔记归它管。 */
 export function noteTools(d: NoteDeps): AgentTool[] {
@@ -130,7 +126,6 @@ export function noteTools(d: NoteDeps): AgentTool[] {
     })
     return text(said)
   }
-  const place = { after: { type: 'string', description: '放在笔记里这段文字所在的段落后面，原样摘抄' }, before: { type: 'string', description: '放在这段前面' } }
   return [
     ...layoutTools(change, '_notes', true).filter((t) => !t.name.startsWith('set_image_width')),
     ...styleTools(change, '_notes', '笔记'),
@@ -139,58 +134,6 @@ export function noteTools(d: NoteDeps): AgentTool[] {
       description: '删掉笔记里的几段。用户明确要删、或你自己刚写的才删。blocks 同 move_blocks_notes。',
       parameters: { type: 'object', properties: { blocks: { type: 'array', items: { type: 'string' } } }, required: ['blocks'] },
       execute: async (_id, params) => change((blocks) => { const rows = list((params as { blocks?: unknown }).blocks).map((b) => findBlock(blocks, String(b))); return { next: removeRows(blocks, rows), said: `已删掉 ${rows.length} 段。` } })
-    },
-    {
-      name: 'make_widget', label: '做组件', executionMode: 'sequential',
-      description: `在笔记里放一个能操作的小组件：可以拖的参数、可切换的图、流程演示、自测卡片等。组件是独立的 HTML 文件，笔记里只多一行链接。before、after 最多填一个，都不填就放末尾。
-html 只写 body 里的内容（<style>、标签、<script> 都写在里面）。规矩：
-- 不能联网：不引用任何外部脚本、字体、图片，图用 SVG 或 canvas 自己画；论文里的数据直接写进去，不编数字，推算的要在组件里注明。
-- 颜色只用这几个变量：var(--fg)、var(--muted)、var(--line)、var(--card)、var(--accent)，深浅色会自动换；背景留透明，不套外框，不写大标题。
-- 宽度自适应（窄到 300px 也能用），高度由内容撑开，不用 100vh。控件都有 <label>，能用键盘操作。数字随手显示出来。
-- 一打开就有一个有意义的样子，不用先点什么。`,
-      parameters: { type: 'object', properties: { title: { type: 'string', description: '短标题，也是笔记里的链接文字' }, html: { type: 'string' }, ...place }, required: ['title', 'html'] },
-      execute: async (_id, params) => {
-        const p = params as Record<string, unknown>
-        const title = str(p.title) || '组件'
-        const edit = noteEditOf({ after: p.after, before: p.before, text: '-' })
-        const path = await d.addWidget(title, str(p.html))
-        await d.editNotes({ ...edit, text: widgetLink(title, path) })
-        return text(`已放进笔记：${path}`)
-      }
-    },
-    {
-      name: 'read_widget', label: '看组件',
-      description: '读一个组件的源码。path 是笔记里链接的路径，如 widgets/学习率-1.html。',
-      parameters: { type: 'object', properties: { path: { type: 'string' } }, required: ['path'] },
-      execute: async (_id, params) => text(await d.readWidget(str((params as { path?: unknown }).path)))
-    },
-    {
-      name: 'edit_widget', label: '改组件', executionMode: 'sequential',
-      description: '改一个组件：先用 read_widget 看源码，再用 edits 换掉几处（find 从源码原样摘抄、只出现一次），或用 html 整个重写（规矩同 make_widget）。改完另存成新文件，笔记里的链接自动换过去。',
-      parameters: { type: 'object', properties: { path: { type: 'string' }, title: { type: 'string', description: '要改标题时才填' }, edits: { type: 'array', items: { type: 'object', properties: { find: { type: 'string' }, replace: { type: 'string' } }, required: ['find', 'replace'] } }, html: { type: 'string' } }, required: ['path'] },
-      execute: async (_id, params) => {
-        const p = params as Record<string, unknown>
-        const path = str(p.path).replace(/^\.\//, '')
-        const note = await d.notes()
-        const link = [...note.matchAll(/\[([^\]\n]*)\]\(<?(?:\.\/)?([^)\s<>]+)>?\)/g)].find((m) => { try { return decodeURIComponent(m[2]) === path } catch { return m[2] === path } })
-        if (!link) throw new Error('笔记里没有这个组件的链接')
-        const old = await d.readWidget(path)
-        const title = str(p.title) || link[1]
-        let next = str(p.html)
-        if (!next) {
-          next = old
-          for (const e of list(p.edits) as { find?: unknown; replace?: unknown }[]) {
-            const find = typeof e?.find === 'string' ? e.find : ''
-            const n = find ? next.split(find).length - 1 : 0
-            if (n !== 1) throw new Error(n ? `「${find.slice(0, 40)}」不止一处，请多抄几个字` : `源码里没有「${find.slice(0, 40)}」`)
-            next = next.replace(find, () => String(e.replace ?? ''))
-          }
-          if (next === old && title === link[1]) throw new Error('没有要改的内容')
-        }
-        const to = await d.addWidget(title, next)
-        await d.changeNotes((now) => now.replace(link[0], () => widgetLink(title, to)))
-        return text(`已改好：${to}`)
-      }
     }
   ]
 }

@@ -23,7 +23,7 @@ import { NoteHistory } from '@/components/note-history'
 import { askFrom, pastOf, useChatState } from '@/components/chat-panel'
 import { cleanNotes, flushNotes, hasCursor, keepAi, undoAi, useNote } from '@/lib/notes'
 import { copyText } from '@/lib/copy'
-import { imagesIn, insertImages, insertWidgets, widgetsIn } from '@/lib/note-insert'
+import { imagesIn, insertImages, insertHtml, htmlIn } from '@/lib/note-insert'
 import { exportNote } from '@/lib/export'
 import { Outline, OutlineButton, sourceHeadings, useOutline } from '@/components/outline'
 import { cn } from '@/lib/utils'
@@ -142,7 +142,7 @@ export function NotePage({ docId, file, text, translated, actions, full, onFull,
         if (!ours(e) || e.nativeEvent.defaultPrevented && (e.target as Element).closest('.cm-content')) return
         // 没拖到字上：放在末尾
         const v = view.current
-        if (v) { v.dispatch({ selection: { anchor: v.state.doc.length } }); void insertImages(v, docId, imagesIn(e.dataTransfer)); void insertWidgets(v, docId, widgetsIn(e.dataTransfer)) }
+        if (v) { v.dispatch({ selection: { anchor: v.state.doc.length } }); void insertImages(v, docId, imagesIn(e.dataTransfer)); void insertHtml(v, docId, htmlIn(e.dataTransfer)) }
       }}
       className="yi-paper bg-background relative flex min-h-0 w-full min-w-0 flex-1 flex-col">
       {actions && createPortal(<>

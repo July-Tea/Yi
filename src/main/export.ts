@@ -1,9 +1,11 @@
 /** 导出 Markdown：交给界面复制，或连同用到的图片写到用户选的位置。 */
-import { copyFile, mkdir, readFile, stat } from 'node:fs/promises'
+import { copyFile, mkdir, readFile, stat, writeFile } from 'node:fs/promises'
 import { basename, dirname, extname, join } from 'node:path'
 import type { ExportKind, ExportResult } from '@shared/types'
 import { exportName, missingCount, relinkImages, translatedMarkdown } from '@shared/export'
 import { atomicWrite, docPath, readMeta } from './library'
+import { isEmbedPath } from '@shared/embed'
+import { standalone } from './embeds'
 import { logger } from './log'
 import { load } from './translator'
 
@@ -33,17 +35,19 @@ async function writeOut(path: string, id: string, text: string, kind: string): P
   const folder = basename(path, extname(path)) + '.assets'
   const linked = relinkImages(text, folder)
   let lost = 0
-  const files = [...linked.images.map((name) => ['assets', name]), ...linked.widgets.map((name) => ['widgets', name])]
+  const files = [...linked.images.map((name) => 'assets/' + name), ...linked.pages]
   if (files.length) await mkdir(join(dirname(path), folder), { recursive: true })
-  for (const [from, name] of files) {
+  for (const from of files) {
+    const name = from.replace(/^(?:assets|widgets)\//i, '')
     try {
       const to = join(dirname(path), folder, name)
       if (!to.startsWith(join(dirname(path), folder) + '/')) throw new Error('非法图片路径')
       await mkdir(dirname(to), { recursive: true })
-      await copyFile(await docPath(id, join(from, name)), to)
+      if (isEmbedPath(from)) await writeFile(to, await standalone(id, from)) // 带上用到的库和图片，离开 Yi 也能打开
+      else await copyFile(await docPath(id, from), to)
     } catch (e) {
       lost++
-      log.warn(`导出时有文件没复制成 ${id}: ${(e as NodeJS.ErrnoException).code ?? '路径不对'}`) // 组件的文件名是笔记里的标题，不记
+      log.warn(`导出时有文件没复制成 ${id}: ${(e as NodeJS.ErrnoException).code ?? '路径不对'}`) // 网页的文件名是笔记里的标题，不记
     }
   }
   await atomicWrite(path, linked.text)

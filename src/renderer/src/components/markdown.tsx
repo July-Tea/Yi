@@ -5,8 +5,8 @@ import { toJsxRuntime } from 'hast-util-to-jsx-runtime'
 import type { Element as HastElement, Root } from 'hast'
 import { isFootnoteBlock, renderableFragment } from '@shared/footnotes'
 import { parseTree, SVG_IMAGE } from '@/lib/markdown-tree'
-import { isWidgetPath } from '@shared/widget'
-import { Widget } from '@/components/widget'
+import { isEmbedPath } from '@shared/embed'
+import { Embed } from '@/components/embed'
 import { MarkdownCite } from '@/components/markdown-cite'
 import { isPlace, saidAll } from '@shared/cite'
 import { cn } from '@/lib/utils'
@@ -20,16 +20,16 @@ let cachedSize = 0
 const MAX_CACHE_SIZE = 3_000_000
 const MAX_CACHE_ENTRIES = 4_000
 
-/** 单独成段的一个链接，指着 widgets/ 下的文件：就地显示成组件 */
-function widgetIn(node: Root['children'][number], docId: string): Root['children'][number] {
+/** 单独成段的一个链接，指着 html/ 下的文件：就地显示成网页 */
+function embedIn(node: Root['children'][number], docId: string): Root['children'][number] {
   if (node.type !== 'element' || node.tagName !== 'p' || node.children.length !== 1) return node
   const [a] = node.children
   if (a.type !== 'element' || a.tagName !== 'a' || typeof a.properties.href !== 'string') return node
   let path = a.properties.href.replace(/^\.\//, '')
   try { path = decodeURIComponent(path) } catch { /* 照原样 */ }
-  if (!isWidgetPath(path)) return node
+  if (!isEmbedPath(path)) return node
   const title = a.children.map((c) => (c.type === 'text' ? c.value : '')).join('')
-  return { ...node, tagName: 'yi-widget', properties: { doc: docId, path, title, ...(node.properties.dataLine !== undefined && { dataLine: node.properties.dataLine }) }, children: [] }
+  return { ...node, tagName: 'yi-embed', properties: { doc: docId, path, title, ...(node.properties.dataLine !== undefined && { dataLine: node.properties.dataLine }) }, children: [] }
 }
 
 const wordsOf = (n: Root | Root['children'][number]): string => (n.type === 'text' ? n.value : 'children' in n && !(n.type === 'element' && n.tagName === 'yi-cite') ? n.children.map(wordsOf).join('') : '')
@@ -60,13 +60,13 @@ function toTree(text: string, docId: string, parsed?: Root): Root {
         node.properties.src = src && isRelative(src) ? assetUrl(docId, src) : defaultUrlTransform(src)
       }
     }
-    if ('children' in node) { node.children = node.children.map((n) => widgetIn(n, docId)) as typeof node.children; node.children.forEach((n) => resolveUrls(n, node)) }
+    if ('children' in node) { node.children = node.children.map((n) => embedIn(n, docId)) as typeof node.children; node.children.forEach((n) => resolveUrls(n, node)) }
   }
   resolveUrls(tree)
   return tree
 }
 const toElement = (tree: Root, components?: object): ReactElement =>
-  toJsxRuntime(tree, { Fragment, jsx, jsxs, passKeys: true, ignoreInvalidStyle: true, components: { 'yi-widget': Widget, 'yi-cite': MarkdownCite, ...components } as object })
+  toJsxRuntime(tree, { Fragment, jsx, jsxs, passKeys: true, ignoreInvalidStyle: true, components: { 'yi-embed': Embed, 'yi-cite': MarkdownCite, ...components } as object })
 
 /** 表格里第 n 格换成输入框，其余照常渲染。输入框从上下文里取，打字时不用重新渲染整张表。 */
 const SlotContent = createContext<ReactNode>(null)

@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react'
 import { AlignCenter, AlignEndHorizontal, AlignCenterHorizontal, AlignLeft, AlignRight, AlignStartHorizontal, ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Captions, Columns2, Copy, CornerRightDown, Equal, Heading1, Heading2, Heading3, ImageUpscale, List, ListOrdered, Move, Pilcrow, Quote, Rows2, Scaling, StickyNote, Text, Trash2, Type } from 'lucide-react'
 import { captionOf, setCaption, setTextAlign, textAlign } from '@shared/captions'
-import { widgetOf } from '@shared/widget'
+import { embedOf } from '@shared/embed'
 import { sourceKind } from '@shared/source-kind'
 import { besideFloat, dissolve, duplicateRows, groupAt, imageLook, imageWidth, isImage, moveTo, removeRows, resize, rowOf, sectionOf, setImageLook, setImageWidth, setValign, shift, shiftColumn, unitOf } from '@shared/columns'
 import { kindOf, turnInto, type BlockKind } from '@shared/note-blocks'
@@ -45,7 +45,7 @@ export function layoutItems(blocks: string[], row: number, notes = false): Layou
       [25, 50, 75, 100].map((width) => ({ label: `宽 ${width}%`, on: look.width === width, next: change(setImageLook(block, { width })) }))
     ] })
   }
-  const kind = widgetOf(block) ? 'widget' : sourceKind(block)
+  const kind = embedOf(block) ? 'embed' : sourceKind(block)
   if (['text', 'quote', 'caption', 'list'].includes(kind)) {
     const now = captionOf(block)
     const near = !!now || besideFloat(blocks, row) // 离图表远的正文不多出这几项

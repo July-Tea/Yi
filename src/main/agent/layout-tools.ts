@@ -1,5 +1,5 @@
 /** 排版面的工具：模型只说哪几段并排、各占多宽，标记由程序写进工作副本，写不坏正文。 */
-import { widgetOf } from '@shared/widget'
+import { embedOf } from '@shared/embed'
 import { readFile, writeFile } from 'node:fs/promises'
 import { withFileMutationQueue } from 'pi-tools/file-mutation-queue.js'
 import { captionOf } from '@shared/captions'
@@ -22,8 +22,8 @@ export function findBlock(blocks: string[], ref: string): number {
     if (any < 0) throw new Error(`稿子里没有单独成段的图片 ${name}`)
     return any
   }
-  // 笔记里的组件：用链接的路径说
-  if (/^widgets\/.+\.html$/i.test(name)) { const at = blocks.findIndex((b) => widgetOf(b)?.path === name); if (at >= 0) return at }
+  // 笔记里的网页：用链接的路径说
+  if (/^(?:html|widgets)\/.+\.html$/i.test(name)) { const at = blocks.findIndex((b) => embedOf(b)?.path === name); if (at >= 0) return at }
   const want = squash(ref)
   const same = want ? blocks.flatMap((b, i) => (!markerOf(b) && squash(b) === want ? [i] : [])) : []
   if (same.length === 1) return same[0] // 整段就这几个字

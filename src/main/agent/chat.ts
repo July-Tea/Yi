@@ -37,7 +37,9 @@ import { sandboxTools } from './sandbox-tools'
 import { PageFinder } from '../figures'
 import { captureTools, describeMarks, studyTools } from './study-tools'
 import { noteTools } from './note-tools'
-import { addWidget, readWidget } from '../widgets'
+import { htmlTools, type HtmlDraft } from './html-tools'
+import { addHtml, readHtml } from '../embeds'
+import { checkHtml } from '../embed-check'
 import { dropStore } from './durable'
 import { ASK_SYSTEM, CHAT_SYSTEM, LEARN_SYSTEM, OTHER, QUICK_SYSTEM, REPLY_SYSTEM, chatStore, createChatAgent, learnPrompt, resumeNote, runTurn, type ChatAgent } from './chat-core'
 import { runAgent } from './run'
@@ -93,6 +95,14 @@ const exists = (file: string) => stat(file).then(() => true, () => false)
 const chatDir = async (id: string, mode: ChatMode = 'edit') => join(await docPath(id), mode === 'edit' ? '.chat' : '.chat-ask')
 
 const onWeb = (id: string, said: () => string) => webTools(callWeb, async () => [said(), ...(await history(id, 'ask')).map((m) => m.text), await readNotes(id)].join('\n'))
+
+/** 一直没放进笔记的网页草稿，过一周就不留了 */
+async function sweep(drafts: string) {
+  for (const name of await readdir(drafts).catch(() => [])) {
+    const file = join(drafts, name)
+    if (Date.now() - (await stat(file)).mtimeMs > 7 * 86_400_000) await rm(file, { force: true })
+  }
+}
 
 async function open(id: string, deps: ChatDeps, mode: ChatMode): Promise<Session> {
   const settings = await getSettings()
@@ -152,20 +162,27 @@ async function open(id: string, deps: ChatDeps, mode: ChatMode): Promise<Session
       wroteNote(edit, await applyNote(id, edit))
     }
   })
-  const pages = noteTools({
+  const changeNotes = async (change: (text: string) => string) => {
+    const r = await changeNote(id, change)
+    if (r.before === r.after) return
+    wroteNote({ type: 'layout', from: r.before, text: r.after }, r)
+  }
+  const drafts = join(dir, 'html')
+  const pages = [...noteTools({ notes: () => readNotes(id), changeNotes }), ...htmlTools({
     notes: () => readNotes(id),
-    editNotes: async (raw) => {
-      const edit = await cited(raw)
-      wroteNote(edit, await applyNote(id, edit))
+    editNotes: async (edit) => wroteNote(edit, await applyNote(id, edit)),
+    changeNotes,
+    addHtml: (title, html) => addHtml(id, title, html),
+    readHtml: (path) => readHtml(id, path),
+    draft: (name) => readFile(join(drafts, name + '.json'), 'utf8').then((t) => JSON.parse(t) as HtmlDraft).catch(() => null),
+    saveDraft: async (name, draft) => {
+      if (!draft) return rm(join(drafts, name + '.json'), { force: true })
+      await mkdir(drafts, { recursive: true })
+      await atomicWrite(join(drafts, name + '.json'), JSON.stringify(draft))
     },
-    changeNotes: async (change) => {
-      const r = await changeNote(id, change)
-      if (r.before === r.after) return
-      wroteNote({ type: 'layout', from: r.before, text: r.after }, r)
-    },
-    addWidget: (title, html) => addWidget(id, title, html),
-    readWidget: (path) => readWidget(id, path)
-  })
+    check: (html, act) => checkHtml(id, html, act)
+  })]
+  if (mode === 'ask') await sweep(drafts)
   const other = otherChatTool(mode, () => history(id, mode === 'edit' ? 'ask' : 'edit'))
   const hand = handoverTool({
     blocked: () => (deps.busy(id) ? '这篇文档正在转换、复核或翻译，现在改不了稿子。告诉用户等它做完再说一次。' : ''),
