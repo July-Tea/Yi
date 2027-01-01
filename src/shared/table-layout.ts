@@ -11,6 +11,9 @@
  */
 export interface Merge { r: number; c: number; rows: number; cols: number }
 export type Lines = 'grid' | 'cols'
+export type CellAlign = 'left' | 'center' | 'right'
+/** r 是行号，从 1 数起，与 rules 相同；c 是第几列，从 0 数起 */
+export interface PartRule { r: number; c: number; cols: number }
 export interface TableLayout {
   /** 前几行是表头 */
   header: number
@@ -21,7 +24,17 @@ export interface TableLayout {
   bold?: boolean
   /** 正文里哪几行下面另有一条贯穿的横线（`rules=5,9-11`，行号与 merge 相同）；表头下面和表尾的线本来就有，不用写 */
   rules?: number[]
-  /** 各列占多宽，百分比（`widths=40,30,30`）；不写就按内容排。列数对不上时不算数 */
+  /** 只画几列的横线（`rules=3B-G`：第 3 行下面从 B 画到 G）。画在表头最后一行下面的，代替那里贯穿的线 */
+  parts?: PartRule[]
+  /** 表头各列的对齐，和正文不一样时才写（`headalign=center,left,`，空着的照正文）；列数对不上时不算数。跨列的表头总是居中 */
+  headAligns?: (CellAlign | null)[]
+  /** 正文里合并了整行的分组标题：不写居中，`band=left` 靠左 */
+  band?: 'left'
+  /** 照内容定宽、居中（`width=fit`）；不写就占满一栏 */
+  fit?: boolean
+  /** 哪几列按小数点对齐（`decimal=B-D,F`），从 0 数起；不写就不对 */
+  decimals?: number[]
+  /** 各列占多宽，百分比（`widths=40,30,30`）；不写就按内容排。写了 width=fit 而加起来不到 100 的，整张表就占那么宽。列数对不上时不算数 */
   widths?: number[]
 }
 
@@ -42,17 +55,48 @@ export function parseLayout(body: string): TableLayout {
   }
   const header = Number(/\bheader\s*=\s*(\d{1,2})/i.exec(body)?.[1] ?? 1)
   const lines = /\blines\s*=\s*(grid|cols)\b/i.exec(body)?.[1].toLowerCase() as Lines | undefined
-  const rules = parseRules(/\brules\s*=\s*(\d[\d,-]*)/i.exec(body)?.[1] ?? '')
+  const ruled = /\brules\s*=\s*(\d[\dA-Z,-]*)/i.exec(body)?.[1] ?? ''
+  const rules = parseRules(ruled)
+  const parts = parseParts(ruled)
+  const decimals = parseColumns(/\bdecimal\s*=\s*([A-Z][A-Z,-]*)/i.exec(body)?.[1] ?? '')
+  const headAligns = /\bheadalign\s*=\s*([a-z,-]+)/i.exec(body)?.[1].toLowerCase().split(',').map((s) => (s === 'left' || s === 'center' || s === 'right' ? s : null))
   const widths = (/\bwidths\s*=\s*(\d[\d.,]*)/i.exec(body)?.[1] ?? '').split(',').map(Number).filter((n) => n > 0)
-  return { header: Math.max(1, header), merges, ...(widths.length && { widths }), ...(lines && { lines }), ...(/\bhead\s*=\s*bold\b/i.test(body) && { bold: true }), ...(rules.length && { rules }) }
+  return { header: Math.max(1, header), merges, ...(widths.length && { widths }), ...(lines && { lines }), ...(/\bhead\s*=\s*bold\b/i.test(body) && { bold: true }), ...(rules.length && { rules }), ...(parts.length && { parts }), ...(headAligns?.some(Boolean) && { headAligns }), ...(/\bband\s*=\s*left\b/i.test(body) && { band: 'left' as const }), ...(/\bwidth\s*=\s*fit\b/i.test(body) && { fit: true }), ...(decimals.length && { decimals }) }
 }
 
 /** 「5,9-11」→ [5, 9, 10, 11] */
 function parseRules(s: string): number[] {
   const out = new Set<number>()
-  for (const m of s.matchAll(/(\d{1,3})(?:-(\d{1,3}))?/g)) for (let n = Number(m[1]); n <= Number(m[2] ?? m[1]); n++) if (n) out.add(n)
+  for (const one of s.split(',')) {
+    const m = /^(\d{1,3})(?:-(\d{1,3}))?$/.exec(one)
+    if (m) for (let n = Number(m[1]); n <= Number(m[2] ?? m[1]); n++) if (n) out.add(n)
+  }
   return [...out].sort((a, b) => a - b)
 }
+/** 「5,3B-G」里带列的那几项 */
+function parseParts(s: string): PartRule[] {
+  return s.split(',').flatMap((one) => {
+    const m = /^(\d{1,3})([A-Z]{1,2})(?:-\d*([A-Z]{1,2}))?$/i.exec(one)
+    if (!m || !Number(m[1])) return []
+    const [from, to] = [columnIndex(m[2]), columnIndex(m[3] ?? m[2])].sort((a, b) => a - b)
+    return [{ r: Number(m[1]), c: from, cols: to - from + 1 }]
+  })
+}
+/** 「B-D,F」→ [1, 2, 3, 5] */
+function parseColumns(s: string): number[] {
+  const out = new Set<number>()
+  for (const one of s.split(',')) {
+    const m = /^([A-Z]{1,2})(?:-([A-Z]{1,2}))?$/i.exec(one)
+    if (m) for (let c = columnIndex(m[1]); c <= columnIndex(m[2] ?? m[1]); c++) out.add(c)
+  }
+  return [...out].sort((a, b) => a - b)
+}
+function columnsText(columns: number[]): string {
+  const runs: number[][] = []
+  for (const c of [...columns].sort((a, b) => a - b)) runs.at(-1)?.at(-1) === c - 1 ? runs.at(-1)!.push(c) : runs.push([c])
+  return runs.map((r) => columnName(r[0]) + (r.length > 1 ? '-' + columnName(r.at(-1)!) : '')).join(',')
+}
+const partText = (p: PartRule) => `${p.r}${columnName(p.c)}${p.cols > 1 ? '-' + columnName(p.c + p.cols - 1) : ''}`
 /** 连续三行以上写成一段：[5, 9, 10, 11] → 「5,9-11」 */
 function rulesText(rules: number[]): string {
   const runs: number[][] = []
@@ -60,16 +104,21 @@ function rulesText(rules: number[]): string {
   return runs.map((r) => (r.length > 2 ? `${r[0]}-${r.at(-1)}` : r.join(','))).join(',')
 }
 
-export const layoutComment = ({ header, merges, lines, bold, rules, widths }: TableLayout): string => {
-  const parts = [
+export const layoutComment = ({ header, merges, lines, bold, rules, parts, headAligns, band, fit, decimals, widths }: TableLayout): string => {
+  const ruled = [...(rules?.length ? [rulesText(rules)] : []), ...[...(parts ?? [])].sort((a, b) => a.r - b.r || a.c - b.c).map(partText)]
+  const words = [
     ...(header > 1 ? [`header=${header}`] : []),
     ...(merges.length ? ['merge=' + [...merges].sort((a, b) => a.r - b.r || a.c - b.c).map((m) => `${columnName(m.c)}${m.r + 1}:${columnName(m.c + m.cols - 1)}${m.r + m.rows}`).join(',')] : []),
     ...(lines ? [`lines=${lines}`] : []),
     ...(bold ? ['head=bold'] : []),
-    ...(rules?.length ? ['rules=' + rulesText(rules)] : []),
+    ...(ruled.length ? ['rules=' + ruled.join(',')] : []),
+    ...(headAligns?.some(Boolean) ? ['headalign=' + headAligns.map((a) => a ?? '').join(',')] : []),
+    ...(decimals?.length ? ['decimal=' + columnsText(decimals)] : []),
+    ...(fit ? ['width=fit'] : []),
+    ...(band ? ['band=left'] : []),
     ...(widths?.length ? ['widths=' + widths.map((w) => Math.max(1, Math.round(w * 10) / 10)).join(',')] : [])
   ]
-  return parts.length ? `<!-- table: ${parts.join(' ')} -->` : ''
+  return words.length ? `<!-- table: ${words.join(' ')} -->` : ''
 }
 
 /** 整段 HTML 注释是不是表格版式；是就给出里面的内容。 */
@@ -244,8 +293,12 @@ export function layoutProblems(block: string): string[] {
   if (!layout) return out
   if (layout.header >= height) out.push(`header=${layout.header}，可整张表只有 ${height} 行`)
   usableMerges(layout, height, width, (r, c) => !grid[r][c], (m, why) => out.push(`合并 ${columnName(m.c)}${m.r + 1}:${columnName(m.c + m.cols - 1)}${m.r + m.rows} 无效：${why}`))
-  const far = layout.rules?.filter((n) => n >= height) ?? []
+  const far = [...(layout.rules ?? []), ...(layout.parts ?? []).map((p) => p.r)].filter((n) => n >= height)
   if (far.length) out.push(`rules 里的第 ${far.join('、')} 行下面没有别的行（共 ${height} 行，表尾的线不用写）`)
+  for (const p of layout.parts ?? []) if (p.c + p.cols > width) out.push(`rules 里的 ${partText(p)} 超出了表格（共 ${width} 列）`)
+  const past = layout.decimals?.filter((c) => c >= width) ?? []
+  if (past.length) out.push(`decimal 里的 ${columnsText(past)} 超出了表格（共 ${width} 列）`)
+  if (layout.headAligns && layout.headAligns.length !== width) out.push(`headalign 写了 ${layout.headAligns.length} 列，表格有 ${width} 列，不会生效`)
   return out
 }
 
@@ -285,7 +338,7 @@ export function mergeCells(block: string, r: number, c: number, dr: 0 | 1 | numb
 }
 
 /** 换画线的方式（null 为三线表）、表头加不加粗、正文里的横线；没提到的照旧。 */
-export function setLooks(block: string, looks: { lines?: Lines | null; bold?: boolean; rules?: number[]; widths?: number[] }): string {
+export function setLooks(block: string, looks: { lines?: Lines | null; bold?: boolean; rules?: number[]; parts?: PartRule[]; widths?: number[] }): string {
   const now = shownLayout(block) ?? { header: 1, merges: [] }
   return setLayout(block, { ...now, ...looks, lines: looks.lines === undefined ? now.lines : (looks.lines ?? undefined) })
 }
@@ -303,7 +356,7 @@ const relaid = (block: string, next: string, change: (l: TableLayout) => TableLa
   const layout = layoutOf(block)
   if (!layout) return next
   const to = change(layout)
-  return setLayout(next, { ...to, merges: to.merges.filter((m) => m.rows > 0 && m.cols > 0 && m.rows * m.cols > 1) })
+  return setLayout(next, { ...to, merges: to.merges.filter((m) => m.rows > 0 && m.cols > 0 && m.rows * m.cols > 1), parts: to.parts?.filter((p) => p.cols > 0) })
 }
 const rowsAt = (lines: string[]) => lines.flatMap((l, i) => (l.includes('|') && !DELIMITER.test(l) ? [i] : []))
 
@@ -317,7 +370,8 @@ export function insertRow(block: string, at: number): string | null {
   return relaid(block, lines.join('\n'), (l) => ({
     ...l, header: at < l.header ? l.header + 1 : l.header,
     merges: l.merges.map((m) => { const [r, rows] = grown(m.r, m.rows, at); return { ...m, r, rows } }),
-    rules: l.rules?.map((n) => (n > at ? n + 1 : n))
+    rules: l.rules?.map((n) => (n > at ? n + 1 : n)),
+    parts: l.parts?.map((p) => (p.r > at ? { ...p, r: p.r + 1 } : p))
   }))
 }
 /** 删掉一行；表头那一行不能删。 */
@@ -329,7 +383,8 @@ export function removeRow(block: string, r: number): string | null {
   return relaid(block, lines.join('\n'), (l) => ({
     ...l, header: r < l.header ? Math.max(1, l.header - 1) : l.header,
     merges: l.merges.map((m) => { const [at, rows] = shrunk(m.r, m.rows, r); return { ...m, r: at, rows } }),
-    rules: l.rules?.map((n) => (n > r ? n - 1 : n)).filter((n) => n > 0 && n < grid.length - 1)
+    rules: l.rules?.map((n) => (n > r ? n - 1 : n)).filter((n) => n > 0 && n < grid.length - 1),
+    parts: l.parts?.map((p) => (p.r > r ? { ...p, r: p.r - 1 } : p)).filter((p) => p.r > 0 && p.r < grid.length - 1)
   }))
 }
 const eachRow = (block: string, width: number, change: (cells: string[], delimiter: boolean) => void) => {
@@ -345,25 +400,26 @@ const eachRow = (block: string, width: number, change: (cells: string[], delimit
 }
 /** 在第 at 列前面加一列空的；等于列数就是加在最右边。 */
 /** 加一列时别的列让出平均的一份；删一列时别的按比例补上 */
+/** 各列加起来占一栏的百分之几。太小的多半只是写的比例（1,1,2），当成占满 */
+export const tableShare = (widths: number[]): number => { const total = widths.reduce((a, b) => a + b, 0); return total >= 15 && total < 99 ? total : 100 }
 const widthsWith = (l: TableLayout, change: (w: number[]) => number[]): Pick<TableLayout, 'widths'> => {
   if (!l.widths) return {}
   const next = change([...l.widths])
   const total = next.reduce((a, b) => a + b, 0)
-  return { widths: next.map((w) => (w / total) * 100) }
+  return { widths: next.map((w) => (w / total) * tableShare(l.widths!)) }
 }
 export function insertColumn(block: string, at: number): string | null {
   const width = pipeGrid(block)?.[0].length
   if (!width || at < 0 || at > width) return null
-  return relaid(block, eachRow(block, width, (cells, delimiter) => cells.splice(at, 0, delimiter ? '---' : '')), (l) => ({ ...l, ...widthsWith(l, (w) => { w.splice(at, 0, 100 / width); return w }), merges: l.merges.map((m) => { const [c, cols] = grown(m.c, m.cols, at); return { ...m, c, cols } }) }))
+  return relaid(block, eachRow(block, width, (cells, delimiter) => cells.splice(at, 0, delimiter ? '---' : '')), (l) => ({ ...l, ...widthsWith(l, (w) => { w.splice(at, 0, w.reduce((a, b) => a + b, 0) / width); return w }), decimals: l.decimals?.map((c) => (c >= at ? c + 1 : c)), headAligns: l.headAligns && [...l.headAligns.slice(0, at), null, ...l.headAligns.slice(at)], parts: l.parts?.map((p) => { const [c, cols] = grown(p.c, p.cols, at); return { ...p, c, cols } }), merges: l.merges.map((m) => { const [c, cols] = grown(m.c, m.cols, at); return { ...m, c, cols } }) }))
 }
 export function removeColumn(block: string, c: number): string | null {
   const width = pipeGrid(block)?.[0].length
   if (!width || width < 2 || c < 0 || c >= width) return null
-  return relaid(block, eachRow(block, width, (cells) => cells.splice(c, 1)), (l) => ({ ...l, ...widthsWith(l, (w) => { w.splice(c, 1); return w }), merges: l.merges.map((m) => { const [at, cols] = shrunk(m.c, m.cols, c); return { ...m, c: at, cols } }) }))
+  return relaid(block, eachRow(block, width, (cells) => cells.splice(c, 1)), (l) => ({ ...l, ...widthsWith(l, (w) => { w.splice(c, 1); return w }), decimals: l.decimals?.filter((i) => i !== c).map((i) => (i > c ? i - 1 : i)), headAligns: l.headAligns?.filter((_, i) => i !== c), parts: l.parts?.map((p) => { const [at, cols] = shrunk(p.c, p.cols, c); return { ...p, c: at, cols } }), merges: l.merges.map((m) => { const [at, cols] = shrunk(m.c, m.cols, c); return { ...m, c: at, cols } }) }))
 }
 
 // ── 对齐、换序、排序 ──
-export type CellAlign = 'left' | 'center' | 'right'
 /** 各列在 `---` 那一行里写的对齐；没写的为 null */
 export function columnAligns(block: string): (CellAlign | null)[] {
   const lines = block.split('\n')
@@ -399,7 +455,7 @@ export function moveColumn(block: string, c: number, step: -1 | 1): string | nul
   const to = c + step
   if (!width || c < 0 || to < 0 || c >= width || to >= width || shownLayout(block)?.merges.some((m) => m.cols > 1 && [c, to].some((x) => x >= m.c && x < m.c + m.cols))) return null
   const swap = <T>(list: T[]) => { [list[c], list[to]] = [list[to], list[c]] }
-  return relaid(block, eachRow(block, width, swap), (l) => ({ ...l, ...widthsWith(l, (w) => { swap(w); return w }), merges: l.merges.map((m) => (m.c === c ? { ...m, c: to } : m.c === to ? { ...m, c } : m)) }))
+  return relaid(block, eachRow(block, width, swap), (l) => ({ ...l, ...widthsWith(l, (w) => { swap(w); return w }), decimals: l.decimals?.map((i) => (i === c ? to : i === to ? c : i)), ...(l.headAligns?.length === width && { headAligns: l.headAligns.map((a, i, all) => (i === c ? all[to] : i === to ? all[c] : a)) }), merges: l.merges.map((m) => (m.c === c ? { ...m, c: to } : m.c === to ? { ...m, c } : m)) }))
 }
 export function duplicateRow(block: string, r: number): string | null {
   const more = r >= (shownLayout(block)?.header ?? 1) ? insertRow(block, r + 1) : null
@@ -415,7 +471,7 @@ export function sortRows(block: string, c: number, dir: 1 | -1): string | null {
   const grid = pipeGrid(block)
   const layout = shownLayout(block)
   const head = layout?.header ?? 1
-  if (!grid || grid.length - head < 2 || layout?.rules?.length || layout?.merges.some((m) => m.r + m.rows > head)) return null
+  if (!grid || grid.length - head < 2 || layout?.rules?.some((n) => n > head) || layout?.parts?.some((p) => p.r > head) || layout?.merges.some((m) => m.r + m.rows > head)) return null
   const body = grid.slice(head).map((row, i) => ({ i: i + head, s: row[c] ?? '' }))
   const numeric = body.every(({ s }) => !s.trim() || worth(s) !== null)
   const sorted = [...body].sort((a, b) => (!a.s.trim() || !b.s.trim() ? Number(!a.s.trim()) - Number(!b.s.trim()) : dir * (numeric ? worth(a.s)! - worth(b.s)! : a.s.localeCompare(b.s, 'zh'))) || a.i - b.i)

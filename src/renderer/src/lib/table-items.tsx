@@ -37,7 +37,7 @@ export function tableItems(text: string, n: number, count: number, head: boolean
       ...edit('与右边的格子合并', <TableCellsMerge />, mergeCells(text, r, c, 0, 1)),
       ...edit('与下面的格子合并', <TableCellsMerge />, mergeCells(text, r, c, 1, 0)),
       ...(own.rows * own.cols > 1 ? edit('拆分单元格', <TableCellsSplit />, splitCell(text, r, c)) : []),
-      ...edit(look?.lines ? '改成三线表' : '显示网格线', <Grid3x3 />, setLooks(text, look?.lines ? { lines: null, rules: [] } : { lines: 'grid' })),
+      ...edit(look?.lines ? '改成三线表' : '显示网格线', <Grid3x3 />, setLooks(text, look?.lines ? { lines: null, rules: [], parts: [] } : { lines: 'grid' })),
       ...(head ? edit(look?.bold ? '表头不加粗' : '表头加粗', <Bold />, setLooks(text, { bold: !look?.bold })) : [])
     ], [
       ...edit('删除这一行', <Trash2 />, removeRow(text, r), { danger: true }),

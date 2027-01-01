@@ -4,7 +4,7 @@
  */
 import type { Element, ElementContent, Root } from 'hast'
 import type { Root as MarkdownRoot } from 'mdast'
-import { alignHeader, inferLayout, isNumeric, layoutBody, parseLayout, splitHeader, usableMerges, type TableLayout } from '@shared/table-layout'
+import { alignHeader, inferLayout, isNumeric, layoutBody, layoutComment, mergeAt, parseLayout, splitHeader, tableShare, usableMerges, type TableLayout } from '@shared/table-layout'
 
 type Parent = { children: unknown[] }
 /**
@@ -71,6 +71,31 @@ function dressNumber(cell: Element) {
     })
   })
 }
+/** 各种字符大约多宽，以数字为 1 */
+const wide = (s: string) => [...s.replace(/[\^{}\\$_\s]/g, '')].reduce((n, ch) => n + (/[.,*∗]/.test(ch) ? 0.5 : /[-()[\]]/.test(ch) ? 0.65 : /[\u3000-\uffef]/.test(ch) ? 2 : 1), 0)
+/**
+ * 一列数字的小数点上下对齐：短的那边用外边距补齐，整列仍然居中。文字不动，标准误另起的一行各算各的。
+ * 没有小数点的（样本量、Yes）照旧居中。
+ */
+function alignDecimals(cells: Element[]) {
+  const lines: { cell: Element; from: number; to: number; left: number; right: number }[] = []
+  for (const cell of cells) {
+    let from = 0
+    for (let i = 0; i <= cell.children.length; i++) {
+      const n = cell.children[i]
+      if (n && !(isEl(n, 'br') || (isEl(n) && (n as Element).properties.className?.toString().includes('yi-break')))) continue
+      const text = cell.children.slice(from, i).map(textOf).join('').trim()
+      const whole = /^[(（[]?\s*[-−–+<>≤≥~]?\s*[$€£¥]?[\d,]*(?=\.\d)/.exec(text)?.[0]
+      if (whole !== undefined && isNumeric(text)) lines.push({ cell, from, to: i, left: wide(whole), right: wide(text.slice(whole.length)) })
+      from = i + 1
+    }
+  }
+  const [left, right] = [Math.max(...lines.map((l) => l.left)), Math.max(...lines.map((l) => l.right))]
+  if (lines.length < 2 || lines.every((l) => l.left === left && l.right === right)) return
+  const em = (n: number) => `${Math.round(n * 100) / 100}ch`
+  // 从后往前包，前面的位置不会变
+  for (const l of lines.reverse()) l.cell.children.splice(l.from, l.to - l.from, el('span', l.cell.children.slice(l.from, l.to), { className: ['yi-decimal'], style: `margin-inline: ${em(left - l.left)} ${em(right - l.right)}` }))
+}
 const MARKS = /([;；]\s*(?=[(（[])|[*∗]+)/
 
 function layoutTable(table: Element, first: number): number {
@@ -115,22 +140,55 @@ function layoutTable(table: Element, first: number): number {
     const filled = texts.slice(header).map((r) => r[c] ?? '').filter(Boolean)
     return c > 0 && filled.length > 0 && filled.filter(isNumeric).length >= filled.length * 0.6
   })
+  const headAligns = looks?.headAligns?.length === width ? looks.headAligns : null
+  // 从排好的表格上看不出来的几样，复制时照抄
+  const look = looks && layoutComment({ header: 1, merges: [], headAligns: looks.headAligns, band: looks.band, fit: looks.fit, decimals: looks.decimals })
+  if (look) table.properties.dataLook = look
+  if (headAligns) {
+    grid.slice(0, header).forEach((row, r) => row.forEach((cell, c) => { if (headAligns[c] && mergeAt(layout, r, c).cols === 1) cell.properties.align = headAligns[c]! }))
+  }
   grid.forEach((row) => row.forEach((cell, c) => { if (numeric[c] && !cell.properties.align) addClass(cell, 'yi-num') }))
   grid.forEach((row, r) => { if (r >= header) row.forEach((cell, c) => { if (c && isNumeric(texts[r][c])) dressNumber(cell) }) })
+  for (const c of looks?.decimals ?? []) alignDecimals(grid.slice(header).flatMap((row) => (row[c] ? [row[c]] : [])))
   // 首列多半是变量名：给它留够宽度，别挤成一字一行
   if (width > 2 && texts.slice(header).some((r, i) => (r[0]?.length ?? 0) > 3 && !isNumeric(r[0]) && r.slice(1).some((_, c) => !blank(i + header, c + 1)))) grid.forEach((row) => { if (row[0]) addClass(row[0], 'yi-name') })
   // 只有第一格有字的行是分组名：允许伸进右边的空格子，不把第一列撑宽
   if (width > 2) texts.forEach((r, i) => { if (i >= header && r[0] && r.length > 1 && r.every((_, c) => c === 0 || blank(i, c))) addClass(rows[i], 'yi-group') })
 
-  for (const n of looks?.rules ?? []) if (n > header && n < rows.length) addClass(rows[n - 1], 'yi-rule')
+  if (looks?.fit) {
+    // 没合并的分组名会伸到右边的空格子里：比整张表还长的，表就照旧占满一栏，不然伸到表外面去
+    const group = (r: number) => !!(rows[r].properties.className as string[] | undefined)?.includes('yi-group')
+    const room = Array.from({ length: width }, (_, c) => Math.max(0, ...texts.map((r, i) => (group(i) ? 0 : wide(r[c] ?? '') + 2)))).reduce((a, b) => a + b, 0)
+    if (!rows.some((_, r) => group(r) && wide(texts[r][0]) > room)) addClass(table, 'yi-fit')
+  }
 
-  for (const m of usableMerges(layout, rows.length, width, blank)) {
+  for (const n of looks?.rules ?? []) if (n !== header && n < rows.length) addClass(rows[n - 1], 'yi-rule')
+
+  const merges = usableMerges(layout, rows.length, width, blank)
+  for (const m of merges) {
     const cell = grid[m.r][m.c]
     if (!cell) continue
-    if (m.cols > 1) (cell.properties.colSpan = m.cols, addClass(cell, 'yi-span'))
+    if (m.cols > 1) {
+      cell.properties.colSpan = m.cols
+      // 正文里占满整行的是分组标题；写明靠左的，不跟着第一列对齐
+      const band = looks?.band === 'left' && m.r >= header && m.cols === width
+      if (band) (delete cell.properties.align, addClass(cell, 'yi-band'))
+      else addClass(cell, 'yi-span')
+    }
     if (m.rows > 1) (cell.properties.rowSpan = m.rows, addClass(cell, 'yi-tall'))
     for (let r = m.r; r < m.r + m.rows; r++)
       for (let c = m.c; c < m.c + m.cols; c++) if (r !== m.r || c !== m.c) { const gone = grid[r][c]; if (gone) rows[r].children = rows[r].children.filter((x) => x !== gone) }
+  }
+
+  // 只画几列的横线画在格子上；合并的格子到它最后一行才有下边
+  for (const p of looks?.parts ?? []) {
+    if (p.r >= rows.length) continue
+    if (p.r === header) addClass(table, 'yi-parted')
+    for (let c = p.c; c < Math.min(width, p.c + p.cols); c++) {
+      const m = mergeAt({ header, merges }, p.r - 1, c)
+      const cell = grid[m.r][m.c]
+      if (cell && m.r + m.rows === p.r && !(cell.properties.className as string[] | undefined)?.includes('yi-under')) addClass(cell, 'yi-under')
+    }
   }
 
   let top = rows.slice(0, header)
@@ -162,6 +220,8 @@ function layoutTable(table: Element, first: number): number {
     const total = looks.widths.reduce((a, b) => a + b, 0)
     others.push(el('colgroup', looks.widths.map((w) => el('col', [], { style: `width: ${Math.round((w / total) * 1000) / 10}%` }))))
     addClass(table, 'yi-fixed')
+    const share = tableShare(looks.widths)
+    if (looks.fit && share < 100) table.properties.style = `width: ${Math.round(share * 10) / 10}%`
   }
   table.children = [...others, ...(top.length ? [el('thead', top)] : []), el('tbody', rows.slice(header))]
   return n - first

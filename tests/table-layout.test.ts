@@ -175,3 +175,56 @@ describe('正文横线与版式校验', () => {
     expect(layoutProblems(t + '\n| d | 4 | 5 |').join()).toContain('第 5 行有 3 格')
   })
 })
+
+describe('局部横线、表头对齐、分组标题、小数点', () => {
+  const t = '| V | G |  |\n|---|---|---|\n|  | a | b |\n| P |  |  |\n| x | 1.5 | 2 |\n| y | -10.25*; (0.5) | 3 |'
+  const tree = (md: string) => {
+    const p = unified().use(remarkParse).use(remarkGfm).use(remarkTableLayout).use(remarkRehype).use(rehypeTables)
+    const all: Element[] = []
+    const walk = (n: Root | Element) => { for (const c of n.children) if (c.type === 'element') { all.push(c); walk(c) } }
+    walk(p.runSync(p.parse(md)) as Root)
+    const cls = (e: Element) => ((e.properties.className as string[] | undefined) ?? []).join(' ')
+    return { all, cls, cell: (n: number) => all.find((e) => e.properties.dataCell === n)!, table: all.find((e) => e.tagName === 'table')! }
+  }
+  const note = (s: string) => `${t}\n<!-- table: ${s} -->`
+  it('读写互逆；带列的不混进整行的，也不当成合并', () => {
+    const s = 'header=2 merge=A3:C3 rules=1,4,2B-C,3A headalign=center,,right decimal=B-C width=fit band=left'
+    expect(parseLayout(s)).toMatchObject({ rules: [1, 4], parts: [{ r: 2, c: 1, cols: 2 }, { r: 3, c: 0, cols: 1 }], headAligns: ['center', null, 'right'], band: 'left', fit: true, decimals: [1, 2], merges: [{ r: 2, c: 0, rows: 1, cols: 3 }] })
+    expect(layoutComment(parseLayout(s))).toBe(`<!-- table: ${s} -->`)
+  })
+  it('局部横线画在格子上，合并的格子到最后一行才画；画在表头下面的代替贯穿的线', () => {
+    const r = tree(note('header=2 merge=A1:A2,B1:C1 rules=1A-C,2A-B,4B'))
+    expect([0, 1, 4, 5, 9, 10, 11].map((n) => r.cls(r.cell(n)).includes('yi-under'))).toEqual([true, true, true, false, false, true, false])
+    expect(r.cls(r.table)).toContain('yi-parted')
+  })
+  it('表头里面的横线也画', () => { const r = tree(note('header=2 rules=1')); expect(r.all.filter((e) => e.tagName === 'tr').map((e) => r.cls(e).includes('yi-rule'))).toEqual([true, false, false, false, false]) })
+  it('表头单独对齐，正文不动；跨列的表头仍居中；列数对不上不算数', () => {
+    const r = tree(note('header=2 merge=B1:C1 headalign=center,left,right'))
+    expect([0, 4, 5, 9, 10].map((n) => r.cell(n).properties.align)).toEqual(['center', 'left', 'right', undefined, undefined])
+    expect(r.cls(r.cell(1))).toContain('yi-span')
+    expect(r.cell(1).properties.align).toBeUndefined()
+    expect(tree(note('header=2 headalign=center')).cell(0).properties.align).toBeUndefined()
+  })
+  it('合并了整行的分组标题照旧居中；写明 band=left 才靠左，也不跟着第一列', () => {
+    const md = note('header=2 merge=A3:C3 band=left').replace('|---|', '|:-:|')
+    const r = tree(md)
+    expect([r.cls(r.cell(6)), r.cell(6).properties.align]).toEqual(['yi-band', undefined])
+    const old = tree(md.replace(' band=left', ''))
+    expect([old.cls(old.cell(6)), old.cell(6).properties.align]).toEqual(['yi-span', 'center'])
+  })
+  it('写了 decimal 的列才对小数点：只加外边距，字一个不少，没有小数点的格子不动', () => {
+    const r = tree(note('header=2 decimal=B'))
+    const spans = r.all.filter((e) => r.cls(e) === 'yi-decimal')
+    expect(spans.map((e) => e.properties.style)).toHaveLength(3)
+    expect(render(note('header=2 decimal=B')).at(-1)!.map((c) => c.text)).toEqual(['y', '-10.25*; (0.5)', '3'])
+    expect(tree(note('header=2')).all.some((e) => /yi-(decimal|fit|band)/.test(r.cls(e)))).toBe(false)
+  })
+  it('写错的说得出原因', () => {
+    const at = (s: string) => layoutProblems(note(s)).join('；')
+    expect(at('header=2 rules=1,2B-C headalign=left,,')).toBe('')
+    expect(at('rules=3B-G')).toContain('3B-G 超出了表格')
+    expect(at('rules=6B')).toContain('没有别的行')
+    expect(at('decimal=B-D')).toContain('D 超出了表格')
+    expect(at('headalign=left')).toContain('写了 1 列')
+  })
+})

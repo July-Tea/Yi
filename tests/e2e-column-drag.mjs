@@ -13,7 +13,7 @@ const plain = '| Name | Meaning of the variable in the sample | N |\n| --- | ---
 const merged = '| Group | Men |  | Women |\n| --- | --- | --- | --- |\n|  | mean | sd | mean |\n| young | 1.0 | 0.2 | 3.0 |\n<!-- table: header=2 merge=B1:C1 -->'
 const row = (f) => '| ' + Array.from({ length: 12 }, (_, i) => f(i)).join(' | ') + ' |'
 const wide = [row((i) => `longheading${i}`), row(() => '---'), row((i) => `value-number-${i}`)].join('\n')
-const small = '| left | right |\n| --- | --- |\n| one | two |'
+const small = '| left | right |\n| --- | --- |\n| one | two |\n<!-- table: width=fit -->'
 const draft = ['# Table probe', plain, 'Between.', merged, 'Again.', '<!-- columns: 1 1 -->', small, '<!-- column -->', 'Text beside the table.', '<!-- /columns -->', wide, 'End.'].join('\n\n') + '\n'
 const file = join(folder, 'in.md')
 writeFileSync(file, draft)
@@ -80,7 +80,9 @@ try {
   await wait(300); await pull(cell(1, 'young'), 60); await page.mouse.up(); await until('合并还在', () => /<!-- table: header=2 merge=B1:C1 widths=[\d.,]+ -->/.test(text()))
   await page.keyboard.press('Meta+z'); await same('撤回', draft); await wait(300)
   // ── 并排里的 ──
-  await cell(2, 'one').scrollIntoViewIfNeeded(); await wait(200); await pull(cell(2, 'one'), 40); await page.mouse.up(); await until('只动这张表', () => /two \|\n<!-- table: widths=[\d.,]+ -->\n\n<!-- column -->/.test(text()))
+  await cell(2, 'one').scrollIntoViewIfNeeded(); await wait(200); const slim = (await tables.nth(2).boundingBox()).width
+  await pull(cell(2, 'one'), 16); await page.mouse.up(); await until('只动这张表', () => /two \|\n<!-- table: width=fit widths=[\d.,]+ -->\n\n<!-- column -->/.test(text())); await wait(300)
+  assert(Math.abs((await tables.nth(2).boundingBox()).width - slim) < 1.5, '照内容排的小表，拖完还是那么宽')
   await page.keyboard.press('Meta+z'); await same('撤回', draft); await wait(300)
   // ── 缩小过的宽表：占满一栏以后照样跟着指针，撤回又缩回去 ──
   const first = cell(3, 'value-number-0')

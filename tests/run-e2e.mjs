@@ -23,6 +23,7 @@ const jobs = [
   ['turn', 'tests/e2e-turn.mjs'],
   ...['auto', 'always'].map((n) => [`scrollbars-${n}`, 'tests/e2e-scrollbars.mjs', { PART: n }]),
   ['column-drag', 'tests/e2e-column-drag.mjs'],
+  ['table-look', 'tests/e2e-table-look.mjs'],
   ['web', 'tests/e2e-web.mjs'],
   ['sandbox', 'tests/e2e-sandbox.mjs'],
   ['study', 'tests/e2e-study.mjs'],

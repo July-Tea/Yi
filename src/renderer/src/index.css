@@ -315,7 +315,9 @@
 /* 单独一条：写在一起会被压缩成 Chromium 不认的简写 */
 .reading .yi-table[data-scrolls=""] { animation-timeline: scroll(self inline); }
 .reading .yi-table > table { line-height: 1.5; font-variant-numeric: tabular-nums lining-nums; border-block: 1.5px solid color-mix(in oklch, var(--foreground) 78%, transparent); }
-.reading .yi-table > table.yi-fixed { table-layout: fixed; width: 100%; }
+/* 写了 width=fit 的照内容的宽度居中，不拉满一栏 */
+.reading .yi-table > table.yi-fit:not(.yi-fixed) { width: auto; margin-inline: auto; }
+.reading .yi-table > table.yi-fixed { table-layout: fixed; width: 100%; margin-inline: auto; }
 /* 列多的不硬压进一栏，字会挤碎：留够宽度，放不下的照旧缩小、横滚 */
 .reading .yi-table > table.yi-fixed.yi-wide { min-width: 52em; }
 .reading .yi-table > table.yi-fixed.yi-dense { min-width: 78em; }
@@ -323,6 +325,11 @@
 .reading .yi-table tr { border: 0; }
 /* 正文里分组的横线（rules=…） */
 .reading .yi-table .yi-rule { border-bottom: 1px solid color-mix(in oklch, var(--foreground) 55%, transparent); }
+/* 只画几列的（rules=3B-G）；画在表头下面的代替那条贯穿的线 */
+.reading .yi-table .yi-under { border-bottom: 1px solid color-mix(in oklch, var(--foreground) 45%, transparent); }
+.reading .yi-table > .yi-parted thead { border-bottom: 0; }
+/* 小数点对齐（decimal=B-G）：两边的外边距在 tables.ts 里算好 */
+.reading .yi-table .yi-decimal { display: inline-block; }
 .reading .yi-table .yi-break { display: block; height: 0; overflow: hidden; font-size: 0; }
 .reading .yi-table :is(td, th) { border: 0; padding: .32rem .7rem; vertical-align: baseline; text-align: start; }
 .reading .yi-table :is(td, th):first-child { padding-inline-start: .35rem; }
@@ -338,11 +345,13 @@
 .reading .yi-table .yi-name { min-width: 5.5em; }
 .reading .yi-table td.yi-tall { vertical-align: middle; }
 .reading .yi-table .yi-group > :first-child { max-width: 0; white-space: nowrap; }
+/* 合并了整行、写明靠左的分组标题（band=left）：长的折行 */
+.reading .yi-table .yi-group > .yi-band { max-width: none; white-space: normal; }
 .reading .yi-table .yi-group > td { padding-top: .6rem; }
 .reading .yi-table > .yi-grid :is(td, th) { border: 1px solid color-mix(in oklch, var(--foreground) 45%, transparent); }
 .reading .yi-table > .yi-cols tr > :is(td, th):not(:last-child) { border-inline-end: 1px solid color-mix(in oklch, var(--foreground) 45%, transparent); }
 .reading .yi-table > .yi-grid :is(td, th):first-child { padding-inline-start: .7rem; }
-.reading .yi-table > .yi-grid thead tr > .yi-span { background: none; }
+.reading .yi-table > .yi-grid thead tr > .yi-span, .reading .yi-table thead tr.yi-rule > .yi-span, .reading .yi-table thead tr > .yi-span.yi-under { background: none; }
 .reading .yi-table > .yi-wide { font-size: .86em; }
 .reading .yi-table > .yi-wide :is(td, th) { padding-inline: .45rem; }
 .reading .yi-table > .yi-dense { font-size: .76em; }

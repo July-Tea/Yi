@@ -39,8 +39,8 @@ export function columnRuleAt(target: Element | null, x: number, text: () => stri
   return { c, table, x: at[c], top: box.top, height: box.height }
 }
 
-/** 列宽写成百分比，留一位小数：松手时才不会跳一下 */
-const share = (list: number[]) => { const total = list.reduce((a, b) => a + b, 0); return list.map((w) => Math.max(1, Math.round((w / total) * 1000) / 10)) }
+/** 列宽写成百分比，加起来是整张表占一栏的多少；留一位小数：松手时才不会跳一下 */
+const share = (list: number[], whole: number) => { const total = list.reduce((a, b) => a + b, 0); return list.map((w) => Math.max(1, Math.round((w / total) * whole * 10) / 10)) }
 
 /** 开始拖第 c 列右边那条线。to 照指针的位置重排；done 收尾，给出新的源码，没变或取消就恢复原样。 */
 export function dragColumn({ table, c }: ColumnRule, text: string) {
@@ -52,20 +52,24 @@ export function dragColumn({ table, c }: ColumnRule, text: string) {
   const group = own ?? document.createElement('colgroup')
   if (!own) group.append(...start.map(() => document.createElement('col')))
   const cols = [...group.children] as HTMLElement[]
-  const was = { name: table.className, zoom: table.style.zoom, widths: cols.map((col) => col.style.width) }
+  const was = { name: table.className, zoom: table.style.zoom, width: table.style.width, widths: cols.map((col) => col.style.width) }
   const wrap = table.parentElement!
+  // 照内容排的小表：拖的时候还是这么宽，不跳到占满一栏
+  const part = (box.width / wrap.getBoundingClientRect().width) * 100
+  const whole = part < 98.5 ? Math.max(15, part) : 100
   let now: number[] | null = null
   const restore = () => {
     if (own) cols.forEach((col, i) => { col.style.width = was.widths[i] })
     else group.remove()
     table.className = was.name
     table.style.zoom = was.zoom
+    table.style.width = was.width
     if (wrap.classList.contains('yi-table')) shrink(wrap)
   }
   return {
     /** 挪到屏幕上 x 的位置；返回线现在在哪 */
     to(x: number) {
-      if (!now) { if (!own) table.prepend(group); table.classList.add('yi-fixed') }
+      if (!now) { if (!own) table.prepend(group); table.classList.add('yi-fixed'); table.style.width = whole < 100 ? `${Math.round(whole * 10) / 10}%` : '' }
       // 占满一整栏以后，比例照旧、宽度可能变了：照现在的框算，线才跟着指针
       const frame = table.getBoundingClientRect()
       const total = start.reduce((a, b) => a + b, 0)
@@ -75,7 +79,7 @@ export function dragColumn({ table, c }: ColumnRule, text: string) {
       const least = Math.min(LEAST, pair / 2)
       widths[c] = Math.min(pair - least, Math.max(least, x - left))
       widths[c + 1] = pair - widths[c]
-      now = share(widths)
+      now = share(widths, whole)
       const sum = now.reduce((a, b) => a + b, 0)
       cols.forEach((col, i) => { col.style.width = `${Math.round((now![i] / sum) * 1000) / 10}%` })
       if (wrap.classList.contains('yi-table')) shrink(wrap)

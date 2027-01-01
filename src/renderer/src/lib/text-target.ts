@@ -1,4 +1,4 @@
-import { layoutComment, type Merge, type TableLayout } from '@shared/table-layout'
+import { layoutComment, parseLayout, type Merge, type PartRule, type TableLayout } from '@shared/table-layout'
 /** 指针是否压在这些范围的文字上。只量指针下的那个字：全选长文时，取整个范围的矩形会让屏幕外的段落全部排版。 */
 export function underPoint(ranges: Iterable<AbstractRange>, x: number, y: number): boolean {
   const caret = document.caretRangeFromPoint(x, y)
@@ -57,6 +57,7 @@ export const tableText = (grid: string[][]) => grid.map((r) => r.join('\t')).joi
 /** 表格里的合并与多层表头，按显示出来的样子取。 */
 export function layoutFrom(table: HTMLTableElement): TableLayout {
   const merges: Merge[] = []
+  const parts: PartRule[] = []
   const taken = new Set<string>()
   ;[...table.rows].forEach((tr, r) => {
     let c = 0
@@ -64,11 +65,18 @@ export function layoutFrom(table: HTMLTableElement): TableLayout {
       while (taken.has(r + ',' + c)) c++
       for (let y = 0; y < Math.max(1, cell.rowSpan); y++) for (let x = 0; x < cell.colSpan; x++) taken.add(r + y + ',' + (c + x))
       if (cell.rowSpan > 1 || cell.colSpan > 1) merges.push({ r, c, rows: cell.rowSpan, cols: cell.colSpan })
+      if (cell.classList.contains('yi-under')) {
+        const last = parts.at(-1)
+        const below = r + Math.max(1, cell.rowSpan)
+        if (last?.r === below && last.c + last.cols === c) last.cols += cell.colSpan
+        else parts.push({ r: below, c, cols: cell.colSpan })
+      }
       c += cell.colSpan
     }
   })
+  const { header: _h, merges: _m, ...more } = parseLayout(table.dataset.look ?? '')
   const rules = [...table.rows].flatMap((tr, r) => (tr.classList.contains('yi-rule') ? [r + 1] : []))
-  return { header: Math.max(1, table.tHead?.rows.length ?? 1), merges, ...(table.classList.contains('yi-grid') ? { lines: 'grid' as const } : table.classList.contains('yi-cols') && { lines: 'cols' as const }), ...(table.classList.contains('yi-bold') && { bold: true }), ...(rules.length && { rules }) }
+  return { header: Math.max(1, table.tHead?.rows.length ?? 1), merges, ...(table.classList.contains('yi-grid') ? { lines: 'grid' as const } : table.classList.contains('yi-cols') && { lines: 'cols' as const }), ...(table.classList.contains('yi-bold') && { bold: true }), ...(rules.length && { rules }), ...(parts.length && { parts }), ...more }
 }
 export function tableMarkdown(grid: string[][], layout?: TableLayout): string {
   const line = (r: string[]) => `| ${r.map((c) => c.replace(/(?<!\\)\|/g, '\\|')).join(' | ')} |`
